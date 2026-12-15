@@ -218,3 +218,129 @@ func TestCheckpointRefusedInConflict(t *testing.T) {
 		t.Fatalf("conflict: %v", err)
 	}
 }
+
+// shared gives the project a bare repository standing in for GitHub,
+// with main uploaded, and returns a second clone standing for someone
+// else.
+func shared(t *testing.T, l *local) (other string) {
+	l.remote = t.TempDir()
+	git(t, l.remote, "init", "-q", "--bare", "-b", "main")
+	git(t, l.dir, "push", "-q", l.remote, "main:main")
+	other = t.TempDir()
+	git(t, other, "clone", "-q", l.remote, ".")
+	return other
+}
+
+func commitFile(t *testing.T, dir, name, body, msg string) {
+	t.Helper()
+	os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644)
+	git(t, dir, "add", name)
+	git(t, dir, "commit", "-q", "-m", msg)
+}
+
+func problemKind(t *testing.T, err error) string {
+	t.Helper()
+	var p *Problem
+	if !errors.As(err, &p) || p.What == "" {
+		t.Fatalf("not a problem: %v", err)
+	}
+	return p.Kind
+}
+
+// Journeys "Upload my checkpoints" and "Get the latest" (addendum §5.2,
+// §5.3): the plan lists what moves; GitHub's newer work is never
+// overwritten, and both sides' new work is never combined silently.
+func TestJourneyUploadAndGetLatest(t *testing.T) {
+	a, l := project(t)
+	ctx := context.Background()
+	other := shared(t, l)
+
+	if _, err := a.PlanUpload(ctx); problemKind(t, err) != ProblemInput {
+		t.Fatalf("upload with nothing new: %v", err)
+	}
+	commitFile(t, l.dir, "a.txt", "a\n", "Add a")
+	os.WriteFile(filepath.Join(l.dir, "notes.txt"), []byte("unsaved\n"), 0o644)
+	p, err := a.PlanUpload(ctx)
+	if err != nil || p.Branch != "main" || p.New || len(p.Commits) != 1 || p.Commits[0].Subject != "Add a" || p.Unsaved != 1 {
+		t.Fatalf("upload plan: %+v %v", p, err)
+	}
+	m, err := a.Upload(ctx, p)
+	if err != nil || m.New != p.Commits[0].ID {
+		t.Fatalf("upload: %+v %v", m, err)
+	}
+	git(t, l.dir, "checkout", "-q", "--", "notes.txt")
+
+	// Someone else uploads: get latest lists it and fast-forwards.
+	git(t, other, "pull", "-q", "origin", "main")
+	commitFile(t, other, "b.txt", "b\n", "Add b")
+	git(t, other, "push", "-q", "origin", "main")
+	if _, err := a.PlanUpload(ctx); problemKind(t, err) != ProblemBehind {
+		t.Fatalf("upload while behind: %v", err)
+	}
+	p, err = a.PlanGetLatest(ctx)
+	if err != nil || len(p.Commits) != 1 || p.Commits[0].Subject != "Add b" {
+		t.Fatalf("get-latest plan: %+v %v", p, err)
+	}
+	if m, err = a.GetLatest(ctx, p); err != nil || m.New != p.Commits[0].ID {
+		t.Fatalf("get latest: %+v %v", m, err)
+	}
+	if p, err = a.PlanGetLatest(ctx); err != nil || len(p.Commits) != 0 {
+		t.Fatalf("up to date: %+v %v", p, err)
+	}
+
+	// Both sides move: neither upload nor get-latest goes ahead.
+	commitFile(t, other, "c.txt", "c\n", "Add c")
+	git(t, other, "push", "-q", "origin", "main")
+	commitFile(t, l.dir, "d.txt", "d\n", "Add d")
+	if _, err := a.PlanGetLatest(ctx); problemKind(t, err) != ProblemDiverged {
+		t.Fatalf("get latest diverged: %v", err)
+	}
+	if _, err := a.PlanUpload(ctx); problemKind(t, err) != ProblemBehind {
+		t.Fatalf("upload diverged: %v", err)
+	}
+	// An upload whose plan is out of date is still refused, never forced.
+	if _, err := a.Upload(ctx, &SyncPlan{Branch: "main"}); problemKind(t, err) != ProblemBehind {
+		t.Fatalf("stale upload: %v", err)
+	}
+
+	// A new branch is uploaded as new; getting it before then has nothing to get.
+	git(t, l.dir, "checkout", "-q", "-b", "idea")
+	if _, err := a.PlanGetLatest(ctx); problemKind(t, err) != ProblemInput {
+		t.Fatalf("get latest of a local branch: %v", err)
+	}
+	if p, err = a.PlanUpload(ctx); err != nil || !p.New || len(p.Commits) == 0 {
+		t.Fatalf("new branch plan: %+v %v", p, err)
+	}
+	if _, err := a.Upload(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+
+	// Every network step was a write, so each had a snapshot first.
+	for _, w := range l.writes {
+		if w != gitop.OpFetch && w != gitop.OpPush && w != gitop.OpPull && w != gitop.OpCommit {
+			t.Fatalf("unexpected write %s", w)
+		}
+	}
+	if _, err := (&App{Runner: l}).PlanUpload(ctx); problemKind(t, err) != ProblemInput {
+		t.Fatal("upload from the default workspace")
+	}
+}
+
+func TestGetLatestKeepsLocalChanges(t *testing.T) {
+	a, l := project(t)
+	ctx := context.Background()
+	other := shared(t, l)
+	commitFile(t, other, "notes.txt", "theirs\n", "Edit notes")
+	git(t, other, "push", "-q", "origin", "main")
+	os.WriteFile(filepath.Join(l.dir, "notes.txt"), []byte("mine\n"), 0o644)
+	p, err := a.PlanGetLatest(ctx)
+	if err != nil || p.Unsaved != 1 {
+		t.Fatalf("plan: %+v %v", p, err)
+	}
+	if _, err := a.GetLatest(ctx, p); problemKind(t, err) != ProblemLocalChanges {
+		t.Fatalf("get latest over local changes: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(l.dir, "notes.txt")); string(b) != "mine\n" {
+		t.Fatal("local change lost")
+	}
+}

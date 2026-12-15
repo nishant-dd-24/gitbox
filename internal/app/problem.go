@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/session"
 )
@@ -20,6 +21,10 @@ const (
 	ProblemSandbox       = "sandbox"        // the sandbox could not run the operation
 	ProblemNoIdentity    = "no-identity"    // Git has no name and email to record
 	ProblemConflict      = "conflict"       // unresolved conflicts stop the operation
+	ProblemBehind        = "behind"         // GitHub has newer work: get it first
+	ProblemDiverged      = "diverged"       // both sides have new work: combine them
+	ProblemLocalChanges  = "local-changes"  // unsaved changes would be overwritten
+	ProblemSignIn        = "sign-in"        // GitHub sign-in did not complete
 )
 
 // Problem is a failure in plain language (addendum §9): what happened,
@@ -45,8 +50,14 @@ func (p *Problem) Error() string {
 
 func (p *Problem) Unwrap() error { return p.Err }
 
-// translate turns a runner or helper failure of op into a Problem.
-func (a *App) translate(op string, err error) error {
+func (p *Problem) with(err error, details string) *Problem {
+	p.Err, p.Details = err, details
+	return p
+}
+
+// translate turns a runner or helper failure of req into a Problem.
+func (a *App) translate(req gitop.Request, err error) error {
+	op := req.Op
 	var ge *gitop.Error
 	switch {
 	case errors.Is(err, session.ErrNoWorkspace):
@@ -77,6 +88,17 @@ func (a *App) translate(op string, err error) error {
 			p.Kind, p.What = ProblemConflict, "Some files still hold two versions from combining work."
 			p.Safe = "Nothing has been lost."
 			p.Next = "Choose which changes to keep in them first."
+		case gitop.ErrRejected:
+			return behindProblem(req.Branch, 0, false).with(err, ge.Detail)
+		case gitop.ErrDiverged:
+			return divergedProblem(req.Branch).with(err, ge.Detail)
+		case gitop.ErrLocalChanges:
+			p.Kind, p.What = ProblemLocalChanges, "Getting the latest would overwrite changes you have not saved."
+			p.Safe = "Nothing was changed, and your files are as they were."
+			p.Next = "Save a checkpoint of them first, then get the latest."
+		case gitop.ErrNoUpstream:
+			p.Kind, p.What = ProblemInput, "This branch is only on this computer, so there is nothing to get."
+			p.Next = "Upload it to share it."
 		case gitop.ErrTooLarge:
 			p.Kind, p.What = ProblemTooLarge, "The answer is too large to show."
 			p.Next = "Narrow it down, for example to a few files."
@@ -88,6 +110,12 @@ func (a *App) translate(op string, err error) error {
 			}
 		}
 		return p
+	case errors.Is(err, auth.ErrDenied), errors.Is(err, auth.ErrExpired), errors.Is(err, auth.ErrNoClient),
+		errors.Is(err, auth.ErrNotVisible), errors.Is(err, auth.ErrRateLimited):
+		return &Problem{Kind: ProblemSignIn, Err: err, Details: err.Error(),
+			What: "Gitbox could not sign in to GitHub to " + describe(op) + ".",
+			Safe: "Nothing was uploaded or changed.",
+			Next: "Try again, and approve the sign-in on GitHub when asked."}
 	case errors.Is(err, gitop.ErrMalformed):
 		return &Problem{Kind: ProblemUntrusted, Err: err, Details: err.Error(),
 			What: "Gitbox could not trust Git's answer, so it shows nothing.",
@@ -118,6 +146,12 @@ func describe(op string) string {
 		return "show the changes"
 	case gitop.OpCommit:
 		return "save the checkpoint"
+	case gitop.OpFetch:
+		return "check GitHub for new work"
+	case gitop.OpPush:
+		return "upload"
+	case gitop.OpPull:
+		return "get the latest"
 	}
 	return "do that"
 }

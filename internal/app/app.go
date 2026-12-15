@@ -58,11 +58,11 @@ func (a *App) callNet(ctx context.Context, req gitop.Request, write, network boo
 	}
 	out, err := a.Runner.RunGit(ctx, Call{Name: req.Op, Request: b, Write: write, Network: network})
 	if err != nil {
-		return nil, a.translate(req.Op, err)
+		return nil, a.translate(req, err)
 	}
 	r, err := gitop.ParseResult(&req, out)
 	if err != nil {
-		return nil, a.translate(req.Op, err)
+		return nil, a.translate(req, err)
 	}
 	return r, nil
 }

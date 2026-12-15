@@ -1,0 +1,178 @@
+package app
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/nishant-dd-24/gitbox/internal/gitop"
+)
+
+// Plain descriptions (addendum §5.2, §5.3).
+const (
+	ExplainUpload    = "Uploading sends your saved checkpoints on this branch to GitHub, so others can see them. Changes you have not saved stay on this computer."
+	ExplainGetLatest = "Getting the latest brings checkpoints others uploaded to GitHub into this branch. Your own checkpoints and files are kept; if both sides have new work, Gitbox stops and explains how to combine them."
+)
+
+// SyncPlan is what an upload or a get-latest would move, shown before it
+// happens.
+type SyncPlan struct {
+	Branch  string
+	Commits []gitop.Commit // to upload, or to get; newest first
+	More    bool           // there are more than Commits shows
+	New     bool           // upload: the branch is not on GitHub yet
+	Unsaved int            // changed files that are not in a checkpoint
+}
+
+// syncLimit is how many commits a plan lists.
+const syncLimit = 50
+
+// sync fetches, then reads where the current branch stands against
+// GitHub's copy of it. The fetch only changes Gitbox's record of GitHub's
+// branches, but it is a write: a recovery snapshot comes first.
+func (a *App) sync(ctx context.Context) (st *gitop.Status, onGitHub bool, err error) {
+	if a.Repo == "" {
+		return nil, false, &Problem{Kind: ProblemInput, What: "The default workspace has no project on GitHub to upload to or get from."}
+	}
+	r, err := a.callNet(ctx, gitop.Request{Op: gitop.OpFetch}, true, true)
+	if err != nil {
+		return nil, false, err
+	}
+	if st, err = a.Status(ctx); err != nil {
+		return nil, false, err
+	}
+	if st.Branch == "" {
+		return nil, false, &Problem{Kind: ProblemInput, What: "You are looking at an old checkpoint, not a branch.",
+			Next: "Switch to a branch first."}
+	}
+	for _, b := range r.Branches.Branches {
+		if b.Remote && b.Name == "origin/"+st.Branch {
+			onGitHub = true
+		}
+	}
+	return st, onGitHub, nil
+}
+
+// between lists the commits on rev that since does not have.
+func (a *App) between(ctx context.Context, rev, since string) (*gitop.Log, error) {
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpLog, Rev: rev, Since: since, Limit: syncLimit}, false)
+	if err != nil {
+		return nil, err
+	}
+	return r.Log, nil
+}
+
+func unsaved(st *gitop.Status) int {
+	n := 0
+	for _, f := range st.Files {
+		if f.Kind != gitop.KindUntracked {
+			n++
+		}
+	}
+	return n
+}
+
+// PlanUpload reviews an upload of the current branch. It never offers to
+// overwrite newer work on GitHub.
+func (a *App) PlanUpload(ctx context.Context) (*SyncPlan, error) {
+	st, onGitHub, err := a.sync(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p := &SyncPlan{Branch: st.Branch, New: !onGitHub, Unsaved: unsaved(st)}
+	remote := "refs/remotes/origin/" + st.Branch
+	if onGitHub {
+		in, err := a.between(ctx, remote, "refs/heads/"+st.Branch)
+		if err != nil {
+			return nil, err
+		}
+		if len(in.Commits) > 0 {
+			return nil, behindProblem(st.Branch, len(in.Commits), in.More)
+		}
+		out, err := a.between(ctx, "refs/heads/"+st.Branch, remote)
+		if err != nil {
+			return nil, err
+		}
+		p.Commits, p.More = out.Commits, out.More
+	} else {
+		out, err := a.History(ctx, "refs/heads/"+st.Branch, syncLimit)
+		if err != nil {
+			return nil, err
+		}
+		p.Commits, p.More = out.Commits, out.More
+	}
+	if len(p.Commits) == 0 {
+		w := &Problem{Kind: ProblemInput, What: fmt.Sprintf("GitHub already has every checkpoint on %s.", st.Branch)}
+		if p.Unsaved > 0 {
+			w.Next = "Save a checkpoint of your changes first; only checkpoints are uploaded."
+		}
+		return nil, w
+	}
+	return p, nil
+}
+
+// Upload sends the plan's branch to GitHub. It is never forced.
+func (a *App) Upload(ctx context.Context, p *SyncPlan) (*gitop.Moved, error) {
+	r, err := a.callNet(ctx, gitop.Request{Op: gitop.OpPush, Branch: p.Branch}, true, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.Moved, nil
+}
+
+// PlanGetLatest reviews getting the latest of the current branch. A plan
+// with no commits means the branch is up to date.
+func (a *App) PlanGetLatest(ctx context.Context) (*SyncPlan, error) {
+	st, onGitHub, err := a.sync(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !onGitHub {
+		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%s is only on this computer, so there is nothing to get.", st.Branch),
+			Next: "Upload it to share it."}
+	}
+	local, remote := "refs/heads/"+st.Branch, "refs/remotes/origin/"+st.Branch
+	in, err := a.between(ctx, remote, local)
+	if err != nil {
+		return nil, err
+	}
+	if len(in.Commits) > 0 {
+		out, err := a.between(ctx, local, remote)
+		if err != nil {
+			return nil, err
+		}
+		if len(out.Commits) > 0 {
+			return nil, divergedProblem(st.Branch)
+		}
+	}
+	return &SyncPlan{Branch: st.Branch, Commits: in.Commits, More: in.More, Unsaved: unsaved(st)}, nil
+}
+
+// GetLatest brings the plan's commits into the branch, fast-forward only.
+func (a *App) GetLatest(ctx context.Context, p *SyncPlan) (*gitop.Moved, error) {
+	r, err := a.callNet(ctx, gitop.Request{Op: gitop.OpPull, Branch: p.Branch}, true, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.Moved, nil
+}
+
+func behindProblem(branch string, n int, more bool) *Problem {
+	what := fmt.Sprintf("Someone uploaded newer changes to %s on GitHub.", branch)
+	if n > 0 {
+		count := fmt.Sprintf("%d", n)
+		if more {
+			count += " or more"
+		}
+		what = fmt.Sprintf("Someone uploaded newer changes to %s on GitHub (%s checkpoints you do not have).", branch, count)
+	}
+	return &Problem{Kind: ProblemBehind, What: what,
+		Safe: "Nothing was uploaded, and your work is safe on this computer.",
+		Next: "Get the latest first, then upload."}
+}
+
+func divergedProblem(branch string) *Problem {
+	return &Problem{Kind: ProblemDiverged,
+		What: fmt.Sprintf("Both you and GitHub have new checkpoints on %s.", branch),
+		Safe: "Nothing was changed, and your work is safe.",
+		Next: "Combine the two first; Gitbox does not combine work without asking."}
+}
