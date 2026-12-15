@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nishant-dd-24/gitbox/internal/session"
+	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
 // The token is rebuilt from halves inside the sandbox so the script's own
@@ -180,5 +181,34 @@ try force git push -f origin feature
 	}
 	if !strings.Contains(msgs.String(), "It reaches octo/policy only.") {
 		t.Errorf("credential reach not reported:\n%s", msgs)
+	}
+}
+
+// A second session for a repository already in use stops before the
+// user is asked to sign in.
+func TestSessionInUseStopsBeforeSignIn(t *testing.T) {
+	p, msgs, _, gh := sessionParamsGH(t, "octo/busy", "/bin/true")
+	gh.mu.Lock()
+	gh.private["octo/busy"] = true
+	gh.mu.Unlock()
+	p.SignIn = gh.flow(t)
+	mgr, err := workspace.NewManager(p.Config.WorkspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := workspace.ParseID("octo/busy")
+	release, err := mgr.Lock(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	code, err := session.Run(context.Background(), p)
+	if err == nil || !strings.Contains(err.Error(), "in use by another Gitbox session") {
+		t.Fatalf("code %d err %v\n%s", code, err, msgs)
+	}
+	gh.mu.Lock()
+	defer gh.mu.Unlock()
+	if gh.polls != 0 || strings.Contains(msgs.String(), "ABCD-1234") {
+		t.Fatalf("the user was asked to sign in for a busy workspace:\n%s", msgs)
 	}
 }

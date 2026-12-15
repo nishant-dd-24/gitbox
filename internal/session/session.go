@@ -156,6 +156,13 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	if err := setNonDumpable(); err != nil {
 		return -1, err
 	}
+	// Take the workspace before asking the user to sign in, so a second
+	// session for the same repository stops here, not after sign-in.
+	release, err := mgr.Lock(wid)
+	if err != nil {
+		return -1, err
+	}
+	cleanup.add("release workspace lock", func() error { release(); return nil })
 	var tok *auth.Token
 	if wid.IsDefault() {
 		_ = m.To(Authenticating, "skipped: default workspace has no repository")
@@ -177,11 +184,6 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		}
 	}
 	_ = m.To(Preparing, "")
-	release, err := mgr.Lock(wid)
-	if err != nil {
-		return -1, err
-	}
-	cleanup.add("release workspace lock", func() error { release(); return nil })
 	ws, err := mgr.Open(wid)
 	if err != nil {
 		return -1, err
