@@ -235,7 +235,8 @@ it, can reach. It does not make an untrusted machine trustworthy. Read the
   because those scripts are how most malicious packages run their code.
   This is a default set through environment variables, not a wall: code
   in the sandbox can unset them, and pip, cargo build scripts and make are
-  not covered.
+  not covered. When a package's error shows it needed its script (an
+  unbuilt native addon, say), Gitbox says so after the session.
 - The token cannot be revoked remotely; it is wiped locally, and a GitHub
   App's token expires after 8 hours. An OAuth App's token reaches every
   repository your account can reach and does not expire on its own;

@@ -162,7 +162,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 13.7 | Undo, revert (incl. merge commits), reset soft/mixed/hard with recovery checkpoint first; block when no checkpoint is possible | done (D-057) |
 | 13.8 | Force push: with-lease preferred, displaced commits shown, protected workflow per level, respects server protection | done (D-058; the level only places the action, Phase 14) |
 | 13.9 | Amend, cherry-pick, interactive rebase (advanced/expert) | done (D-059; rearranging covers the branch's own checkpoints; the level only places them, Phase 14) |
-| 13.10 | Plain explanation when a build fails because install scripts were skipped, with the per-session toggle (D-044) | todo |
+| 13.10 | Plain explanation when a build fails because install scripts were skipped, with the per-session toggle (D-044) | done (after the session; a narrow list of signs, D-044) |
 
 ## Phase 14 — Experience levels, explanations, activity history (addendum §2, §3, §8, §9, §11; D-024, D-025)
 | ID | Task | Status |

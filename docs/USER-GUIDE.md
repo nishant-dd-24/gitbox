@@ -49,7 +49,10 @@ reach, and Gitbox says so.
   a branch or tag, changing a tag, and refs outside branches and tags are
   refused. Force pushes are **not** blocked yet.
 - Package install scripts (npm, pnpm, Yarn) do not run in the strict
-  profile unless you pass `--install-scripts`.
+  profile unless you pass `--install-scripts`. Some packages need theirs
+  to build or download part of themselves; when the session's output
+  shows one of the messages such packages print, Gitbox explains this
+  after the session and gives the command to try again with scripts on.
 
 ## Profiles and backends
 
