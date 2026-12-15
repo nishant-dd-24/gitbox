@@ -178,8 +178,8 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 The design brief is Nishant's `docs/ui/DESIGN.md`. Every UI task follows it and `UI-DESIGN-RULES.md` as adapted for terminals in D-028, including its verification steps.
 | ID | Task | Status |
 |----|------|--------|
-| 15.0 | TUI token module mapping `docs/ui/DESIGN.md` tokens to colour roles (256/16-colour and `NO_COLOR` fallbacks), before any UI code | todo |
-| 15.1 | Bubbletea app skeleton (screens, lists, prompts, resize); record each dependency in DECISIONS | todo |
+| 15.0 | TUI token module mapping `docs/ui/DESIGN.md` tokens to colour roles (256/16-colour and `NO_COLOR` fallbacks), before any UI code (D-066) | todo |
+| 15.1 | Bubbletea app skeleton (screens, lists, prompts, resize), started by `gitbox ui`; dependencies recorded in D-065 | todo |
 | 15.2 | Preflight and device-auth gates; workbench: file changes and diff viewer | todo |
 | 15.3 | Checkpoint, upload, get latest, branches, activity | todo |
 | 15.4 | Recovery notices and actions; destructive-operation confirmations | todo |
