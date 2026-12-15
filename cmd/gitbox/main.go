@@ -9,6 +9,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
 	"github.com/nishant-dd-24/gitbox/internal/cli"
 	"github.com/nishant-dd-24/gitbox/internal/gitprep"
+	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxinit"
 	"github.com/nishant-dd-24/gitbox/internal/shim"
 	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
@@ -28,6 +29,8 @@ func main() {
 			os.Exit(gitprep.Main(os.Args[2:]))
 		case "__shim":
 			os.Exit(shim.Main(os.Args[2:]))
+		case "__snaplist":
+			os.Exit(recovery.ListMain(os.Args[2:]))
 		case "__probe":
 			args := os.Args[2:]
 			// Probes take the same system call filter as sessions
