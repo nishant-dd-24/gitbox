@@ -48,6 +48,11 @@ func TestSessionLifecycle(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v\n%s", code, err, msgs)
 	}
+	for _, want := range []string{"PREPARING -> VERIFYING", "VERIFYING -> RUNNING", "CLEANING -> DESTROYED (cleanup verified)"} {
+		if !strings.Contains(msgs.String(), want) {
+			t.Errorf("missing transition %q in\n%s", want, msgs)
+		}
+	}
 	out, _ := os.ReadFile(outPath)
 	id := strings.TrimSpace(string(out))
 	if !runtimedir.ValidSessionID(id) {

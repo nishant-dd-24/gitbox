@@ -56,15 +56,32 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, err
 	}
 	log := p.Log.WithSession(id)
+	m := NewMachine(func(t Transition) {
+		if t.Reason != "" {
+			log.Debugf("state %s -> %s (%s)", t.From, t.To, t.Reason)
+		} else {
+			log.Debugf("state %s -> %s", t.From, t.To)
+		}
+	})
 	cleanup := &steps{log: log}
 	defer func() {
+		reason := "command exited"
+		if err != nil {
+			reason = err.Error()
+		}
+		m.Terminate(reason)
+		_ = m.To(Cleaning, "")
 		if cerr := cleanup.run(); cerr != nil {
-			fmt.Fprintf(p.Stderr, "gitbox: %v\n", cerr)
+			_ = m.To(Failed, cerr.Error())
+			fmt.Fprintf(p.Stderr, "gitbox: session NOT fully destroyed: %v\n", cerr)
 			if err == nil {
 				err = cerr
 			}
+			return
 		}
+		_ = m.To(Destroyed, "cleanup verified")
 	}()
+	_ = m.To(Preflight, "")
 
 	wid, err := workspace.ParseID(p.Repo)
 	if err != nil {
@@ -74,6 +91,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	if err != nil {
 		return -1, err
 	}
+	// No GitHub authentication in this build (Phase 5).
+	_ = m.To(Authenticating, "skipped: not implemented in this build")
+	_ = m.To(Preparing, "")
 	release, err := mgr.Lock(wid)
 	if err != nil {
 		return -1, err
@@ -121,6 +141,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		sb.Kill()
 		return sb.VerifyGone(5 * time.Second)
 	})
+	_ = m.To(Verifying, "")
 	findings, err := sb.Verify()
 	if err != nil {
 		fmt.Fprintf(p.Stderr, "gitbox: the sandbox did not pass verification; nothing was run.\n%s", bwrap.Describe(findings))
@@ -130,6 +151,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	if err := sb.Proceed(); err != nil {
 		return -1, err
 	}
+	_ = m.To(Running, "")
 	code, err = sb.Wait()
 	log.Infof("command exited with status %d", code)
 	return code, err

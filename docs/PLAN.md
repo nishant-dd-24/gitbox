@@ -42,7 +42,7 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 ## Phase 3 — Lifecycle supervision
 | ID | Task | Status |
 |----|------|--------|
-| 3.1 | Session state machine with validated transitions | todo |
+| 3.1 | Session state machine with validated transitions | done |
 | 3.2 | pty allocation, raw mode, resize, relay | todo |
 | 3.3 | Signal handling (HUP/INT/TERM), terminal-closure detection | todo |
 | 3.4 | Cleanup orchestration with verified steps and explicit failure report | todo |
