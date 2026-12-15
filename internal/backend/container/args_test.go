@@ -83,11 +83,11 @@ func TestArgsHardening(t *testing.T) {
 
 func TestArgsUserMapping(t *testing.T) {
 	d, _ := Args(goodSpec(Docker))
-	if !has(d, "--user", "0:0") || has(d, "--userns", "keep-id") {
+	if !has(d, "--user", "0:0") || has(d, "--userns", "keep-id") || has(d, "--read-only-tmpfs=false") {
 		t.Errorf("docker: %q", d)
 	}
 	p, _ := Args(goodSpec(Podman))
-	if !has(p, "--userns", "keep-id", "--user", "1000:1000") {
+	if !has(p, "--read-only-tmpfs=false", "--userns", "keep-id", "--user", "1000:1000") {
 		t.Errorf("podman: %q", p)
 	}
 	if !has(p, "--tmpfs", "/tmp:rw,nosuid,nodev,size=536870912,mode=1777") {

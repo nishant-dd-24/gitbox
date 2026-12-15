@@ -181,7 +181,10 @@ func Args(s Spec) ([]string, error) {
 	// Under rootless Docker the session is uid 0, which owns the tmpfs.
 	tmpfsMode := "0700"
 	if s.Kind == Podman {
-		args = append(args, "--userns", "keep-id",
+		// --read-only-tmpfs=false: with --read-only Podman otherwise adds
+		// its own tmpfs at /tmp, /var/tmp, /run and /dev/shm; Gitbox
+		// mounts exactly the ones it needs.
+		args = append(args, "--read-only-tmpfs=false", "--userns", "keep-id",
 			"--user", strconv.Itoa(s.UID)+":"+strconv.Itoa(s.GID))
 		tmpfsMode = "1777"
 	} else {
