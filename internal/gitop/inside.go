@@ -90,6 +90,16 @@ func Run(dir, remote string, in io.Reader) *Result {
 		r.Moved, oerr = g.switchTo(req.Branch, req.Rev, req.Create)
 	case OpDeleteBranch:
 		r.Moved, oerr = g.deleteBranch(req.Branch, req.Force)
+	case OpMerge:
+		r.Combined, oerr = g.merge(req.Rev, req.Identity)
+	case OpConflict:
+		r.Conflict, oerr = g.conflict(req.Paths[0])
+	case OpResolve:
+		r.Status, oerr = g.resolve(req.Paths, req.Take)
+	case OpFinish:
+		r.Commit, oerr = g.finish(req.Identity)
+	case OpAbort:
+		r.Commit, oerr = g.abort()
 	}
 	if oerr != nil {
 		return &Result{Version: Version, Error: oerr}
@@ -217,6 +227,9 @@ func (g *gitRunner) status() (*Status, *Error) {
 	s, perr := parseStatus(out)
 	if perr != nil {
 		return nil, &Error{Kind: ErrGitFailed, Detail: "unexpected git status output: " + perr.Error()}
+	}
+	if s.Merging, err = g.revID("MERGE_HEAD"); err != nil {
+		return nil, err
 	}
 	return s, nil
 }
@@ -485,18 +498,12 @@ func (g *gitRunner) commit(message string, paths []string, id *Identity) (*Saved
 	} else if len(out) == 0 {
 		return nil, &Error{Kind: ErrNothingToSave}
 	}
-	commit := []string{"commit", "--quiet", "--only", "--no-edit", "--cleanup=strip", "-m", message}
-	// The repository's own identity wins; the user's is the fallback.
-	if id != nil {
-		if _, err := g.run(4096, "config", "--get", "user.email"); err != nil {
-			commit = append([]string{"-c", "user.name=" + id.Name, "-c", "user.email=" + id.Email}, commit...)
-		}
-	}
+	commit := append(g.identity(id), "commit", "--quiet", "--only", "--no-edit", "--cleanup=strip", "-m", message)
 	_, err := g.run(MaxDetailBytes, append(commit, tail...)...)
 	if err != nil {
 		d := err.Detail
 		switch {
-		case strings.Contains(d, "tell me who you are") || strings.Contains(d, "unable to auto-detect email") || strings.Contains(d, "empty ident") || strings.Contains(d, "auto-detection is disabled"):
+		case noIdentity(d):
 			return nil, &Error{Kind: ErrNoIdentity, Detail: d}
 		case strings.Contains(d, "nothing to commit") || strings.Contains(d, "no changes added to commit") || strings.Contains(d, "nothing added to commit"):
 			return nil, &Error{Kind: ErrNothingToSave}
@@ -786,4 +793,261 @@ func (g *gitRunner) deleteBranch(branch string, force bool) (*Moved, *Error) {
 	// Its settings (what it tracks) go with it; there may be none.
 	_, _ = g.run(4096, "config", "--remove-section", "branch."+branch)
 	return &Moved{Branch: branch, Old: id}, nil
+}
+
+// identity is the -c settings that record id when the repository sets no
+// identity of its own; the repository's wins.
+func (g *gitRunner) identity(id *Identity) []string {
+	if id == nil {
+		return nil
+	}
+	if _, err := g.run(4096, "config", "--get", "user.email"); err == nil {
+		return nil
+	}
+	return []string{"-c", "user.name=" + id.Name, "-c", "user.email=" + id.Email}
+}
+
+func noIdentity(d string) bool {
+	return strings.Contains(d, "tell me who you are") || strings.Contains(d, "unable to auto-detect email") ||
+		strings.Contains(d, "empty ident") || strings.Contains(d, "auto-detection is disabled")
+}
+
+// conflicts lists the files with unresolved conflicts.
+func (g *gitRunner) conflicts() ([]string, *Error) {
+	out, err := g.run(MaxResultBytes/4, "diff", "--name-only", "-z", "--diff-filter=U")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
+}
+
+// merge combines rev into the current branch. When files conflict it
+// stops there, with the conflicts listed and nothing recorded; the
+// combination is then finished or aborted.
+func (g *gitRunner) merge(rev string, id *Identity) (*Combined, *Error) {
+	if m, err := g.revID("MERGE_HEAD"); err != nil {
+		return nil, err
+	} else if m != "" {
+		return nil, &Error{Kind: ErrConflict, Detail: "a combination is already in progress"}
+	}
+	b, err := g.run(4096, "symbolic-ref", "-q", "--short", "HEAD")
+	if err != nil {
+		return nil, &Error{Kind: ErrBadRequest, Detail: "not on a branch"}
+	}
+	c := &Combined{Branch: strings.TrimSpace(string(b))}
+	if c.Old, err = g.revID("HEAD"); err != nil {
+		return nil, err
+	}
+	theirs, err := g.revID(rev)
+	if err != nil {
+		return nil, err
+	}
+	if c.Old == "" || theirs == "" {
+		return nil, &Error{Kind: ErrBadRevision}
+	}
+	args := append(g.identity(id), "-c", "submodule.recurse=false", "merge", "--quiet", "--no-edit", "--no-stat", "--no-verify-signatures", theirs)
+	if _, merr := g.run(MaxDetailBytes, args...); merr != nil {
+		conflicts, err := g.conflicts()
+		if err != nil {
+			return nil, err
+		}
+		if len(conflicts) > MaxFiles {
+			return nil, &Error{Kind: ErrTooLarge}
+		}
+		switch {
+		case len(conflicts) > 0:
+			c.Conflicts = conflicts
+			return c, nil
+		case strings.Contains(merr.Detail, "would be overwritten") || strings.Contains(merr.Detail, "Please commit your changes or stash them"):
+			return nil, &Error{Kind: ErrLocalChanges, Detail: merr.Detail}
+		case noIdentity(merr.Detail):
+			_, _ = g.run(MaxDetailBytes, "merge", "--abort")
+			return nil, &Error{Kind: ErrNoIdentity, Detail: merr.Detail}
+		}
+		return nil, merr
+	}
+	if c.New, err = g.revID("HEAD"); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// stages returns the index entries of a conflicted path by stage (1 base,
+// 2 ours, 3 theirs): their object ids.
+func (g *gitRunner) stages(path string) (map[int]string, *Error) {
+	out, err := g.run(MaxDetailBytes, "ls-files", "-u", "-z", "--", path)
+	if err != nil {
+		return nil, err
+	}
+	st := map[int]string{}
+	for _, rec := range strings.Split(string(out), "\x00") {
+		if rec == "" {
+			continue
+		}
+		meta, name, ok := strings.Cut(rec, "\t")
+		f := strings.Fields(meta)
+		if !ok || name != path || len(f) != 3 || len(f[2]) != 1 || f[2][0] < '1' || f[2][0] > '3' || !ValidID(f[1]) {
+			return nil, &Error{Kind: ErrGitFailed, Detail: "unexpected git ls-files output"}
+		}
+		st[int(f[2][0]-'0')] = f[1]
+	}
+	if len(st) == 0 {
+		return nil, &Error{Kind: ErrBadRequest, Detail: "not a conflicted file"}
+	}
+	return st, nil
+}
+
+// conflict returns the versions of a conflicted file.
+func (g *gitRunner) conflict(path string) (*Conflict, *Error) {
+	st, err := g.stages(path)
+	if err != nil {
+		return nil, err
+	}
+	c := &Conflict{Path: path}
+	read := func(stage int, has *bool, text *string) *Error {
+		id, ok := st[stage]
+		if !ok {
+			return nil
+		}
+		*has = true
+		out, over, err := g.runCut(MaxVersionBytes, "cat-file", "blob", id)
+		if err != nil {
+			return err
+		}
+		if over {
+			c.Truncated = true
+			for len(out) > 0 && !utf8.Valid(out) {
+				out = out[:len(out)-1]
+			}
+		}
+		if bytes.IndexByte(out, 0) >= 0 || !utf8.Valid(out) {
+			c.Binary = true
+		}
+		*text = string(out)
+		return nil
+	}
+	for stage, f := range map[int]struct {
+		has  *bool
+		text *string
+	}{1: {&c.HasBase, &c.Base}, 2: {&c.HasOurs, &c.Ours}, 3: {&c.HasTheirs, &c.Theirs}} {
+		if err := read(stage, f.has, f.text); err != nil {
+			return nil, err
+		}
+	}
+	if c.Binary {
+		c.Base, c.Ours, c.Theirs = "", "", ""
+	}
+	return c, nil
+}
+
+// hasMarkers says whether text still holds conflict markers.
+func hasMarkers(text []byte) bool {
+	for _, m := range []string{"<<<<<<< ", "=======\n", ">>>>>>> "} {
+		if bytes.HasPrefix(text, []byte(m)) || bytes.Contains(text, []byte("\n"+m)) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolve settles conflicted paths: with ours or theirs, that side's
+// version (a side that deleted the file deletes it); with edited, the
+// file as it is, which must no longer hold conflict markers.
+func (g *gitRunner) resolve(paths []string, take string) (*Status, *Error) {
+	for _, p := range paths {
+		st, err := g.stages(p)
+		if err != nil {
+			return nil, err
+		}
+		gone := false
+		switch take {
+		case TakeOurs, TakeTheirs:
+			stage := map[string]int{TakeOurs: 2, TakeTheirs: 3}[take]
+			if _, ok := st[stage]; !ok {
+				gone = true
+			} else if _, err := g.run(MaxDetailBytes, "checkout", "--"+take, "--", p); err != nil {
+				return nil, err
+			}
+		case TakeEdited:
+			full := filepath.Join(g.dir, p)
+			fi, lerr := os.Lstat(full)
+			switch {
+			case lerr != nil:
+				gone = true
+			case fi.Mode().IsRegular():
+				b, rerr := os.ReadFile(full)
+				if rerr != nil {
+					return nil, &Error{Kind: ErrGitFailed, Detail: "reading " + p}
+				}
+				if hasMarkers(b) {
+					return nil, &Error{Kind: ErrConflict, Detail: p + " still holds conflict markers"}
+				}
+			}
+		}
+		if gone {
+			if _, err := g.run(MaxDetailBytes, "rm", "--quiet", "--force", "--ignore-unmatch", "--", p); err != nil {
+				return nil, err
+			}
+		} else if _, err := g.run(MaxDetailBytes, "add", "--", p); err != nil {
+			return nil, err
+		}
+	}
+	return g.status()
+}
+
+// finish records the combination once no file conflicts, with the
+// message git prepared.
+func (g *gitRunner) finish(id *Identity) (*Saved, *Error) {
+	if m, err := g.revID("MERGE_HEAD"); err != nil {
+		return nil, err
+	} else if m == "" {
+		return nil, &Error{Kind: ErrNothingToSave, Detail: "no combination in progress"}
+	}
+	if c, err := g.conflicts(); err != nil {
+		return nil, err
+	} else if len(c) > 0 {
+		return nil, &Error{Kind: ErrConflict}
+	}
+	if _, err := g.run(MaxDetailBytes, append(g.identity(id), "commit", "--quiet", "--no-edit")...); err != nil {
+		if noIdentity(err.Detail) {
+			return nil, &Error{Kind: ErrNoIdentity, Detail: err.Detail}
+		}
+		return nil, err
+	}
+	return g.head()
+}
+
+// abort goes back to how things were before combining.
+func (g *gitRunner) abort() (*Saved, *Error) {
+	if m, err := g.revID("MERGE_HEAD"); err != nil {
+		return nil, err
+	} else if m == "" {
+		return nil, &Error{Kind: ErrNothingToSave, Detail: "no combination in progress"}
+	}
+	if _, err := g.run(MaxDetailBytes, "merge", "--abort"); err != nil {
+		return nil, err
+	}
+	return g.head()
+}
+
+// head is the current commit and branch.
+func (g *gitRunner) head() (*Saved, *Error) {
+	id, err := g.revID("HEAD")
+	if err != nil {
+		return nil, err
+	}
+	if id == "" {
+		return nil, &Error{Kind: ErrBadRevision}
+	}
+	s := &Saved{ID: id}
+	if b, err := g.run(4096, "symbolic-ref", "-q", "--short", "HEAD"); err == nil {
+		s.Branch = strings.TrimSpace(string(b))
+	}
+	return s, nil
 }

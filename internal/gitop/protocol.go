@@ -52,7 +52,24 @@ const (
 	// Branches (PLAN 13.5).
 	OpSwitch       = "switch"        // switch to a branch, or create one and switch
 	OpDeleteBranch = "delete-branch" // delete a local branch, keeping its commits
+	// Combining work (PLAN 13.6).
+	OpMerge    = "merge"        // combine a revision into the current branch
+	OpConflict = "conflict"     // both versions of one conflicted file
+	OpResolve  = "resolve"      // settle conflicted files one way
+	OpFinish   = "finish-merge" // record the combination once nothing conflicts
+	OpAbort    = "abort-merge"  // go back to before combining
 )
+
+// Ways to settle a conflicted file.
+const (
+	TakeOurs   = "ours"   // the version on the current branch
+	TakeTheirs = "theirs" // the version being combined in
+	TakeEdited = "edited" // the file as the user edited it, markers removed
+)
+
+// MaxVersionBytes is how much of each version of a conflicted file is
+// returned.
+const MaxVersionBytes = 1 << 20
 
 // KeptRef is where a deleted branch's last commit is kept, so deleting a
 // branch never loses work (D-055).
@@ -72,7 +89,11 @@ const MaxMessageBytes = 16 << 10
 
 // Writes says whether op changes the workspace or the repository.
 func Writes(op string) bool {
-	return op == OpCommit || op == OpSwitch || op == OpDeleteBranch || Network(op)
+	switch op {
+	case OpCommit, OpSwitch, OpDeleteBranch, OpMerge, OpResolve, OpFinish, OpAbort:
+		return true
+	}
+	return Network(op)
 }
 
 // Request is one operation.
@@ -90,6 +111,8 @@ type Request struct {
 	Create bool `json:"create,omitempty"`
 	// Delete-branch: delete even with commits no other branch has.
 	Force bool `json:"force,omitempty"`
+	// Resolve: how to settle the files in Paths.
+	Take string `json:"take,omitempty"`
 	// Diff: the staged changes instead of the working tree's, or the
 	// working tree against Rev, and the paths to limit it to (none is all).
 	Staged bool     `json:"staged,omitempty"`
@@ -167,6 +190,31 @@ type Result struct {
 	Diff     *Diff     `json:"diff,omitempty"`
 	Commit   *Saved    `json:"commit,omitempty"`
 	Moved    *Moved    `json:"moved,omitempty"`
+	Combined *Combined `json:"combined,omitempty"`
+	Conflict *Conflict `json:"conflict,omitempty"`
+}
+
+// Combined is the outcome of a merge: New is the new commit, or "" when
+// files conflict and are listed in Conflicts.
+type Combined struct {
+	Branch    string   `json:"branch"`
+	Old       string   `json:"old"`
+	New       string   `json:"new,omitempty"`
+	Conflicts []string `json:"conflicts,omitempty"`
+}
+
+// Conflict is both sides of one conflicted file. A missing side was
+// deleted on that side; a side over MaxVersionBytes is cut and marked.
+type Conflict struct {
+	Path      string `json:"path"`
+	Base      string `json:"base,omitempty"`
+	Ours      string `json:"ours,omitempty"`
+	Theirs    string `json:"theirs,omitempty"`
+	HasBase   bool   `json:"has_base"`
+	HasOurs   bool   `json:"has_ours"`
+	HasTheirs bool   `json:"has_theirs"`
+	Binary    bool   `json:"binary"`
+	Truncated bool   `json:"truncated"`
 }
 
 // Moved is a branch that an upload or a get-latest moved; Old equals New
@@ -188,6 +236,7 @@ type Status struct {
 	Head     string `json:"head,omitempty"`     // commit id; "" before the first commit
 	Branch   string `json:"branch,omitempty"`   // "" when detached
 	Upstream string `json:"upstream,omitempty"` // e.g. origin/main
+	Merging  string `json:"merging,omitempty"`  // the commit being combined in, mid-merge
 	Ahead    int    `json:"ahead"`
 	Behind   int    `json:"behind"`
 	Files    []File `json:"files"`
@@ -331,10 +380,38 @@ func (r *Request) Check() error {
 	if r.Branch != "" && r.Op != OpPush && r.Op != OpPull && r.Op != OpSwitch && r.Op != OpDeleteBranch {
 		return errors.New("branch is for push, pull, switch and delete-branch")
 	}
-	if r.Create && r.Op != OpSwitch || r.Force && r.Op != OpDeleteBranch {
-		return errors.New("create is for switch, force for delete-branch")
+	if r.Create && r.Op != OpSwitch || r.Force && r.Op != OpDeleteBranch || r.Take != "" && r.Op != OpResolve {
+		return errors.New("create is for switch, force for delete-branch, take for resolve")
+	}
+	if r.Identity != nil && !r.Identity.Valid() {
+		return errors.New("the identity is not a valid name and email")
 	}
 	switch r.Op {
+	case OpMerge, OpFinish, OpAbort:
+		if r.Branch != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" {
+			return fmt.Errorf("%s takes no arguments but a revision and an identity", r.Op)
+		}
+		if (r.Op == OpMerge) != (r.Rev != "") || (r.Rev != "" && !ValidRev(r.Rev)) {
+			return errors.New("merge takes a revision")
+		}
+		if r.Op == OpAbort && r.Identity != nil {
+			return errors.New("abort-merge takes no identity")
+		}
+	case OpConflict, OpResolve:
+		if r.Branch != "" || r.Rev != "" || r.Limit != 0 || r.Staged || r.Message != "" || r.Identity != nil {
+			return fmt.Errorf("%s takes paths", r.Op)
+		}
+		if len(r.Paths) == 0 || len(r.Paths) > MaxFiles || (r.Op == OpConflict && len(r.Paths) != 1) {
+			return fmt.Errorf("%s takes one path, resolve at least one", r.Op)
+		}
+		for _, p := range r.Paths {
+			if !ValidPath(p) {
+				return errors.New("a path is not valid")
+			}
+		}
+		if r.Op == OpResolve && r.Take != TakeOurs && r.Take != TakeTheirs && r.Take != TakeEdited {
+			return errors.New("resolve takes ours, theirs or edited")
+		}
 	case OpSwitch, OpDeleteBranch:
 		if !ValidRefName(r.Branch) || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" || r.Identity != nil {
 			return fmt.Errorf("%s takes a branch", r.Op)
@@ -439,7 +516,7 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		return nil, bad("protocol version %d", r.Version)
 	}
 	set := 0
-	for _, p := range []bool{r.Status != nil, r.Log != nil, r.Branches != nil, r.Diff != nil, r.Commit != nil, r.Moved != nil} {
+	for _, p := range []bool{r.Status != nil, r.Log != nil, r.Branches != nil, r.Diff != nil, r.Commit != nil, r.Moved != nil, r.Combined != nil, r.Conflict != nil} {
 		if p {
 			set++
 		}
@@ -484,9 +561,30 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		}
 	case OpDiff:
 		err = checkDiff(r.Diff)
-	case OpCommit:
+	case OpCommit, OpFinish, OpAbort:
 		if r.Commit == nil || !ValidID(r.Commit.ID) || (r.Commit.Branch != "" && !ValidRefName(r.Commit.Branch)) {
 			err = errors.New("bad commit result")
+		}
+	case OpResolve:
+		err = checkStatus(r.Status)
+	case OpMerge:
+		c := r.Combined
+		switch {
+		case c == nil || !ValidRefName(c.Branch) || !ValidID(c.Old) || len(c.Conflicts) > MaxFiles:
+			err = errors.New("bad merge result")
+		case (c.New == "") == (len(c.Conflicts) == 0) || (c.New != "" && !ValidID(c.New)):
+			err = errors.New("a merge result needs a commit or conflicts")
+		}
+		for _, p := range c.Conflicts {
+			if err == nil && !ValidPath(p) {
+				err = errors.New("bad conflicted path")
+			}
+		}
+	case OpConflict:
+		c := r.Conflict
+		if c == nil || c.Path != req.Paths[0] || len(c.Base) > MaxVersionBytes || len(c.Ours) > MaxVersionBytes || len(c.Theirs) > MaxVersionBytes ||
+			(!c.HasBase && c.Base != "") || (!c.HasOurs && c.Ours != "") || (!c.HasTheirs && c.Theirs != "") || (c.Binary && c.Base+c.Ours+c.Theirs != "") {
+			err = errors.New("bad conflict")
 		}
 	default:
 		err = errors.New("unknown op")
@@ -511,6 +609,9 @@ func checkStatus(s *Status) error {
 	}
 	if s.Upstream != "" && !ValidRefName(s.Upstream) {
 		return errors.New("bad upstream name")
+	}
+	if s.Merging != "" && !ValidID(s.Merging) {
+		return errors.New("bad merge head")
 	}
 	if s.Ahead < 0 || s.Behind < 0 || (s.Upstream == "" && (s.Ahead != 0 || s.Behind != 0)) {
 		return errors.New("bad ahead/behind")

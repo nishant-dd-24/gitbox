@@ -631,3 +631,152 @@ func TestSwitchAndDeleteBranch(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeAndResolve(t *testing.T) {
+	dir, _ := repo(t)
+	git(t, dir, "checkout", "-q", "-b", "idea")
+	write(t, dir, "a.txt", "one\ntwo\nidea\n")
+	write(t, dir, "i.txt", "idea\n")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "idea")
+	git(t, dir, "checkout", "-q", "main")
+	write(t, dir, "m.txt", "main\n")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "main")
+	main2 := git(t, dir, "rev-parse", "HEAD")
+
+	// A clean combination makes a commit.
+	r, err := do(t, dir, Request{Op: OpMerge, Rev: "idea", Identity: &Identity{Name: "Ada", Email: "ada@example.com"}})
+	if err != nil || r.Combined.Old != main2 || r.Combined.New == "" || len(r.Combined.Conflicts) != 0 || r.Combined.Branch != "main" {
+		t.Fatalf("merge: %+v %v", r, err)
+	}
+	if parents := git(t, dir, "log", "-1", "--format=%P"); len(strings.Fields(parents)) != 2 {
+		t.Fatalf("not a merge commit: %s", parents)
+	}
+
+	// A conflicting one stops, lists the files and reports the state.
+	git(t, dir, "reset", "-q", "--hard", main2)
+	write(t, dir, "a.txt", "one\ntwo\nmain\n")
+	git(t, dir, "commit", "-q", "-am", "main edit")
+	git(t, dir, "rm", "-q", "old.txt")
+	git(t, dir, "commit", "-q", "-m", "drop old")
+	git(t, dir, "checkout", "-q", "idea")
+	write(t, dir, "old.txt", "changed on idea\n")
+	git(t, dir, "commit", "-q", "-am", "edit old")
+	git(t, dir, "checkout", "-q", "main")
+	before := git(t, dir, "rev-parse", "HEAD")
+	id := &Identity{Name: "Ada", Email: "ada@example.com"}
+	r, err = do(t, dir, Request{Op: OpMerge, Rev: "idea", Identity: id})
+	if err != nil || r.Combined.New != "" || strings.Join(r.Combined.Conflicts, ",") != "a.txt,old.txt" {
+		t.Fatalf("conflicting merge: %+v %v", r, err)
+	}
+	if _, err := do(t, dir, Request{Op: OpMerge, Rev: "idea"}); !isKind(err, ErrConflict) {
+		t.Fatalf("merge during a merge: %v", err)
+	}
+	r, err = do(t, dir, Request{Op: OpStatus})
+	if err != nil || r.Status.Merging != git(t, dir, "rev-parse", "idea") {
+		t.Fatalf("status mid-merge: %+v %v", r.Status, err)
+	}
+	r, err = do(t, dir, Request{Op: OpConflict, Paths: []string{"a.txt"}})
+	if err != nil || !r.Conflict.HasBase || r.Conflict.Ours != "one\ntwo\nmain\n" || r.Conflict.Theirs != "one\ntwo\nidea\n" {
+		t.Fatalf("conflict: %+v %v", r, err)
+	}
+	r, err = do(t, dir, Request{Op: OpConflict, Paths: []string{"old.txt"}})
+	if err != nil || r.Conflict.HasOurs || !r.Conflict.HasTheirs {
+		t.Fatalf("delete/modify conflict: %+v %v", r, err)
+	}
+	if _, err := do(t, dir, Request{Op: OpConflict, Paths: []string{"m.txt"}}); !isKind(err, ErrBadRequest) {
+		t.Fatalf("conflict of a clean file: %v", err)
+	}
+	if _, err := do(t, dir, Request{Op: OpFinish}); !isKind(err, ErrConflict) {
+		t.Fatalf("finish with conflicts: %v", err)
+	}
+
+	// Edited with markers left is refused; then resolved three ways.
+	if _, err := do(t, dir, Request{Op: OpResolve, Paths: []string{"a.txt"}, Take: TakeEdited}); !isKind(err, ErrConflict) {
+		t.Fatalf("resolve with markers: %v", err)
+	}
+	write(t, dir, "a.txt", "one\ntwo\nmain and idea\n")
+	if _, err := do(t, dir, Request{Op: OpResolve, Paths: []string{"a.txt"}, Take: TakeEdited}); err != nil {
+		t.Fatal(err)
+	}
+	r, err = do(t, dir, Request{Op: OpResolve, Paths: []string{"old.txt"}, Take: TakeOurs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range r.Status.Files {
+		if f.Kind == KindConflict {
+			t.Fatalf("still conflicted: %+v", f)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "old.txt")); err == nil {
+		t.Fatal("taking our deletion kept the file")
+	}
+	r, err = do(t, dir, Request{Op: OpFinish, Identity: id})
+	if err != nil || r.Commit.Branch != "main" {
+		t.Fatalf("finish: %+v %v", r, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(got) != "one\ntwo\nmain and idea\n" {
+		t.Fatalf("a.txt = %q", got)
+	}
+
+	// Abort goes back to before combining.
+	git(t, dir, "reset", "-q", "--hard", before)
+	if _, err := do(t, dir, Request{Op: OpMerge, Rev: "idea", Identity: id}); err != nil {
+		t.Fatal(err)
+	}
+	r, err = do(t, dir, Request{Op: OpResolve, Paths: []string{"a.txt"}, Take: TakeTheirs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err = do(t, dir, Request{Op: OpAbort}); err != nil || r.Commit.ID != before {
+		t.Fatalf("abort: %+v %v", r, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(got) != "one\ntwo\nmain\n" {
+		t.Fatalf("a.txt after abort = %q", got)
+	}
+	if _, err := do(t, dir, Request{Op: OpAbort}); !isKind(err, ErrNothingToSave) {
+		t.Fatalf("abort with nothing: %v", err)
+	}
+	for _, r := range []Request{
+		{Op: OpMerge},
+		{Op: OpMerge, Rev: "-x"},
+		{Op: OpFinish, Rev: "x"},
+		{Op: OpAbort, Identity: id},
+		{Op: OpConflict, Paths: []string{"a", "b"}},
+		{Op: OpResolve, Paths: []string{"a"}},
+		{Op: OpResolve, Paths: []string{"a"}, Take: "mine"},
+		{Op: OpStatus, Take: TakeOurs},
+	} {
+		r.Version = Version
+		if r.Check() == nil {
+			t.Errorf("%+v accepted", r)
+		}
+	}
+}
+
+func TestParseMergeResults(t *testing.T) {
+	id := strings.Repeat("a", 40)
+	merge := &Request{Version: Version, Op: OpMerge, Rev: "x"}
+	conflict := &Request{Version: Version, Op: OpConflict, Paths: []string{"a.txt"}}
+	for _, c := range []struct {
+		req  *Request
+		body string
+	}{
+		{merge, `{"version":1,"combined":{"branch":"main","old":"` + id + `"}}`},
+		{merge, `{"version":1,"combined":{"branch":"main","old":"` + id + `","new":"` + id + `","conflicts":["a"]}}`},
+		{merge, `{"version":1,"combined":{"branch":"-x","old":"` + id + `","new":"` + id + `"}}`},
+		{merge, `{"version":1,"combined":{"branch":"main","old":"` + id + `","conflicts":["../a"]}}`},
+		{conflict, `{"version":1,"conflict":{"path":"b.txt","has_base":false,"has_ours":false,"has_theirs":false,"binary":false,"truncated":false}}`},
+		{conflict, `{"version":1,"conflict":{"path":"a.txt","ours":"x","has_base":false,"has_ours":false,"has_theirs":false,"binary":false,"truncated":false}}`},
+		{conflict, `{"version":1,"conflict":{"path":"a.txt","ours":"x","has_base":false,"has_ours":true,"has_theirs":false,"binary":true,"truncated":false}}`},
+		{&Request{Version: Version, Op: OpStatus}, `{"version":1,"status":{"merging":"zz","ahead":0,"behind":0,"files":[]}}`},
+	} {
+		if _, err := ParseResult(c.req, []byte(c.body)); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s accepted: %v", c.body, err)
+		}
+	}
+	if _, err := ParseResult(merge, []byte(`{"version":1,"combined":{"branch":"main","old":"`+id+`","conflicts":["a.txt"]}}`)); err != nil {
+		t.Errorf("conflicted merge refused: %v", err)
+	}
+}
