@@ -125,7 +125,9 @@ func Args(s Spec) ([]string, error) {
 	for _, p := range s.ExtraRO {
 		args = append(args, "--ro-bind", p, p)
 	}
-	args = append(args, "--proc", "/proc", "--dev", "/dev")
+	// bwrap's /dev is an unbounded tmpfs; make it read-only. The device
+	// nodes and /dev/pts are separate mounts and stay usable.
+	args = append(args, "--proc", "/proc", "--dev", "/dev", "--remount-ro", "/dev")
 	size := strconv.FormatInt(s.TmpfsBytes, 10)
 	for _, t := range writableTmpfs {
 		args = append(args, "--size", size, "--perms", "0700", "--tmpfs", t)

@@ -69,6 +69,7 @@ func TestArgsLayout(t *testing.T) {
 		{"--ro-bind", "/dev/shm/gitbox-1/abc/etc/passwd", "/etc/passwd"},
 		{"--ro-bind", root + "/etc/ssl", "/etc/ssl"},
 		{"--ro-bind", root + "/etc/ld.so.cache", "/etc/ld.so.cache"},
+		{"--dev", "/dev", "--remount-ro", "/dev"},
 		{"--size", "536870912", "--perms", "0700", "--tmpfs", "/tmp"},
 		{"--size", "536870912", "--perms", "0700", "--tmpfs", "/run"},
 		{"--size", "536870912", "--perms", "0700", "--tmpfs", "/home/gitbox"},

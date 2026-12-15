@@ -96,7 +96,7 @@ Root is a fresh tmpfs. Mounts, in order:
 | `/etc/passwd`, `/etc/group`, `/etc/hosts`, `/etc/resolv.conf`, `/etc/nsswitch.conf` | generated in `<rt>/etc` | ro |
 | `/etc/ssl`, `/etc/ca-certificates`, `/etc/alternatives`, `/etc/ld.so.cache`, `/etc/localtime` | host, if present | ro |
 | `/proc` | new procfs (inside PID ns) | rw by kernel rules |
-| `/dev` | bwrap minimal devtmpfs: null zero full random urandom tty, new devpts, shm | — |
+| `/dev` | bwrap minimal /dev: null zero full random urandom tty bound from the host, new devpts; no `/dev/shm` | the `/dev` tmpfs itself is remounted ro right after creation (it has no size limit); device nodes and `/dev/pts` are separate rw mounts |
 | `/tmp`, `/run`, `/home/gitbox` | tmpfs, size-limited | rw |
 | `/run/gitbox/egress.sock`, `/run/gitbox/git.sock` | `<rt>` sockets | rw (socket) |
 | `/run/gitbox/gitbox` | the running gitbox executable | ro |
