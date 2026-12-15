@@ -78,14 +78,17 @@ const (
 	slowDownStep    = 5 * time.Second
 )
 
-// NewHTTPClient returns a client for GitHub's auth endpoints: TLS
-// verified, no redirects, an optional upstream proxy (http://host:port)
-// and a 30 s request timeout.
-func NewHTTPClient(upstream string) (*http.Client, error) {
+// NewTransport returns the transport for host-side requests to GitHub:
+// TLS verified, the host environment's proxy variables ignored, and the
+// configured upstream proxy (http://host:port) when set (D-033).
+func NewTransport(upstream string) (*http.Transport, error) {
 	tr := &http.Transport{
-		ForceAttemptHTTP2:   true,
-		TLSHandshakeTimeout: 15 * time.Second,
-		Proxy:               nil, // the host environment's proxy variables are not used (D-033)
+		ForceAttemptHTTP2:     true,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Minute,
+		MaxIdleConnsPerHost:   4,
+		IdleConnTimeout:       90 * time.Second,
+		Proxy:                 nil,
 	}
 	if upstream != "" {
 		u, err := url.Parse(upstream)
@@ -94,13 +97,20 @@ func NewHTTPClient(upstream string) (*http.Client, error) {
 		}
 		tr.Proxy = http.ProxyURL(u)
 	}
-	return &http.Client{
-		Transport: tr,
-		Timeout:   30 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}, nil
+	return tr, nil
+}
+
+// NoRedirect makes a client return redirects instead of following them.
+func NoRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// NewHTTPClient returns a client for GitHub's auth endpoints: the
+// transport of NewTransport, no redirects and a 30 s request timeout.
+func NewHTTPClient(upstream string) (*http.Client, error) {
+	tr, err := NewTransport(upstream)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{Transport: tr, Timeout: 30 * time.Second, CheckRedirect: NoRedirect}, nil
 }
 
 func (f *Flow) now() time.Time {
