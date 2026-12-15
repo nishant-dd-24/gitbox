@@ -239,7 +239,8 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	if cg != nil {
 		sc.Cgroup = cg.Dir()
 	}
-	term.configure(&sc)
+	sio := term.configure()
+	sc.PTY, sc.Stdin, sc.Stdout, sc.Stderr = sio.PTY, sio.Stdin, sio.Stdout, sio.Stderr
 	sb, err := bwrap.Start(ctx, sc)
 	if err != nil {
 		return -1, err

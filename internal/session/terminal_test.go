@@ -7,7 +7,6 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
 	"github.com/nishant-dd-24/gitbox/internal/pty"
 )
 
@@ -50,8 +49,7 @@ func TestTerminalNeverPassesHostTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var c bwrap.StartConfig
-	tm.configure(&c)
+	c := tm.configure()
 	if c.PTY || c.Stdin != r || c.Stdout != w || c.Stderr != tm.msgW {
 		t.Fatalf("pipes: %+v", c)
 	}
@@ -69,8 +67,7 @@ func TestTerminalNeverPassesHostTerminal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var c bwrap.StartConfig
-		tm.configure(&c)
+		c := tm.configure()
 		for _, f := range []*os.File{c.Stdin, c.Stdout, c.Stderr} {
 			if pty.IsTerminal(f.Fd()) {
 				t.Fatalf("terminal passed to bwrap: %+v", c)

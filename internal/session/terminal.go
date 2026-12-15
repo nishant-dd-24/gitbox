@@ -12,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
 	"github.com/nishant-dd-24/gitbox/internal/pty"
 )
 
@@ -152,15 +151,25 @@ func newTerminal(stdin, stdout *os.File, stderr io.Writer) (*terminal, error) {
 	return t, nil
 }
 
-// configure sets the stdio and terminal mode of the sandbox.
-func (t *terminal) configure(c *bwrap.StartConfig) {
-	c.Stderr = t.msgW
+// stdio is how the sandbox (bwrap or the container engine client) is
+// started: its standard descriptors and whether __init allocates a pty.
+type stdio struct {
+	PTY                   bool
+	Stdin, Stdout, Stderr *os.File
+}
+
+// configure returns the stdio and terminal mode of the sandbox.
+func (t *terminal) configure() stdio {
 	if t.interactive {
-		c.PTY = true
-		c.Stdin, c.Stdout = t.devnull, t.msgW
-		return
+		return stdio{PTY: true, Stdin: t.devnull, Stdout: t.msgW, Stderr: t.msgW}
 	}
-	c.Stdin, c.Stdout = t.stdin, t.stdout
+	return stdio{Stdin: t.stdin, Stdout: t.stdout, Stderr: t.msgW}
+}
+
+// ptySource is the part of a sandbox the terminal hand-over uses.
+type ptySource interface {
+	ReceivePTY(timeout time.Duration) (*os.File, error)
+	PTYReady() error
 }
 
 // started releases the supervisor's copy of descriptors bwrap inherited.
@@ -172,7 +181,7 @@ func (t *terminal) started() {
 // attach completes the terminal hand-over after Proceed: it receives the
 // sandbox pty, sizes it, puts the host terminal in raw mode and starts the
 // relays. end is called when the host terminal goes away.
-func (t *terminal) attach(sb *bwrap.Sandbox, end func(*Terminated)) error {
+func (t *terminal) attach(sb ptySource, end func(*Terminated)) error {
 	if !t.interactive {
 		return nil
 	}
