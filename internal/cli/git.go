@@ -69,6 +69,10 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 		}
 	case "save":
 		return runSave(ctx, a, g, env)
+	case "upload":
+		return runUpload(ctx, a, env)
+	case "get":
+		return runGet(ctx, a, env)
 	case "diff":
 		var d *gitop.Diff
 		if d, err = a.Changes(ctx, g.Staged, g.Paths); err == nil {
@@ -307,6 +311,81 @@ func runSave(ctx context.Context, a *app.App, g GitArgs, env Env) int {
 	}
 	sayf(w, "Saved checkpoint %s. It is on this computer only until you upload it.\n", short(saved.ID))
 	return ExitOK
+}
+
+// runUpload reviews and uploads the current branch (PLAN 13.4). The plan
+// uses GitHub as last fetched, so the user signs in once, for the upload;
+// the broker and git refuse it if GitHub has moved since.
+func runUpload(ctx context.Context, a *app.App, env Env) int {
+	plan, err := a.PlanUpload(ctx, false)
+	if err != nil {
+		showProblem(env.Stderr, err)
+		return ExitFailure
+	}
+	w := env.Stdout
+	sayln(w, app.ExplainUpload)
+	n := count(len(plan.Commits), "checkpoint")
+	if plan.More {
+		n = "more than " + n
+	}
+	if plan.New {
+		sayf(w, "\n%s is not on GitHub yet; uploading creates it with %s:\n", oneLine(plan.Branch), n)
+	} else {
+		sayf(w, "\nGitHub (as last checked) is missing %s on %s:\n", n, oneLine(plan.Branch))
+	}
+	showLog(w, &gitop.Log{Commits: plan.Commits, More: plan.More})
+	if plan.Unsaved > 0 {
+		sayf(w, "%s not in a checkpoint will stay on this computer.\n", count(plan.Unsaved, "changed file"))
+	}
+	if !confirm(env, fmt.Sprintf("Upload %s to GitHub?", oneLine(plan.Branch))) {
+		sayln(env.Stderr, "gitbox: not uploaded; nothing was changed.")
+		return ExitFailure
+	}
+	m, err := a.Upload(ctx, plan)
+	if err != nil {
+		showProblem(env.Stderr, err)
+		return ExitFailure
+	}
+	if m.Old == m.New {
+		sayf(w, "GitHub already had %s at %s.\n", oneLine(m.Branch), short(m.New))
+	} else {
+		sayf(w, "Uploaded %s; GitHub now has it at %s.\n", oneLine(m.Branch), short(m.New))
+	}
+	return ExitOK
+}
+
+// runGet gets the latest of the current branch (PLAN 13.4) and lists
+// what arrived.
+func runGet(ctx context.Context, a *app.App, env Env) int {
+	sayln(env.Stdout, app.ExplainGetLatest)
+	m, l, err := a.GetLatestNow(ctx)
+	if err != nil {
+		showProblem(env.Stderr, err)
+		return ExitFailure
+	}
+	w := env.Stdout
+	if m.Old == m.New {
+		sayf(w, "\n%s is up to date with GitHub.\n", oneLine(m.Branch))
+		return ExitOK
+	}
+	if l == nil {
+		l = &gitop.Log{}
+	}
+	sayf(w, "\nGot %s on %s:\n", count(len(l.Commits), "new checkpoint"), oneLine(m.Branch))
+	showLog(w, l)
+	sayln(w, "A recovery snapshot of how things were before is kept (gitbox recover list).")
+	return ExitOK
+}
+
+// confirm asks question and says whether the answer was yes.
+func confirm(env Env, question string) bool {
+	sayf(env.Stdout, "%s [y/N] ", question)
+	line, err := bufio.NewReader(env.Stdin).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false
+	}
+	a := strings.ToLower(strings.TrimSpace(line))
+	return a == "y" || a == "yes"
 }
 
 // hostIdentity is the user's name and email from the host's global Git

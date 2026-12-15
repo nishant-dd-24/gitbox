@@ -23,6 +23,8 @@ func TestParseGit(t *testing.T) {
 		"git octo/x log main~2 --limit 5":      {Action: "log", Rev: "main~2", Limit: 5},
 		"git octo/x diff --staged -- a.txt -b": {Action: "diff", Staged: true, Paths: []string{"a.txt", "-b"}},
 		"git octo/x save -m Fix -- a.txt":      {Action: "save", Message: "Fix", Paths: []string{"a.txt"}},
+		"git octo/x upload":                    {Action: "upload"},
+		"git octo/x get":                       {Action: "get"},
 	}
 	for line, want := range good {
 		o, err := Parse(strings.Fields(line))
@@ -37,7 +39,8 @@ func TestParseGit(t *testing.T) {
 		"git", "git octo/x", "git octo/x push", "git octo/x status extra", "git octo/x log a b",
 		"git octo/x log --limit 0", "git octo/x status --limit 3", "git octo/x status --staged",
 		"git octo/x diff a.txt", "git octo/x log -- a", "git octo/x status --force",
-		"git octo/x status -m x", "git octo/x save a.txt",
+		"git octo/x status -m x", "git octo/x save a.txt", "git octo/x upload main",
+		"git octo/x upload -m x", "git octo/x get --limit 2", "git octo/x upload -- a.txt", "git octo/x get --force",
 	} {
 		if _, err := Parse(strings.Fields(line)); !errors.Is(err, ErrUsage) {
 			t.Errorf("%s: %v", line, err)
@@ -60,10 +63,14 @@ func TestGitOutputEscapes(t *testing.T) {
 	}
 }
 
-type inProcess struct{ dir string }
+type inProcess struct{ dir, remote string }
 
 func (r inProcess) RunGit(ctx context.Context, c app.Call) ([]byte, error) {
-	return json.Marshal(gitop.Run(r.dir, "", bytes.NewReader(c.Request)))
+	remote := ""
+	if c.Network {
+		remote = r.remote
+	}
+	return json.Marshal(gitop.Run(r.dir, remote, bytes.NewReader(c.Request)))
 }
 
 func TestSaveAsksFirst(t *testing.T) {
@@ -77,7 +84,7 @@ func TestSaveAsksFirst(t *testing.T) {
 		}
 	}
 	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644)
-	a := &app.App{Repo: "octo/x", Runner: inProcess{dir}}
+	a := &app.App{Repo: "octo/x", Runner: inProcess{dir: dir}}
 	head := func() string {
 		out, _ := exec.Command("git", "-C", dir, "log", "--format=%s").Output()
 		return strings.TrimSpace(string(out))
@@ -93,5 +100,63 @@ func TestSaveAsksFirst(t *testing.T) {
 	env.Stdin = strings.NewReader("\ny\n")
 	if code := runSave(context.Background(), a, GitArgs{Action: "save"}, env); code != ExitOK || head() != "Add a.txt" {
 		t.Fatalf("saved: %d %q\n%s", code, head(), errb.String())
+	}
+}
+
+func TestUploadAsksFirstAndGetListsArrivals(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	run := func(dir string, args ...string) string {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Ada", "-c", "user.email=a@example.com"}, args...)...)
+		c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	remote, dir, other := t.TempDir(), t.TempDir(), t.TempDir()
+	run(remote, "init", "-q", "--bare", "-b", "main")
+	run(dir, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644)
+	run(dir, "add", "a.txt")
+	run(dir, "commit", "-q", "-m", "Add a.txt")
+	a := &app.App{Repo: "octo/x", Runner: inProcess{dir: dir, remote: remote}}
+	var out, errb bytes.Buffer
+	env := Env{Stdin: strings.NewReader("n\n"), Stdout: &out, Stderr: &errb}
+	if code := runUpload(context.Background(), a, env); code != ExitFailure {
+		t.Fatalf("uploaded without a yes: %d", code)
+	}
+	if !strings.Contains(out.String(), "not on GitHub yet") || !strings.Contains(out.String(), "Add a.txt") {
+		t.Fatalf("review:\n%s", out.String())
+	}
+	if c := exec.Command("git", "-C", remote, "rev-parse", "-q", "--verify", "main"); c.Run() == nil {
+		t.Fatal("uploaded without a yes")
+	}
+	env.Stdin = strings.NewReader("y\n")
+	if code := runUpload(context.Background(), a, env); code != ExitOK {
+		t.Fatalf("upload: %d\n%s", code, errb.String())
+	}
+	if run(remote, "rev-parse", "main") != run(dir, "rev-parse", "HEAD") {
+		t.Fatal("GitHub does not have main")
+	}
+
+	run(other, "clone", "-q", remote, ".")
+	os.WriteFile(filepath.Join(other, "b.txt"), []byte("b\n"), 0o644)
+	run(other, "add", "b.txt")
+	run(other, "commit", "-q", "-m", "Add b\x1b[31m")
+	run(other, "push", "-q", "origin", "main")
+	out.Reset()
+	if code := runGet(context.Background(), a, env); code != ExitOK {
+		t.Fatalf("get: %d\n%s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "Got 1 new checkpoint on main") || strings.Contains(out.String(), "\x1b") {
+		t.Fatalf("get:\n%q", out.String())
+	}
+	out.Reset()
+	if code := runGet(context.Background(), a, env); code != ExitOK || !strings.Contains(out.String(), "up to date") {
+		t.Fatalf("get again: %d\n%s", code, out.String())
 	}
 }

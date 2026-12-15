@@ -79,7 +79,7 @@ type Options struct {
 // GitArgs are the arguments of `gitbox git` (PLAN 13.2): read-only Git
 // operations on a workspace, each run in its own sandbox.
 type GitArgs struct {
-	Action string   // "status", "log", "branches", "diff" or "save"
+	Action string   // "status", "log", "branches", "diff", "save", "upload" or "get"
 	Rev    string   // log: where to start ("" is the current commit)
 	Limit  int      // log: how many commits (0 is 20)
 	Staged bool     // diff: what the next checkpoint would hold
@@ -427,8 +427,14 @@ Commands:
                         review and save a checkpoint (commit) of the
                         chosen files, or of every changed file; asks first,
                         and takes a recovery snapshot before saving
+  git OWNER/REPO upload  review and upload the current branch's checkpoints
+                        to GitHub; asks first, never overwrites newer work
+  git OWNER/REPO get     get the latest checkpoints from GitHub into the
+                        current branch; only when nothing would be combined
+                        or overwritten, after a recovery snapshot
                         git also takes --profile, --log-file and --config;
-                        Git runs in a sandbox with no network
+                        Git runs in a sandbox; only upload and get reach
+                        GitHub, through the broker, after sign-in
   --version             print version
   -h, --help            this help
 
@@ -496,14 +502,14 @@ func parseGit(args []string) (*Options, error) {
 		}
 	}
 	if len(pos) < 2 {
-		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff or save)")
+		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload or get)")
 	}
 	o.Repo, g.Action, pos = pos[0], pos[1], pos[2:]
 	if o.Repo == "default" {
 		o.Repo = ""
 	}
 	switch g.Action {
-	case "status", "branches":
+	case "status", "branches", "upload", "get":
 		if len(pos) > 0 {
 			return nil, usageErr("git %s takes no arguments", g.Action)
 		}
@@ -519,7 +525,7 @@ func parseGit(args []string) (*Options, error) {
 			return nil, usageErr("put the files after --: git %s %s -- PATH...", o.Repo, g.Action)
 		}
 	default:
-		return nil, usageErr("unknown git action %q (want status, log, branches, diff or save)", g.Action)
+		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload or get)", g.Action)
 	}
 	if g.Message != "" && g.Action != "save" {
 		return nil, usageErr("-m only applies to git save")
