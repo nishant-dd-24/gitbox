@@ -28,6 +28,7 @@ const (
 	CmdGit
 	CmdLevel
 	CmdExplain
+	CmdActivity
 )
 
 func (c Command) String() string {
@@ -58,6 +59,8 @@ func (c Command) String() string {
 		return "level"
 	case CmdExplain:
 		return "explain"
+	case CmdActivity:
+		return "activity"
 	}
 	return "unknown"
 }
@@ -88,6 +91,8 @@ type Options struct {
 	Level string
 	// Explain is `gitbox explain`'s word, or "" for the list.
 	Explain string
+	// ActivityLimit is `gitbox activity --limit` (0 is 30).
+	ActivityLimit int
 }
 
 // GitArgs are the arguments of `gitbox git` (PLAN 13.2): read-only Git
@@ -147,6 +152,9 @@ func Parse(args []string) (*Options, error) {
 	}
 	if len(args) > 0 && args[0] == "level" {
 		return parseLevel(args[1:])
+	}
+	if len(args) > 0 && args[0] == "activity" {
+		return parseActivity(args[1:])
 	}
 	if len(args) > 0 && args[0] == "explain" {
 		for _, a := range args[1:] {
@@ -357,6 +365,58 @@ func parseLevel(args []string) (*Options, error) {
 	return o, nil
 }
 
+// parseActivity parses `gitbox activity [OWNER/REPO|default] [--limit N]`.
+func parseActivity(args []string) (*Options, error) {
+	o := &Options{Command: CmdActivity}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, val, hasVal := strings.Cut(a, "=")
+		value := func() (string, error) {
+			if !hasVal {
+				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					return "", usageErr("%s needs a value", name)
+				}
+				i++
+				val = args[i]
+			}
+			if val == "" {
+				return "", usageErr("%s needs a value", name)
+			}
+			return val, nil
+		}
+		var err error
+		switch {
+		case name == "--config":
+			o.ConfigPath, err = value()
+		case name == "--limit":
+			var v string
+			if v, err = value(); err == nil {
+				n, cerr := strconv.Atoi(v)
+				if cerr != nil || n < 1 || n > activityMaxLimit {
+					err = usageErr("--limit needs a number from 1 to %d", activityMaxLimit)
+				}
+				o.ActivityLimit = n
+			}
+		case strings.HasPrefix(a, "-"):
+			err = usageErr("activity: unknown option %q", a)
+		case o.Repo != "":
+			err = usageErr("activity takes one workspace, got %q and %q", o.Repo, a)
+		default:
+			o.Repo = a
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if o.Repo == "" {
+		return nil, usageErr("activity needs a workspace: OWNER/REPO or default")
+	}
+	return o, nil
+}
+
+// activityMaxLimit bounds `gitbox activity --limit`.
+const activityMaxLimit = 2000
+
 func parseRecover(args []string) (*Options, error) {
 	o := &Options{Command: CmdRecover}
 	r := &o.Recover
@@ -477,6 +537,9 @@ Commands:
                         what Gitbox shows and explains, never what is allowed
   explain [WORD]        explain a Git word or a Gitbox operation in plain
                         words, with the technical detail
+  activity OWNER/REPO|default [--limit N]
+                        what Gitbox changed in a workspace, newest first:
+                        where it happened and how far it can be undone
   --apparmor-profile    print an AppArmor profile that lets this host's bwrap
                         use user namespaces (for an administrator to load)
   recover [list [OWNER/REPO|default]]
