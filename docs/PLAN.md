@@ -170,7 +170,8 @@ Every UI task follows `docs/ui/DESIGN.md` and `UI-DESIGN-RULES.md` as written, i
 | ID | Task | Status |
 |----|------|--------|
 | 16.0 | `tokens.css` copied from the spec, IBM Plex fonts embedded with licence, before any component | todo |
-| 16.1 | Local server: 127.0.0.1 only, per-session token, Host/Origin checks, no CORS (D-032), with tests | todo |
+| 16.1 | Local server per D-032: `127.0.0.1:0` default, `--ui-port` fails closed if occupied, URL with one-time token printed, `xdg-open` when `DISPLAY`/`WAYLAND_DISPLAY` set unless `--no-open` | todo |
+| 16.1a | `/auth` single-use token → `HttpOnly; SameSite=Strict` cookie and 302 to `/`; replay/expiry gets a plain error; Host/Origin checks; no CORS; token never logged; tests for each | todo |
 | 16.2 | Conformance test: UI port unreachable from inside the sandbox, directly and via the egress proxy | todo |
 | 16.3 | Views A–F of the spec (preflight, device auth with QR, workbench, activity, inspector, teardown) and the disclosure matrix | todo |
 | 16.4 | Verification: screenshots at 360/768/1440 px, bans audit, token grep, extremes, keyboard/focus/landmarks/contrast | todo |
