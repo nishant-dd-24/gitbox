@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 
 	"github.com/nishant-dd-24/gitbox/internal/cgroup"
@@ -44,6 +45,34 @@ func planCgroups(caps profile.Set, info *cgroup.Info, inScope bool) (cgroupPlan,
 		return cgroupReexec, nil
 	}
 	return cgroupNone, errors.New("no delegated cgroup and no systemd user manager")
+}
+
+// probeScope checks that the systemd user manager will really start a
+// delegated scope, by starting one that runs /bin/true. Finding
+// systemd-run and a user bus does not prove that: the manager can be
+// missing or refuse. Replaced in tests.
+var probeScope = func() error {
+	run, err := exec.LookPath("systemd-run")
+	if err != nil {
+		return err
+	}
+	tr, err := exec.LookPath("true")
+	if err != nil {
+		return err
+	}
+	out, err := exec.Command(run, "--user", "--scope", "--quiet", "--collect",
+		"--property=Delegate=yes", "--", tr).CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if i := strings.IndexByte(msg, '\n'); i >= 0 {
+			msg = msg[:i]
+		}
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("systemd-run --user --scope failed: %s", msg)
+	}
+	return nil
 }
 
 // reexecInScope replaces this process with the same command inside a

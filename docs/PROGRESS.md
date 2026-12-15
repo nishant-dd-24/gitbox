@@ -147,6 +147,8 @@ Open, with defaults built: D-040 (private repositories sign in without the repos
 
 When `$XDG_RUNTIME_DIR` is unset or unsafe, the runtime directory falls back to `/dev/shm/gitbox-<uid>`; a link or a directory others can reach there is refused, and the failure message now lists why each place was turned down (unit tests with a fake `/dev/shm`).
 
+Before re-executing inside a systemd user scope, Gitbox now starts a throwaway scope around `true`. Where the user manager is missing or refuses, strict refuses with that reason and standard runs without limits and says so; before, systemd-run's own error ended the session even under standard (unit test; the refusal checked on this host, which has no user bus).
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

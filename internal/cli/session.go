@@ -118,6 +118,12 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 // A non-nil error has been reported to the user.
 func cgroupPlanFor(set profile.Set, f *hostcheck.Facts, p profile.Profile, env Env) (cgroupPlan, error) {
 	plan, err := planCgroups(set, f.Cgroup, os.Getenv(scopeEnv) != "")
+	if err == nil && plan == cgroupReexec {
+		// PLAN 8.2: a scope that cannot start is the same as no scope.
+		if err = probeScope(); err != nil {
+			plan = cgroupNone
+		}
+	}
 	if err != nil {
 		if p.Required.Has(profile.MemoryLimit) {
 			sayf(env.Stderr, "gitbox: cannot apply resource limits: %v\n", err)
