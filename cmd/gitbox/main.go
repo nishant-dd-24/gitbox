@@ -9,9 +9,9 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
 	"github.com/nishant-dd-24/gitbox/internal/cli"
 	"github.com/nishant-dd-24/gitbox/internal/gitprep"
-	"github.com/nishant-dd-24/gitbox/internal/nouserns"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxinit"
 	"github.com/nishant-dd-24/gitbox/internal/shim"
+	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
 )
 
@@ -33,8 +33,8 @@ func main() {
 			// Container probes take the same user namespace filter as
 			// container sessions (D-034 l), so --check reports what a
 			// session gets.
-			if len(args) > 0 && args[0] == "--nouserns" {
-				if err := nouserns.Install(); err != nil {
+			if len(args) > 0 && args[0] == "--filter" {
+				if err := sysfilter.Install(); err != nil {
 					fmt.Fprintln(os.Stderr, "gitbox __probe:", err)
 					os.Exit(1)
 				}

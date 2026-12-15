@@ -18,9 +18,9 @@ import (
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/fdguard"
-	"github.com/nishant-dd-24/gitbox/internal/nouserns"
 	"github.com/nishant-dd-24/gitbox/internal/pty"
 	"github.com/nishant-dd-24/gitbox/internal/shim"
+	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
 )
 
@@ -124,7 +124,7 @@ func Main(args []string) int {
 		// bwrap blocks nested user namespaces itself (--disable-userns);
 		// an engine's seccomp profile may not, so __init adds a filter of
 		// its own before anything is probed or run (D-034 l).
-		if err := nouserns.Install(); err != nil {
+		if err := sysfilter.Install(); err != nil {
 			fmt.Fprintln(os.Stderr, "gitbox __init:", err)
 			return ExitAborted
 		}

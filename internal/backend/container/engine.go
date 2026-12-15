@@ -239,7 +239,7 @@ func (b *Backend) probeSpec() (Spec, error) {
 	return Spec{
 		Kind: b.Kind, Image: b.Image, Name: "gitbox-" + id, Label: id, Self: b.self,
 		TmpfsBytes: probeTmpfsBytes, UID: os.Getuid(), GID: os.Getgid(),
-		Command: []string{InsideBinary, "__probe", "--nouserns", "/tmp"},
+		Command: []string{InsideBinary, "__probe", "--filter", "/tmp"},
 	}, nil
 }
 

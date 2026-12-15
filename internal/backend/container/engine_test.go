@@ -171,7 +171,7 @@ func TestCapabilitiesFromProbe(t *testing.T) {
 			run = c
 		}
 	}
-	if !has(run, "--read-only") || !has(run, "--network", "none") || !has(run, testImage, InsideBinary, "__probe", "--nouserns", "/tmp") {
+	if !has(run, "--read-only") || !has(run, "--network", "none") || !has(run, testImage, InsideBinary, "__probe", "--filter", "/tmp") {
 		t.Errorf("probe args %q", run)
 	}
 
