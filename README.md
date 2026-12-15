@@ -138,7 +138,9 @@ gitbox [options] [OWNER/REPO] [-- COMMAND [ARGS...]]
   recommended kind: for a public repository Gitbox asks GitHub for a
   credential that reaches that repository only, and for any repository it
   asks GitHub afterwards what the credential reaches and tells you, with
-  the time it stops working.
+  the time it stops working. An OAuth App also works, as a fallback: its
+  credential reaches every repository your account can reach and does not
+  expire on its own, and Gitbox says so when you sign in.
 
 Configuration (`~/.config/gitbox/config.json`, optional; credentials are
 never accepted here):
