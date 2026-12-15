@@ -49,7 +49,7 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 | 3.4 | Cleanup orchestration with verified steps and explicit failure report | done |
 | 3.5 | Stale-session sweep and `--cleanup` | done |
 | 3.6 | Conformance: detached processes, terminal closure, supervisor SIGKILL | done |
-| 3.R | Phase 3 review | todo |
+| 3.R | Phase 3 review | done |
 
 ## Phase 4 — Network and resource controls
 | ID | Task | Status |
