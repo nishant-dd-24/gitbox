@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"time"
 
@@ -48,6 +49,10 @@ type Params struct {
 	// configured memory, process and CPU limits. When set, failing to
 	// create or verify the cgroup aborts the session.
 	Cgroups bool
+	// EgressResolve replaces the egress proxy's name resolver; nil uses
+	// the system resolver. Only tests set it, to name hosts that resolve
+	// to forbidden addresses.
+	EgressResolve func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 // ErrCleanup reports that the session ended but cleanup was incomplete.
@@ -141,7 +146,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, fmt.Errorf("session metadata: %w", err)
 	}
 
-	proxy, err := startEgress(p.Config.Network, rt.Join(egressSocket), log)
+	proxy, err := startEgress(p.Config.Network, rt.Join(egressSocket), p.EgressResolve, log)
 	if err != nil {
 		return -1, fmt.Errorf("egress proxy: %w", err)
 	}

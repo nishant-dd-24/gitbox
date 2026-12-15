@@ -1,7 +1,9 @@
 package session
 
 import (
+	"context"
 	"net"
+	"net/netip"
 	"strings"
 
 	"github.com/nishant-dd-24/gitbox/internal/config"
@@ -30,7 +32,7 @@ var proxyEnv = map[string]string{
 
 // startEgress starts the egress proxy on a unix socket at path. The
 // allowlist and upstream proxy were validated with the configuration.
-func startEgress(n config.Network, path string, log *logx.Logger) (*egress.Proxy, error) {
+func startEgress(n config.Network, path string, resolve func(context.Context, string) ([]netip.Addr, error), log *logx.Logger) (*egress.Proxy, error) {
 	rules, err := egress.ParseRules(n.Allow)
 	if err != nil {
 		return nil, err
@@ -48,6 +50,7 @@ func startEgress(n config.Network, path string, log *logx.Logger) (*egress.Proxy
 		Upstream: strings.TrimPrefix(n.UpstreamProxy, "http://"),
 		Local:    local,
 		Log:      log,
+		Resolve:  resolve,
 	}
 	go func() {
 		if err := p.Serve(l); err != nil {
