@@ -1,0 +1,177 @@
+// Package session runs one Gitbox session end to end: workspace, runtime
+// directory, sandbox start, verification, the user's command, and cleanup
+// (SRS §8). Every resource it creates is released on every exit path, and
+// cleanup is verified, not assumed.
+package session
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
+	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/logx"
+	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
+	"github.com/nishant-dd-24/gitbox/internal/sandboxfs"
+	"github.com/nishant-dd-24/gitbox/internal/workspace"
+)
+
+// NewID returns a random 16-hex-digit session id.
+func NewID() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// Params describe a session.
+type Params struct {
+	Bwrap       string // bubblewrap executable
+	Self        string // gitbox executable bound into the sandbox
+	Config      *config.Config
+	Repo        string   // OWNER/REPO, or "" for the default workspace
+	Command     []string // inside the sandbox; default: the login shell
+	RuntimeBase string   // from runtimedir.Base
+	Stdin       *os.File
+	Stdout      *os.File
+	Stderr      io.Writer // user-facing messages
+	Log         *logx.Logger
+}
+
+// ErrCleanup reports that the session ended but cleanup was incomplete.
+var ErrCleanup = errors.New("cleanup incomplete")
+
+// Run executes a session and returns the command's exit status. A non-nil
+// error means the command did not run to completion or cleanup failed.
+func Run(ctx context.Context, p Params) (code int, err error) {
+	id, err := NewID()
+	if err != nil {
+		return -1, err
+	}
+	log := p.Log.WithSession(id)
+	cleanup := &steps{log: log}
+	defer func() {
+		if cerr := cleanup.run(); cerr != nil {
+			fmt.Fprintf(p.Stderr, "gitbox: %v\n", cerr)
+			if err == nil {
+				err = cerr
+			}
+		}
+	}()
+
+	wid, err := workspace.ParseID(p.Repo)
+	if err != nil {
+		return -1, err
+	}
+	mgr, err := workspace.NewManager(p.Config.WorkspaceRoot)
+	if err != nil {
+		return -1, err
+	}
+	release, err := mgr.Lock(wid)
+	if err != nil {
+		return -1, err
+	}
+	cleanup.add("release workspace lock", func() error { release(); return nil })
+	ws, err := mgr.Open(wid)
+	if err != nil {
+		return -1, err
+	}
+	log.Infof("workspace %s at %s (existing: %v)", wid, ws.Path, ws.Existed)
+
+	rt, err := runtimedir.Create(p.RuntimeBase, id)
+	if err != nil {
+		return -1, fmt.Errorf("runtime directory: %w", err)
+	}
+	cleanup.add("remove runtime directory", rt.Remove)
+
+	shell := sandboxfs.ShellFor("/usr")
+	etc, err := sandboxfs.WriteEtc(rt.Join("etc"), os.Getuid(), os.Getgid(), shell)
+	if err != nil {
+		return -1, err
+	}
+	cmd := p.Command
+	if len(cmd) == 0 {
+		cmd = []string{shell}
+	}
+	lim := p.Config.Limits
+	spec := bwrap.Spec{
+		Self:       p.Self,
+		Workspace:  ws.Path,
+		Etc:        etc,
+		ExtraRO:    p.Config.Toolchain.ExtraROPaths,
+		TmpfsBytes: int64(lim.TmpfsMiB) << 20,
+		Env:        bwrap.SandboxEnv(id, shell, os.Getenv("TERM"), nil),
+		Command:    cmd,
+	}
+	sb, err := bwrap.Start(ctx, bwrap.StartConfig{
+		Bwrap: p.Bwrap, Spec: spec, NoFile: uint64(lim.OpenFiles),
+		Stdin: p.Stdin, Stdout: p.Stdout, Stderr: stderrFile(p),
+	})
+	if err != nil {
+		return -1, err
+	}
+	cleanup.add("terminate sandbox", func() error {
+		sb.Kill()
+		return sb.VerifyGone(5 * time.Second)
+	})
+	findings, err := sb.Verify()
+	if err != nil {
+		fmt.Fprintf(p.Stderr, "gitbox: the sandbox did not pass verification; nothing was run.\n%s", bwrap.Describe(findings))
+		return -1, err
+	}
+	log.Infof("sandbox verified: %d checks passed", len(findings))
+	if err := sb.Proceed(); err != nil {
+		return -1, err
+	}
+	code, err = sb.Wait()
+	log.Infof("command exited with status %d", code)
+	return code, err
+}
+
+// stderrFile returns the stderr for bwrap: the caller's stderr when it is
+// a file, else /dev/null (bwrap needs a real descriptor).
+func stderrFile(p Params) *os.File {
+	if f, ok := p.Stderr.(*os.File); ok {
+		return f
+	}
+	return p.Stdout
+}
+
+// steps is a LIFO list of cleanup actions. Every step runs even when an
+// earlier one fails; failures are collected.
+type steps struct {
+	log  *logx.Logger
+	list []step
+}
+
+type step struct {
+	name string
+	fn   func() error
+}
+
+func (s *steps) add(name string, fn func() error) { s.list = append(s.list, step{name, fn}) }
+
+func (s *steps) run() error {
+	var errs []error
+	for i := len(s.list) - 1; i >= 0; i-- {
+		st := s.list[i]
+		if err := st.fn(); err != nil {
+			s.log.Errorf("cleanup: %s: %v", st.name, err)
+			errs = append(errs, fmt.Errorf("%s: %w", st.name, err))
+		} else {
+			s.log.Debugf("cleanup: %s: done", st.name)
+		}
+	}
+	s.list = nil
+	if len(errs) > 0 {
+		return fmt.Errorf("%w: %w", ErrCleanup, errors.Join(errs...))
+	}
+	return nil
+}

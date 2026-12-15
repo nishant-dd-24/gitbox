@@ -89,3 +89,30 @@ func TestCheckVerdicts(t *testing.T) {
 		t.Fatalf("docker not in build must fail, not fall back: %d", c)
 	}
 }
+
+func TestRunRefusesUnsatisfiedProfile(t *testing.T) {
+	saved := registryFunc
+	defer func() { registryFunc = saved }()
+	if os.Geteuid() == 0 {
+		if c, _, errOut := run(t, "--config", emptyConfig(t)); c != ExitFailure || !strings.Contains(errOut, "root") {
+			t.Fatalf("root must be refused: %d %s", c, errOut)
+		}
+		return
+	}
+	registryFunc = func(*hostcheck.Facts) backend.Registry {
+		return backend.Registry{"bwrap": stub{"bwrap", profile.Set{}}}
+	}
+	c, _, errOut := run(t, "--config", emptyConfig(t), "octo/hello")
+	if c != ExitFailure || !strings.Contains(errOut, "cannot start a strict session") {
+		t.Fatalf("unsatisfied profile must refuse to start: %d\n%s", c, errOut)
+	}
+	// A backend that satisfies the profile but cannot run sessions in this
+	// build is refused rather than substituted.
+	strict, _ := profile.Get(profile.Strict)
+	registryFunc = func(*hostcheck.Facts) backend.Registry {
+		return backend.Registry{"bwrap": stub{"bwrap", strict.Required}}
+	}
+	if c, _, errOut := run(t, "--config", emptyConfig(t)); c != ExitNotBuiltYet {
+		t.Fatalf("stub backend: %d\n%s", c, errOut)
+	}
+}

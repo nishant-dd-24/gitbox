@@ -123,6 +123,9 @@ func (b *Backend) Path() string { return b.path }
 // Version returns the detected version (after Detect).
 func (b *Backend) Version() [3]int { return b.version }
 
+// Self is the gitbox executable bound into sandboxes.
+func (b *Backend) Self() string { return b.self }
+
 // RuntimeLinks returns bwrap arguments recreating /bin, /sbin, /lib* as on
 // the host: symlinks into /usr on merged-usr systems, read-only binds
 // otherwise. root is "/" except in tests.

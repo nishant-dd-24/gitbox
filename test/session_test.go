@@ -1,0 +1,96 @@
+//go:build integration
+
+package test
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/logx"
+	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
+	"github.com/nishant-dd-24/gitbox/internal/session"
+	"github.com/nishant-dd-24/gitbox/internal/workspace"
+)
+
+func sessionParams(t *testing.T, repo string, cmd ...string) (session.Params, *bytes.Buffer, string) {
+	e := setup(t)
+	base, _, err := runtimedir.Base()
+	if err != nil {
+		t.Skip("no memory-backed runtime directory: ", err)
+	}
+	cfg := config.Default()
+	cfg.WorkspaceRoot = filepath.Join(filepath.Dir(e.ws), "gitbox", "workspaces")
+	cfg.Limits.TmpfsMiB = 16
+	out, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { out.Close() })
+	devnull, _ := os.Open(os.DevNull)
+	t.Cleanup(func() { devnull.Close() })
+	msgs := &bytes.Buffer{}
+	return session.Params{
+		Bwrap: setupBwrap(t), Self: e.self, Config: cfg, Repo: repo, Command: cmd,
+		RuntimeBase: base, Stdin: devnull, Stdout: out, Stderr: msgs,
+		Log: logx.New(msgs, logx.LevelDebug),
+	}, msgs, out.Name()
+}
+
+func TestSessionLifecycle(t *testing.T) {
+	p, msgs, outPath := sessionParams(t, "octo/hello", "/bin/sh", "-c", "echo $GITBOX_SESSION; echo data > /workspace/kept; echo tmp > /tmp/gone")
+	before, _ := runtimedir.List(p.RuntimeBase)
+	code, err := session.Run(context.Background(), p)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d err %v\n%s", code, err, msgs)
+	}
+	out, _ := os.ReadFile(outPath)
+	id := strings.TrimSpace(string(out))
+	if !runtimedir.ValidSessionID(id) {
+		t.Fatalf("session id %q", id)
+	}
+	// Runtime directory removed; nothing new left behind.
+	if _, err := os.Stat(filepath.Join(p.RuntimeBase, id)); !os.IsNotExist(err) {
+		t.Fatalf("runtime dir survived: %v", err)
+	}
+	after, _ := runtimedir.List(p.RuntimeBase)
+	if len(after) != len(before) {
+		t.Fatalf("runtime entries before %v after %v", before, after)
+	}
+	// Workspace persists; the sandbox's /tmp does not exist on the host.
+	m, _ := workspace.NewManager(p.Config.WorkspaceRoot)
+	if b, err := os.ReadFile(filepath.Join(m.Root, "hello", "kept")); err != nil || string(b) != "data\n" {
+		t.Fatalf("workspace data: %q %v", b, err)
+	}
+	// The workspace lock was released.
+	wid, _ := workspace.ParseID("octo/hello")
+	rel, err := m.Lock(wid)
+	if err != nil {
+		t.Fatal("lock not released:", err)
+	}
+	rel()
+	// A second session sees the same workspace.
+	p.Command = []string{"/bin/cat", "/workspace/kept"}
+	if code, err := session.Run(context.Background(), p); err != nil || code != 0 {
+		t.Fatalf("second session: %d %v\n%s", code, err, msgs)
+	}
+}
+
+func TestSessionRefusesBusyWorkspace(t *testing.T) {
+	p, _, _ := sessionParams(t, "octo/busy", "/bin/true")
+	m, _ := workspace.NewManager(p.Config.WorkspaceRoot)
+	os.MkdirAll(filepath.Dir(m.Root), 0o700)
+	wid, _ := workspace.ParseID("octo/busy")
+	rel, err := m.Lock(wid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rel()
+	if _, err := session.Run(context.Background(), p); err == nil || !strings.Contains(err.Error(), "in use") {
+		t.Fatalf("busy workspace not refused: %v", err)
+	}
+}

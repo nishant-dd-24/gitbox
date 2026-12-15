@@ -35,7 +35,7 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 | 2.4 | bwrap argument builder (layout §5 of DESIGN) | done |
 | 2.5 | `__init`: control pipes, in-sandbox verifier, shell launch | done |
 | 2.6 | Host-side verifier (namespace inode comparison) | done |
-| 2.7 | Run shell / command end to end; integration tests as unprivileged user | todo |
+| 2.7 | Run shell / command end to end; integration tests as unprivileged user | done |
 | 2.8 | Adversarial conformance suite v1 (fs, sock, env, proc, priv) | todo |
 | 2.R | Phase 2 review | todo |
 
