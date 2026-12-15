@@ -126,6 +126,8 @@ Push policy (D-039): the broker reads each push's commands before forwarding and
 
 GitHub App sign-in (D-040): a public repository's number is read before sign-in and the credential is asked for that repository only; after sign-in Gitbox asks GitHub what a GitHub App credential reaches and says so, with the time it stops working, and cleanup names where to withdraw the app's access. Verified against the fake GitHub (repository number sent for a public repository, not for a private one; the message names two repositories when the App is installed on two) and with unit tests of every lookup and check answer. UNVERIFIED against real GitHub until a GitHub App is registered (D-011). The OAuth App path is kept until Nishant confirms its removal; it is named as account-wide when used.
 
+AppArmor (D-041): `gitbox --apparmor-profile` prints a profile that lets the resolved bwrap path alone create user namespaces, and refuses a path anyone but root could replace; `--check` and a failed session name the two commands an administrator runs. Verified in a CI job on Ubuntu 24.04 with `kernel.apparmor_restrict_unprivileged_userns` left at 1: `--check` refuses and names the fix, the printed profile loads with `apparmor_parser`, and then `--check` passes and the whole integration suite passes with the restriction still on. The runner ships no profile for bwrap (only `unprivileged_userns` and `lxc-usernsexec`), so the earlier claim that Ubuntu ships one was wrong and is gone.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

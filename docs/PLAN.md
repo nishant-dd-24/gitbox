@@ -94,7 +94,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 7.1a | Filter extended to the agreed baseline; `ptrace` off unless `--allow-debugging`; filter hash in facts; every denied call tried by the conformance suite (D-038) | done |
 | 7.5 | Broker push policy by ref, one-use grants from Gitbox's own interface, fuzzed parser; no non-fast-forward claim until designed and tested (D-039) | done (grants API; the screen that issues a grant comes with 13.8/15/16) |
 | 7.6 | GitHub App sign-in with `repository_id`-bound tokens, real expiry in messages; OAuth `repo` path removed only after Nishant confirms (D-040) | done (OAuth path kept, pending Nishant; real GitHub UNVERIFIED until the App is registered) |
-| 7.7 | AppArmor: exact per-binary profile in the `--check` finding; CI job with the restriction on (D-041) | todo |
+| 7.7 | AppArmor: exact per-binary profile in the `--check` finding; CI job with the restriction on (D-041) | done |
 | 7.8 | `internal/textsafe` for all sandbox-derived text, with hostile-string tests (D-042) | todo |
 | 7.9 | git version floor 2.50.1 with `--allow-old-git`; no recursive submodules on clone (D-043) | todo |
 | 7.10 | Install scripts off in `strict`, per-session flag shown in status, docs on what the allowlist does not prevent (D-044) | todo |
