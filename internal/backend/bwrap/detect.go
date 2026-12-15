@@ -212,7 +212,7 @@ func (b *Backend) probeCapabilities(ctx context.Context) (backend.Capabilities, 
 	if err != nil {
 		return caps, err
 	}
-	caps.AddAll(backend.ProbeFindings(rep, host, map[string]uint64{"/tmp": probeTmpfsBytes}, 4))
+	caps.AddAll(backend.ProbeFindings(rep, host, map[string]uint64{"/tmp": probeTmpfsBytes}, 4, -1))
 
 	if b.Facts != nil {
 		if b.Facts.RuntimeErr == nil {

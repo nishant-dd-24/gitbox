@@ -24,6 +24,7 @@ type Report struct {
 	PID        int               `json:"pid"`
 	UID        int               `json:"uid"`
 	GID        int               `json:"gid"`
+	UIDMap     string            `json:"uid_map"`     // /proc/self/uid_map
 	Status     map[string]string `json:"status"`      // selected /proc/self/status fields
 	Namespaces map[string]string `json:"namespaces"`  // name -> "net:[4026...]"
 	Interfaces []string          `json:"interfaces"`  // from /proc/net/dev
@@ -54,6 +55,11 @@ func Collect(tmpfsPaths []string, helper string) *Report {
 	}
 	fail := func(what string, err error) { r.Errors = append(r.Errors, what+": "+err.Error()) }
 
+	if b, err := os.ReadFile("/proc/self/uid_map"); err == nil {
+		r.UIDMap = string(b)
+	} else {
+		fail("uid_map", err)
+	}
 	if st, err := ReadStatus("/proc/self/status"); err == nil {
 		for _, k := range statusFields {
 			if v, ok := st[k]; ok {

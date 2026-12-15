@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -93,12 +94,46 @@ func CheckPrivileges(r *Report) Findings {
 	} else {
 		out = append(out, bad("no-new-privs", "NoNewPrivs="+r.Status["NoNewPrivs"]))
 	}
-	if r.UID == 0 {
-		out = append(out, bad("uid", "sandbox runs as uid 0"))
-	} else {
-		out = append(out, ok("uid", fmt.Sprintf("uid %d", r.UID)))
-	}
 	return out
+}
+
+// CheckUID refuses uid 0 inside the sandbox, unless rootAs >= 0 and the
+// sandbox's user namespace maps its uid 0 to exactly that host uid and
+// nothing else to it (rootless Docker, DECISIONS D-034 g). Such a uid 0
+// is the invoking user and holds no capabilities (CheckPrivileges).
+func CheckUID(r *Report, rootAs int) Finding {
+	if r.UID != 0 {
+		return ok("uid", fmt.Sprintf("uid %d", r.UID))
+	}
+	if rootAs < 0 {
+		return bad("uid", "sandbox runs as uid 0")
+	}
+	var zero, total int
+	for _, line := range strings.Split(strings.TrimSpace(r.UIDMap), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 3 {
+			return bad("uid", fmt.Sprintf("unreadable uid_map line %q", line))
+		}
+		in, err1 := strconv.Atoi(f[0])
+		out, err2 := strconv.Atoi(f[1])
+		n, err3 := strconv.Atoi(f[2])
+		if err1 != nil || err2 != nil || err3 != nil || n < 1 {
+			return bad("uid", fmt.Sprintf("unreadable uid_map line %q", line))
+		}
+		total++
+		if out <= rootAs && rootAs < out+n {
+			if in != 0 || out != rootAs || n != 1 {
+				return bad("uid", fmt.Sprintf("host uid %d is mapped by %q, not as uid 0 alone", rootAs, line))
+			}
+			zero++
+		} else if in == 0 {
+			return bad("uid", fmt.Sprintf("uid 0 maps to host uid %d, not to %d", out, rootAs))
+		}
+	}
+	if zero != 1 || total == 0 {
+		return bad("uid", fmt.Sprintf("uid 0 is not mapped to host uid %d (uid_map %q)", rootAs, r.UIDMap))
+	}
+	return ok("uid", fmt.Sprintf("uid 0 of a user namespace, mapped to host uid %d only", rootAs))
 }
 
 // CheckNestedUserNS requires nested user namespaces to be blocked.

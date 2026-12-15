@@ -11,8 +11,9 @@ import (
 // capability findings. Every backend uses the same rules, so a capability
 // means the same thing whichever backend reports it (SRS §12.4).
 // tmpfs maps each size-limited tmpfs in the probe to its expected size;
-// maxPids is the number of processes the probe itself accounts for.
-func ProbeFindings(rep *verify.Report, host map[string]string, tmpfs map[string]uint64, maxPids int) []Finding {
+// maxPids is the number of processes the probe itself accounts for;
+// rootAs is passed to verify.CheckUID.
+func ProbeFindings(rep *verify.Report, host map[string]string, tmpfs map[string]uint64, maxPids, rootAs int) []Finding {
 	var out []Finding
 	add := func(c profile.Capability, ok bool, detail string) {
 		out = append(out, Finding{Capability: c, OK: ok, Detail: detail})
@@ -39,6 +40,7 @@ func ProbeFindings(rep *verify.Report, host map[string]string, tmpfs map[string]
 			out = append(out, f)
 		}
 	}
+	var detail string
 	nnp, capsOK := true, true
 	for _, f := range verify.CheckPrivileges(rep) {
 		switch {
@@ -49,11 +51,15 @@ func ProbeFindings(rep *verify.Report, host map[string]string, tmpfs map[string]
 		}
 	}
 	add(profile.NoNewPrivs, nnp, "NoNewPrivs="+rep.Status["NoNewPrivs"])
-	add(profile.NoCaps, capsOK, "CapEff="+rep.Status["CapEff"]+" CapBnd="+rep.Status["CapBnd"])
+	detail = "CapEff=" + rep.Status["CapEff"] + " CapBnd=" + rep.Status["CapBnd"]
+	if u := verify.CheckUID(rep, rootAs); !u.OK {
+		capsOK, detail = false, u.Detail
+	}
+	add(profile.NoCaps, capsOK, detail)
 	nf := verify.CheckNestedUserNS(rep)
 	add(profile.NoNestedUser, nf.OK, nf.Detail)
 	tf := verify.CheckTmpfsSize(rep, tmpfs)
-	detail := "no tmpfs in probe"
+	detail = "no tmpfs in probe"
 	if len(tf) > 0 {
 		detail = tf[0].Detail
 	}

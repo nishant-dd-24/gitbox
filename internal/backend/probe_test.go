@@ -31,7 +31,7 @@ func set(fs []Finding) profile.Set {
 }
 
 func TestProbeFindingsGoodReport(t *testing.T) {
-	s := set(ProbeFindings(probeReport(), hostNS, map[string]uint64{"/tmp": 1 << 20}, 2))
+	s := set(ProbeFindings(probeReport(), hostNS, map[string]uint64{"/tmp": 1 << 20}, 2, -1))
 	for _, c := range []profile.Capability{profile.UserNS, profile.MountNS, profile.PIDNS, profile.NetNS,
 		profile.IPCNS, profile.UTSNS, profile.NoNewPrivs, profile.NoCaps, profile.NoNestedUser, profile.TmpfsSize} {
 		if !s.Has(c) {
@@ -48,7 +48,7 @@ func TestProbeFindingsWeakReport(t *testing.T) {
 	r.Status["NoNewPrivs"] = "0"
 	r.NestedUser = "created"
 	r.TmpfsSizes["/tmp"] = 64 << 20
-	s := set(ProbeFindings(r, hostNS, map[string]uint64{"/tmp": 1 << 20}, 2))
+	s := set(ProbeFindings(r, hostNS, map[string]uint64{"/tmp": 1 << 20}, 2, -1))
 	for _, c := range []profile.Capability{profile.PIDNS, profile.NetNS, profile.NoNewPrivs, profile.NoCaps, profile.NoNestedUser, profile.TmpfsSize} {
 		if s.Has(c) {
 			t.Errorf("%s granted for a weak sandbox", c)

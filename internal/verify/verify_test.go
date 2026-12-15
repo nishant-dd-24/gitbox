@@ -32,6 +32,7 @@ func TestGoodReportPasses(t *testing.T) {
 	var fs Findings
 	fs = append(fs, CheckNamespaces(r, hostNS(), NamespaceKinds)...)
 	fs = append(fs, CheckPrivileges(r)...)
+	fs = append(fs, CheckUID(r, -1))
 	fs = append(fs, CheckNestedUserNS(r), CheckNetwork(r), CheckRoutes(r), CheckDirectEgress(r), CheckPids(r, 4), CheckCollectErrors(r))
 	fs = append(fs, CheckTmpfsSize(r, map[string]uint64{"/tmp": 1 << 20})...)
 	if err := fs.Err(); err != nil {
@@ -52,7 +53,7 @@ func TestEachViolationIsCaught(t *testing.T) {
 		"effective caps": func(r *Report) Findings { r.Status["CapEff"] = "0000000000000400"; return CheckPrivileges(r) },
 		"bounding caps":  func(r *Report) Findings { r.Status["CapBnd"] = "000001ffffffffff"; return CheckPrivileges(r) },
 		"no nnp":         func(r *Report) Findings { r.Status["NoNewPrivs"] = "0"; return CheckPrivileges(r) },
-		"root uid":       func(r *Report) Findings { r.UID = 0; return CheckPrivileges(r) },
+		"root uid":       func(r *Report) Findings { r.UID = 0; return Findings{CheckUID(r, -1)} },
 		"nested userns":  func(r *Report) Findings { r.NestedUser = "allowed"; return Findings{CheckNestedUserNS(r)} },
 		"eth0":           func(r *Report) Findings { r.Interfaces = []string{"eth0", "lo"}; return Findings{CheckNetwork(r)} },
 		"route": func(r *Report) Findings {
@@ -147,5 +148,36 @@ func TestForeignRoutes(t *testing.T) {
 	}
 	if rt, _ := ForeignRoutes(v4, v6); len(rt) != 2 {
 		t.Fatalf("both families: %v", rt)
+	}
+}
+
+func TestCheckUIDRootless(t *testing.T) {
+	r := goodReport()
+	r.UID = 0
+	cases := map[string]bool{
+		"0 1000 1\n1 100000 65536\n": true,
+		"0 1000 1":                   true,
+		"0 0 4294967295":             false, // the host's own root
+		"0 1001 1\n1 100000 65536":   false, // someone else
+		"0 1000 2":                   false, // more than the user
+		"0 100000 65536":             false,
+		"1 1000 1\n0 100000 1":       false, // user is not uid 0
+		"0 1000 1\n1 999 2":          false, // user mapped twice
+		"":                           false,
+		"garbage":                    false,
+	}
+	for m, want := range cases {
+		r.UIDMap = m
+		if got := CheckUID(r, 1000); got.OK != want {
+			t.Errorf("uid_map %q: ok=%v (%s), want %v", m, got.OK, got.Detail, want)
+		}
+	}
+	r.UIDMap = "0 1000 1"
+	if CheckUID(r, -1).OK {
+		t.Error("uid 0 accepted without rootAs")
+	}
+	r.UID = 1000
+	if !CheckUID(r, -1).OK {
+		t.Error("ordinary uid refused")
 	}
 }
