@@ -470,6 +470,10 @@ Commands:
                         change the last checkpoint's description, add
                         changed files to it, or both; asks first, keeps
                         the checkpoint it replaces, says if it is on GitHub
+  git OWNER/REPO|default copy REV [--parent N]
+                        make REV's changes again on this branch, as a new
+                        checkpoint by the same author (cherry-pick); a
+                        merge needs the side to copy; conflicts as combine
   git OWNER/REPO upload  review and upload the current branch's checkpoints
                         to GitHub; asks first, never overwrites newer work
   git OWNER/REPO upload --replace
@@ -572,7 +576,7 @@ func parseGit(args []string) (*Options, error) {
 		}
 	}
 	if len(pos) < 2 {
-		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset or amend)")
+		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset, amend or copy)")
 	}
 	o.Repo, g.Action, pos = pos[0], pos[1], pos[2:]
 	if o.Repo == "default" {
@@ -595,7 +599,7 @@ func parseGit(args []string) (*Options, error) {
 			return nil, usageErr("git %s takes one branch name", g.Action)
 		}
 		g.Branch = pos[0]
-	case "combine", "revert", "reset":
+	case "combine", "revert", "reset", "copy":
 		if len(pos) != 1 {
 			return nil, usageErr("git %s takes one branch or checkpoint", g.Action)
 		}
@@ -618,7 +622,7 @@ func parseGit(args []string) (*Options, error) {
 			return nil, usageErr("put the files after --: git %s %s -- PATH...", o.Repo, g.Action)
 		}
 	default:
-		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset or amend)", g.Action)
+		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset, amend or copy)", g.Action)
 	}
 	if g.Message != "" && g.Action != "save" && g.Action != "amend" {
 		return nil, usageErr("-m only applies to git save and git amend")
@@ -626,8 +630,8 @@ func parseGit(args []string) (*Options, error) {
 	if g.From != "" && g.Action != "new-branch" {
 		return nil, usageErr("--from only applies to git new-branch")
 	}
-	if g.Parent != 0 && g.Action != "revert" {
-		return nil, usageErr("--parent only applies to git revert")
+	if g.Parent != 0 && g.Action != "revert" && g.Action != "copy" {
+		return nil, usageErr("--parent only applies to git revert and git copy")
 	}
 	if g.Mode != "" && g.Action != "reset" {
 		return nil, usageErr("--soft, --mixed and --hard only apply to git reset")

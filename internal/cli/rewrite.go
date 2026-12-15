@@ -45,3 +45,51 @@ func runAmend(ctx context.Context, a *app.App, g GitArgs, repo string, env Env) 
 		oneLine(m.Branch), short(m.New), short(m.Old), oneLine(workspaceName(repo)), m.Old)
 	return ExitOK
 }
+
+// runCopy copies a checkpoint onto the current branch (cherry-pick)
+// after showing its changes and asking.
+func runCopy(ctx context.Context, a *app.App, repo string, g GitArgs, env Env) int {
+	plan, err := a.PlanCopy(ctx, g.Rev, g.Parent)
+	if err != nil {
+		showProblem(env.Stderr, err)
+		return ExitFailure
+	}
+	w := env.Stdout
+	sayln(w, app.ExplainCopy)
+	sayln(w, "\nThe checkpoint to copy:")
+	showLog(w, &gitop.Log{Commits: []gitop.Commit{plan.Commit}})
+	if plan.NeedsParent() {
+		sayln(w, "\nIt combined these lines of work. Copying it repeats what one of them brought in, compared with the other:")
+		for i, c := range plan.Parents {
+			sayf(w, "  %d  %s  %s\n", i+1, short(c.ID), clip(oneLine(c.Subject), 60))
+		}
+		sayf(w, "Choose the line it is compared with: gitbox git %s copy %s --parent N\n", oneLine(workspaceName(repo)), short(plan.Commit.ID))
+		return ExitFailure
+	}
+	if plan.Changes != nil && len(plan.Changes.Files) > 0 {
+		sayln(w, "\nThese changes will be made again:")
+		showDiff(w, plan.Changes, false)
+	}
+	if plan.Unsaved > 0 {
+		sayf(w, "%s not in a checkpoint stay as they are; Git stops if copying would change them.\n", count(plan.Unsaved, "changed file"))
+	}
+	if !confirm(env, fmt.Sprintf("Copy it onto %s as a new checkpoint?", oneLine(plan.Branch))) {
+		sayln(env.Stderr, "gitbox: not copied; nothing was changed.")
+		return ExitFailure
+	}
+	c, err := a.Copy(ctx, plan)
+	if err != nil {
+		showProblem(env.Stderr, err)
+		return ExitFailure
+	}
+	if len(c.Conflicts) == 0 {
+		sayf(w, "Copied as checkpoint %s on %s, on this computer only until you upload it.\n", short(c.New), oneLine(c.Branch))
+		return ExitOK
+	}
+	sayf(w, "\n%s changed on both sides, so Git cannot copy them on its own:\n", count(len(c.Conflicts), "file"))
+	for _, p := range c.Conflicts {
+		sayf(w, "  %s\n", oneLine(p))
+	}
+	showConflictSteps(w, workspaceName(repo))
+	return ExitOK
+}

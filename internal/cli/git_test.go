@@ -27,6 +27,7 @@ func TestParseGit(t *testing.T) {
 		"git octo/x upload --replace":              {Action: "upload", Replace: true},
 		"git octo/x amend -m Better":               {Action: "amend", Message: "Better"},
 		"git octo/x amend -- a.txt":                {Action: "amend", Paths: []string{"a.txt"}},
+		"git octo/x copy abc --parent 2":           {Action: "copy", Rev: "abc", Parent: 2},
 		"git octo/x get":                           {Action: "get"},
 		"git octo/x new-branch idea --from v1":     {Action: "new-branch", Branch: "idea", From: "v1"},
 		"git default switch main":                  {Action: "switch", Branch: "main"},
@@ -63,6 +64,7 @@ func TestParseGit(t *testing.T) {
 		"git octo/x reset", "git octo/x reset a --soft --hard", "git octo/x reset a --parent 1", "git octo/x reset a -- f",
 		"git octo/x log --hard", "git octo/x get --replace", "git octo/x reset a --replace",
 		"git octo/x amend", "git octo/x amend a.txt -m x", "git octo/x amend --replace -m x",
+		"git octo/x copy", "git octo/x copy a b", "git octo/x copy a -m x", "git octo/x amend -m x --parent 1",
 	} {
 		if _, err := Parse(strings.Fields(line)); !errors.Is(err, ErrUsage) {
 			t.Errorf("%s: %v", line, err)
@@ -496,6 +498,51 @@ func TestAmendCommand(t *testing.T) {
 		t.Fatalf("amend: %d %s", code, errb.String())
 	}
 	if run("log", "-1", "--format=%s") != "First" || !strings.Contains(out.String(), "reset "+old) || !strings.Contains(out.String(), "Frist") {
+		t.Fatalf("output:\n%s", out.String())
+	}
+}
+
+func TestCopyCommand(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Ada", "-c", "user.email=a@example.com"}, args...)...)
+		c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(name, msg string) {
+		os.WriteFile(filepath.Join(dir, name), []byte(msg+"\n"), 0o644)
+		run("add", name)
+		run("commit", "-q", "-m", msg)
+	}
+	run("init", "-q", "-b", "main")
+	commit("a.txt", "Start")
+	run("checkout", "-q", "-b", "idea")
+	commit("b.txt", "Idea")
+	idea := run("rev-parse", "HEAD")
+	run("checkout", "-q", "main")
+	run("merge", "-q", "--no-ff", "-m", "Merge idea", "idea")
+	merge := run("rev-parse", "HEAD")
+	run("reset", "-q", "--hard", "HEAD~1")
+	a := &app.App{Repo: "octo/x", Runner: inProcess{dir: dir}, Identity: &gitop.Identity{Name: "Ada", Email: "a@example.com"}}
+	ctx := context.Background()
+	var out, errb bytes.Buffer
+	env := Env{Stdout: &out, Stderr: &errb, Stdin: strings.NewReader("y\n")}
+	if code := runCopy(ctx, a, "octo/x", GitArgs{Action: "copy", Rev: merge}, env); code != ExitFailure || !strings.Contains(out.String(), "--parent N") {
+		t.Fatalf("copy a merge without a side: %d\n%s", code, out.String())
+	}
+	out.Reset()
+	if code := runCopy(ctx, a, "octo/x", GitArgs{Action: "copy", Rev: idea}, env); code != ExitOK {
+		t.Fatalf("copy: %d %s", code, errb.String())
+	}
+	if run("log", "-1", "--format=%s") != "Idea" || !strings.Contains(out.String(), "b.txt") {
 		t.Fatalf("output:\n%s", out.String())
 	}
 }
