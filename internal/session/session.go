@@ -126,6 +126,12 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, fmt.Errorf("session metadata: %w", err)
 	}
 
+	proxy, err := startEgress(p.Config.Network, rt.Join(egressSocket), log)
+	if err != nil {
+		return -1, fmt.Errorf("egress proxy: %w", err)
+	}
+	cleanup.add("close egress proxy", proxy.Close)
+
 	shell := sandboxfs.ShellFor("/usr")
 	etc, err := sandboxfs.WriteEtc(rt.Join("etc"), os.Getuid(), os.Getgid(), shell)
 	if err != nil {
@@ -150,10 +156,14 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		Etc:        etc,
 		ExtraRO:    p.Config.Toolchain.ExtraROPaths,
 		TmpfsBytes: int64(lim.TmpfsMiB) << 20,
-		Env:        bwrap.SandboxEnv(id, shell, os.Getenv("TERM"), nil),
+		Env:        bwrap.SandboxEnv(id, shell, os.Getenv("TERM"), proxyEnv),
+		Sockets:    map[string]string{egressInside: rt.Join(egressSocket)},
 		Command:    cmd,
 	}
-	sc := bwrap.StartConfig{Bwrap: p.Bwrap, Spec: spec, NoFile: uint64(lim.OpenFiles)}
+	sc := bwrap.StartConfig{
+		Bwrap: p.Bwrap, Spec: spec, NoFile: uint64(lim.OpenFiles),
+		Forward: []string{egressPort + "=" + egressInside},
+	}
 	term.configure(&sc)
 	sb, err := bwrap.Start(ctx, sc)
 	if err != nil {
@@ -164,6 +174,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		sb.Kill()
 		return sb.VerifyGone(5 * time.Second)
 	})
+	// Runs first in cleanup (DESIGN §7 step 1); the later step above is
+	// a no-op by then.
+	cleanup.add("stop accepting egress connections", proxy.Close)
 	_ = m.To(Verifying, "")
 	findings, err := sb.Verify()
 	if ierr := interrupted(ctx); ierr != nil {
