@@ -243,6 +243,14 @@ type Combined struct {
 	Conflicts []string `json:"conflicts,omitempty"`
 }
 
+// conflicts is c's conflicted files; none for a nil result.
+func (c *Combined) conflicts() []string {
+	if c == nil {
+		return nil
+	}
+	return c.Conflicts
+}
+
 // Conflict is both sides of one conflicted file. A missing side was
 // deleted on that side; a side over MaxVersionBytes is cut and marked.
 type Conflict struct {
@@ -679,7 +687,7 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		case (c.New == "") == (len(c.Conflicts) == 0) || (c.New != "" && !ValidID(c.New)):
 			err = errors.New("a merge result needs a commit or conflicts")
 		}
-		for _, p := range c.Conflicts {
+		for _, p := range r.Combined.conflicts() {
 			if err == nil && !ValidPath(p) {
 				err = errors.New("bad conflicted path")
 			}

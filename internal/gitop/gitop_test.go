@@ -1151,3 +1151,33 @@ func TestAmend(t *testing.T) {
 		}
 	}
 }
+
+// An answer that sets a result of the wrong kind for the request is
+// refused, never a crash on the host.
+func TestParseResultWrongKind(t *testing.T) {
+	id := strings.Repeat("a", 40)
+	bodies := []string{
+		`"status":{"files":[]}`,
+		`"log":{"commits":[]}`,
+		`"branches":{"branches":[]}`,
+		`"diff":{"files":[],"patch":""}`,
+		`"commit":{"id":"` + id + `"}`,
+		`"moved":{"branch":"main","old":"` + id + `","new":"` + id + `"}`,
+		`"combined":{"branch":"main","old":"` + id + `","new":"` + id + `"}`,
+		`"conflict":{"path":"a","has_base":false,"has_ours":false,"has_theirs":false,"binary":false,"truncated":false}`,
+	}
+	for _, op := range []string{OpStatus, OpLog, OpBranches, OpDiff, OpCommit, OpFetch, OpPush, OpPull, OpSwitch,
+		OpDeleteBranch, OpMerge, OpConflict, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset} {
+		req := &Request{Version: Version, Op: op, Limit: 1, Branch: "main", Paths: []string{"a"}}
+		for _, b := range bodies {
+			func() {
+				defer func() {
+					if p := recover(); p != nil {
+						t.Errorf("%s with %s: panic %v", op, b, p)
+					}
+				}()
+				_, _ = ParseResult(req, []byte(`{"version":`+strconv.Itoa(Version)+`,`+b+`}`))
+			}()
+		}
+	}
+}
