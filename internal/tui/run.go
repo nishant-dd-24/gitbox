@@ -23,9 +23,17 @@ type Options struct {
 	LevelChosen bool
 	// SaveLevel saves a newly chosen level in the configuration.
 	SaveLevel func(level string) error
-	Explain   bool
-	Profile   theme.Profile
-	Version   string
+	// Explain shows what each operation does (ui.explanations); what is
+	// lost or set aside is shown either way (D-062).
+	Explain bool
+	// Sandbox says what each operation runs in: the backend and the
+	// profile whose checks passed.
+	Sandbox string
+	// Blocked, when set, is why no sandbox can start here: the TUI shows
+	// only that, with how to fix it (the preflight gate, D-066).
+	Blocked []string
+	Profile theme.Profile
+	Version string
 	// Notes collects what the sessions write to standard error while the
 	// TUI has the terminal; it is shown on the screen instead.
 	Notes   *Notes

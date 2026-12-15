@@ -30,12 +30,16 @@ func safe(text string) string {
 	return strings.ReplaceAll(textsafe.Line(text, 0), "\t", "    ")
 }
 
-// inherit gives a segment the line's background when it has none, and
-// its reverse video, which stands for the background where the terminal
-// is not painted.
+// inherit gives a segment the line's colours where it has none of its
+// own, so no text is left in the terminal's own colour on the spec's
+// paper, and the line's reverse video, which stands for the background
+// where the terminal is not painted.
 func inherit(base, st theme.Style) theme.Style {
 	if st.Bg == nil {
 		st.Bg = base.Bg
+	}
+	if st.Fg == nil {
+		st.Fg = base.Fg
 	}
 	st.Rev = st.Rev || base.Rev
 	return st

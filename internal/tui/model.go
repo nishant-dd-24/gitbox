@@ -42,6 +42,7 @@ const (
 // tests use a stand-in.
 type Workspace interface {
 	Status(ctx context.Context) (*gitop.Status, error)
+	Changes(ctx context.Context, staged bool, paths []string) (*gitop.Diff, error)
 }
 
 // Model is the TUI's state. It changes only in Update.
@@ -65,6 +66,7 @@ type Model struct {
 	statusErr error
 	loading   bool
 	fileSel   int
+	diff      *diffView
 
 	notice     string
 	noticeWarn bool
@@ -90,7 +92,7 @@ func New(ctx context.Context, o Options) *Model {
 	if m.level == "" {
 		m.level = config.Beginner
 	}
-	if !m.chosen {
+	if !m.chosen && len(o.Blocked) == 0 {
 		m.overlay = overLevel
 		m.levelSel = 0
 	}
@@ -101,7 +103,7 @@ func New(ctx context.Context, o Options) *Model {
 func (m *Model) Init() tea.Cmd { return m.loadStatus() }
 
 func (m *Model) loadStatus() tea.Cmd {
-	if m.o.App == nil || m.loading {
+	if m.o.App == nil || m.loading || len(m.o.Blocked) > 0 {
 		return nil
 	}
 	m.loading = true
@@ -134,6 +136,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.s != nil {
 			m.fileSel = min(m.fileSel, max(len(msg.s.Files)-1, 0))
 		}
+		m.takeNotes()
+	case diffMsg:
+		m.gotDiff(msg)
 		m.takeNotes()
 	case levelSavedMsg:
 		if msg.err != nil {
@@ -181,9 +186,16 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if m.diff != nil && m.tab == tabWork {
+		return m.diffKey(key)
+	}
 	switch key {
 	case "q":
 		return tea.Quit
+	case "enter", "right", "l":
+		if m.tab == tabWork {
+			return m.openDiff()
+		}
 	case "1", "2", "3":
 		m.tab = int(key[0] - '1')
 	case "tab":
@@ -389,10 +401,19 @@ func (m *Model) hintBar() string {
 		keys = []string{"esc close"}
 	case overPalette:
 		keys = []string{"type to find", "↑↓ choose", "enter open", "esc close"}
+	case overNone:
+		if m.diff != nil && m.tab == tabWork {
+			keys = []string{"↑↓ scroll", "space page", "n p next file", "esc back", "q quit"}
+			break
+		}
+		fallthrough
 	default:
-		keys = []string{"1-3 tabs", "↑↓ move", "r reread", ": actions", "L level", "? keys", "q quit"}
+		keys = []string{"↑↓ move", "enter changes", "r reread", ": actions", "L level", "? keys", "q quit"}
+		if len(m.o.Blocked) > 0 {
+			keys = []string{"3 inspector", "? keys", "q quit"}
+		}
 	}
-	return m.pt.line(m.bar(), s(stPlain, " "+strings.Join(keys, "   ")))
+	return m.pt.line(m.bar(), s(stPlain, " "+strings.Join(keys, "  ")))
 }
 
 func (m *Model) body() []string {
@@ -407,12 +428,16 @@ func (m *Model) body() []string {
 	case overAction:
 		b = m.actionBody()
 	default:
-		switch m.tab {
-		case tabWork:
+		switch {
+		case len(m.o.Blocked) > 0 && m.tab != tabInspector:
+			b = m.gateBody()
+		case m.tab == tabWork && m.diff != nil:
+			b = m.diffBody()
+		case m.tab == tabWork:
 			b = m.workBody()
-		case tabActivity:
+		case m.tab == tabActivity:
 			b = m.activityBody()
-		case tabInspector:
+		case m.tab == tabInspector:
 			b = m.inspectorBody()
 		}
 	}
@@ -456,7 +481,10 @@ func (m *Model) helpBody() []string {
 	b := []string{m.text(s(stStrong, "Keys")), m.pt.line(m.base())}
 	for _, k := range [][2]string{
 		{"1 2 3, tab", "switch between Workbench, Activity and Inspector"},
-		{"↑ ↓, j k", "move through a list"},
+		{"↑ ↓, j k", "move through a list, or scroll"},
+		{"enter", "see a file's changes; n and p for the next and previous"},
+		{"space, b", "a page down or up"},
+		{"esc", "go back"},
 		{"r", "read the workspace again"},
 		{": or ctrl+k", "find any action, at every level"},
 		{"L", "change the experience level"},
@@ -556,6 +584,18 @@ func (m *Model) workBody() []string {
 	return b
 }
 
+// gateBody is the preflight gate (D-066): the host check failed, so no
+// sandbox can start, and Gitbox never falls back to a weaker profile.
+func (m *Model) gateBody() []string {
+	b := []string{m.text(s(stDanger, "Gitbox cannot start a sandbox on this computer as configured.")), m.pt.line(m.base())}
+	for _, l := range m.o.Blocked {
+		b = append(b, m.prose(stPlain, l)...)
+	}
+	b = append(b, m.pt.line(m.base()))
+	b = append(b, m.prose(stSecond, "Nothing was started, and Gitbox does not fall back to a weaker profile. 'gitbox --check' lists every check with what to change; fix what it reports and open Gitbox again.")...)
+	return b
+}
+
 func (m *Model) problem(err error) []string {
 	var p *app.Problem
 	if !errors.As(err, &p) {
@@ -585,8 +625,13 @@ func (m *Model) inspectorBody() []string {
 		expl = "off, warnings still shown"
 	}
 	b := []string{m.text(s(stStrong, "This session")), m.pt.line(m.base())}
+	sandbox := m.o.Sandbox
+	if len(m.o.Blocked) > 0 {
+		sandbox = "none: the host check failed"
+	}
 	for _, kv := range [][2]string{
 		{"Repository", m.o.Repo},
+		{"Sandbox", sandbox},
 		{"Experience level", m.level},
 		{"Explanations", expl},
 		{"Colours", m.pt.p.String()},

@@ -19,6 +19,26 @@ type fakeWorkspace struct {
 	st    *gitop.Status
 	err   error
 	calls int
+	// diffs answers Changes by staged and path; diffErr fails it.
+	diffs   map[string]*gitop.Diff
+	diffErr error
+	asked   []string
+}
+
+func (f *fakeWorkspace) Changes(_ context.Context, staged bool, paths []string) (*gitop.Diff, error) {
+	k := "unstaged:"
+	if staged {
+		k = "staged:"
+	}
+	k += strings.Join(paths, ",")
+	f.asked = append(f.asked, k)
+	if f.diffErr != nil {
+		return nil, f.diffErr
+	}
+	if d, ok := f.diffs[k]; ok {
+		return d, nil
+	}
+	return &gitop.Diff{Files: []gitop.DiffFile{}}, nil
 }
 
 func (f *fakeWorkspace) Status(context.Context) (*gitop.Status, error) {
@@ -40,6 +60,10 @@ func key(k string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyUp}
 	case "down":
 		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case "right":
+		return tea.KeyPressMsg{Code: tea.KeyRight}
+	case "space":
+		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 	case "backspace":
 		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	case "ctrl+c":
