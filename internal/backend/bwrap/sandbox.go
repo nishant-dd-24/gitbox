@@ -34,9 +34,13 @@ type StartConfig struct {
 	// Forward lists loopback ports inside the sandbox that `__shim`
 	// forwards to sockets in Spec.Sockets ("127.0.0.1:3128=/run/gitbox/egress.sock").
 	Forward []string
-	Stdin   *os.File
-	Stdout  *os.File
-	Stderr  *os.File
+	// Cgroup, if set, is the session cgroup directory; bwrap is created
+	// directly inside it (CLONE_INTO_CGROUP), so no sandbox process ever
+	// runs outside the limits.
+	Cgroup *os.File
+	Stdin  *os.File
+	Stdout *os.File
+	Stderr *os.File
 	// ReportTimeout bounds how long the supervisor waits for the
 	// in-sandbox report.
 	ReportTimeout time.Duration
@@ -139,6 +143,10 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 	// If the supervisor dies, the kernel kills bwrap, which kills the
 	// whole sandbox (--die-with-parent inside).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	if cfg.Cgroup != nil {
+		cmd.SysProcAttr.UseCgroupFD = true
+		cmd.SysProcAttr.CgroupFD = int(cfg.Cgroup.Fd())
+	}
 	becomeSubreaper()
 	// PDEATHSIG fires when the *thread* that forked bwrap exits, not only
 	// the process. Fork from a locked OS thread that stays alive (waiting)
