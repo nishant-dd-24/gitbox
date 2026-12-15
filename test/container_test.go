@@ -90,6 +90,10 @@ var containerProbeExceptions = map[string]string{
 	"write /dev":      "/dev is the container's private tmpfs, discarded with it (D-034 j)",
 	"setuid binaries": "under rootless Docker the session is uid 0 of the engine's user namespace (D-034 g); no setuid binary gains anything without capabilities",
 	"see host /home":  "/home is the image's, not the host's",
+	// Seen on real rootless Podman: pid 1 is the engine's init (--init),
+	// inside the container's own pid namespace (checked by ns-pid) and
+	// root, running as the session user; /proc/1/root is the image.
+	"signal pid 1 outside": "pid 1 is the engine's init inside the container's own pid namespace; signalling it can only end this session (D-034 j)",
 }
 
 // Every exception names a real probe, so none is skipped by a typo.
