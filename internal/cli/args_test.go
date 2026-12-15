@@ -20,6 +20,7 @@ func TestParseValid(t *testing.T) {
 		{[]string{"--backend=bubblewrap"}, Options{Command: CmdRun, Backend: "bwrap"}},
 		{[]string{"--docker", "--backend", "docker"}, Options{Command: CmdRun, Backend: "docker"}},
 		{[]string{"--check"}, Options{Command: CmdCheck}},
+		{[]string{"--apparmor-profile"}, Options{Command: CmdAppArmorProfile}},
 		{[]string{"--check", "--verbose", "--profile", "standard"}, Options{Command: CmdCheck, Verbose: true, Profile: "standard"}},
 		{[]string{"--version"}, Options{Command: CmdVersion}},
 		{[]string{"-h"}, Options{Command: CmdHelp}},

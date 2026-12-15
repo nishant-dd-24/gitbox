@@ -79,7 +79,9 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
 - Linux on x86_64, as an ordinary user (Gitbox refuses to run as root).
 - Bubblewrap 0.8.0 or later (`--disable-userns`).
 - Unprivileged user namespaces enabled. On Ubuntu 23.10 and later, AppArmor
-  may restrict them; `gitbox --check` names the setting.
+  may restrict them; `gitbox --check` names the setting and the fix, and
+  `gitbox --apparmor-profile` prints a profile an administrator can load
+  so that bwrap alone may use them (the restriction stays on).
 - A memory-backed runtime directory (`$XDG_RUNTIME_DIR` or `/dev/shm`).
 - For the strict profile's resource limits: cgroup v2 with the memory, pids
   and cpu controllers delegated to your user (a systemd user session

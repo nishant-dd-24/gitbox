@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nishant-dd-24/gitbox/internal/apparmor"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -206,6 +207,9 @@ func (b *Backend) probeCapabilities(ctx context.Context) (backend.Capabilities, 
 			if h := b.Facts.UserNSHint(); h != "" {
 				hint = " (" + h + ")"
 			}
+		}
+		if b.Facts != nil && b.Facts.AppArmorRestrictsNS == 1 {
+			hint += "\n" + apparmor.Fix(b.path)
 		}
 		return caps, fmt.Errorf("bwrap probe sandbox failed: %w%s", err, hint)
 	}

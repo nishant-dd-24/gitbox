@@ -18,6 +18,7 @@ const (
 	CmdDestroy
 	CmdCleanup
 	CmdPanic
+	CmdAppArmorProfile
 )
 
 func (c Command) String() string {
@@ -36,6 +37,8 @@ func (c Command) String() string {
 		return "cleanup"
 	case CmdPanic:
 		return "panic"
+	case CmdAppArmorProfile:
+		return "apparmor-profile"
 	}
 	return "unknown"
 }
@@ -180,6 +183,10 @@ func Parse(args []string) (*Options, error) {
 			if err = noVal(); err == nil {
 				err = setCmd(name, CmdPanic)
 			}
+		case "--apparmor-profile":
+			if err = noVal(); err == nil {
+				err = setCmd(name, CmdAppArmorProfile)
+			}
 		default:
 			return nil, usageErr("unknown option %q", a)
 		}
@@ -196,7 +203,7 @@ func Parse(args []string) (*Options, error) {
 		if len(o.ExecArgs) > 0 {
 			return nil, usageErr("--destroy does not run a command")
 		}
-	case CmdCheck, CmdVersion, CmdHelp, CmdCleanup, CmdPanic:
+	case CmdCheck, CmdVersion, CmdHelp, CmdCleanup, CmdPanic, CmdAppArmorProfile:
 		if o.Repo != "" || len(o.ExecArgs) > 0 {
 			return nil, usageErr("%s does not take a repository or command", cmdSet)
 		}
@@ -232,6 +239,8 @@ Commands:
   --cleanup             remove state left by crashed sessions
   --panic               kill every running Gitbox session and wipe its state
                         (workspaces are kept)
+  --apparmor-profile    print an AppArmor profile that lets this host's bwrap
+                        use user namespaces (for an administrator to load)
   --version             print version
   -h, --help            this help
 

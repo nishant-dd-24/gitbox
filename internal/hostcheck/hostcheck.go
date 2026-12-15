@@ -105,7 +105,7 @@ func (f *Facts) UserNSHint() string {
 		hints = append(hints, "kernel.unprivileged_userns_clone is 0")
 	}
 	if f.AppArmorRestrictsNS == 1 {
-		hints = append(hints, "kernel.apparmor_restrict_unprivileged_userns is 1 (bwrap needs an AppArmor profile that allows userns; Ubuntu ships one with the bubblewrap package)")
+		hints = append(hints, "kernel.apparmor_restrict_unprivileged_userns is 1 (bwrap needs an AppArmor profile that allows user namespaces; gitbox --apparmor-profile writes one)")
 	}
 	return strings.Join(hints, "; ")
 }

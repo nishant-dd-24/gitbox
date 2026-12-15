@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"github.com/nishant-dd-24/gitbox/internal/apparmor"
 
 	"fmt"
 	"io"
@@ -46,6 +47,8 @@ func Main(args []string, env Env) int {
 	case CmdVersion:
 		fmt.Fprintln(env.Stdout, version.String())
 		return ExitOK
+	case CmdAppArmorProfile:
+		return runAppArmorProfile(env)
 	}
 	cfg, err := loadConfig(opts)
 	if err != nil {
@@ -97,3 +100,18 @@ func Registry(f *hostcheck.Facts, cfg *config.Config) backend.Registry {
 
 // registryFunc is replaced in tests.
 var registryFunc = Registry
+
+// runAppArmorProfile prints the AppArmor profile that lets this host's
+// bwrap create user namespaces (D-041). It changes nothing itself.
+func runAppArmorProfile(env Env) int {
+	path, err := apparmor.ResolveBwrap()
+	if err == nil {
+		var p string
+		if p, err = apparmor.Profile(path); err == nil {
+			fmt.Fprint(env.Stdout, p)
+			return ExitOK
+		}
+	}
+	fmt.Fprintf(env.Stderr, "gitbox: %v\n", err)
+	return ExitFailure
+}

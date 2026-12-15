@@ -52,6 +52,43 @@ jobs:
           go test -tags integration -c -o "$RUNNER_TEMP/integration.test" ./test/
           cd test && systemd-run --user --scope -p Delegate=yes env GITBOX_BIN="$GITHUB_WORKSPACE/bin/gitbox" "$RUNNER_TEMP/integration.test" -test.count=1 -test.v -test.run 'LimitEnforced'
 
+  # Ubuntu's default: user namespaces restricted by AppArmor. Gitbox must
+  # refuse and name the fix; with the profile it writes loaded, the whole
+  # suite must pass with the restriction still on (D-041).
+  apparmor:
+    name: sandbox integration (AppArmor restriction on)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: install bubblewrap
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
+      - name: the restriction is on, and what the system ships for bwrap
+        run: |
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+          ls /etc/apparmor.d | grep -i -e bwrap -e userns || echo "no bwrap or userns profile shipped"
+          sudo aa-status | grep -i -e bwrap -e userns || true
+      - name: gitbox --check refuses and names the fix
+        run: |
+          make build
+          if ./bin/gitbox --backend bwrap --check --profile standard > /tmp/check.txt 2>&1; then
+            cat /tmp/check.txt; echo "--check passed with the restriction on and no profile loaded"; exit 1
+          fi
+          cat /tmp/check.txt
+          grep -F "gitbox --apparmor-profile | sudo tee /etc/apparmor.d/gitbox-bwrap" /tmp/check.txt
+      - name: load the profile gitbox writes
+        run: |
+          ./bin/gitbox --apparmor-profile | sudo tee /etc/apparmor.d/gitbox-bwrap
+          sudo apparmor_parser -r /etc/apparmor.d/gitbox-bwrap
+      - name: gitbox --check
+        run: ./bin/gitbox --backend bwrap --check --profile standard
+      - name: make integration (restriction still on)
+        run: |
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+          make integration
+
   container:
     name: container integration (rootless podman)
     runs-on: ubuntu-24.04
