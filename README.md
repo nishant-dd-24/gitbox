@@ -128,7 +128,8 @@ gitbox [options] [OWNER/REPO] [-- COMMAND [ARGS...]]
 - **Backends.** `bwrap` is the default. An explicitly chosen backend is
   used or refused, never replaced. `auto` tries bwrap, then rootless
   Podman, then rootless Docker, and only picks one that satisfies the whole
-  profile. Rootful Docker or Podman is never used.
+  profile, and says why it skipped any before it. Rootful Docker or Podman
+  is never used.
 - **Workspaces** live under `~/gitbox/workspaces/` (configurable as
   `workspace_root`) and survive sessions; nothing else does.
 - **Sign-in.** Private repositories and push need a GitHub App or OAuth

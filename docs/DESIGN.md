@@ -72,7 +72,7 @@ type Sandbox interface {
 
 `Verify`/`Terminate` live on the running handle because they need its PIDs; the SRS notes the API may evolve.
 
-**Selection** (`backend.Select`): explicit name → that backend or error; `auto` → first of bwrap, podman, docker whose `Capabilities` satisfy every requirement of the active profile. Unsatisfied requirements are listed in the error.
+**Selection** (`backend.Select`): explicit name → that backend or error; `auto` → first of bwrap, podman, docker whose `Capabilities` satisfy every requirement of the active profile. Unsatisfied requirements are listed in the error. When `auto` succeeds after skipping a backend, the session start and `--check` say which backend was chosen and why each earlier one was not used (PLAN 8.1).
 
 ## 4. Security profiles
 

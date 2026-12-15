@@ -116,8 +116,8 @@ UNVERIFIED:
 - Docker and Podman on hosts with a hybrid cgroup layout.
 - Known gap until Phase 9: a container started for a supervisor that is killed keeps running until the next Gitbox start removes it (D-034 k).
 
-## Phase 7 — in progress
-Built so far: the seccomp denylist (D-035), RLIMIT_CORE=0 (D-036), and its extension (D-038): personality changes, `modify_ldt`, `uselib`, `syslog`, the NUMA calls, `TIOCSTI`/`TIOCLINUX`, and socket families other than unix, IPv4, IPv6 and netlink are refused; `ptrace` and `process_vm_*` only with `--allow-debugging`, a per-session flag with no configuration key, announced at start and recorded in `session.json`. Every session calls every refused call with harmless arguments and requires the filter's answer to each, and compares the SHA-256 of the installed program with Gitbox's own.
+## Phase 7 — done (2026-12-15)
+Built: the seccomp denylist (D-035), RLIMIT_CORE=0 (D-036), and its extension (D-038): personality changes, `modify_ldt`, `uselib`, `syslog`, the NUMA calls, `TIOCSTI`/`TIOCLINUX`, and socket families other than unix, IPv4, IPv6 and netlink are refused; `ptrace` and `process_vm_*` only with `--allow-debugging`, a per-session flag with no configuration key, announced at start and recorded in `session.json`. Every session calls every refused call with harmless arguments and requires the filter's answer to each, and compares the SHA-256 of the installed program with Gitbox's own.
 
 Verified: on the bwrap backend locally and in CI (filter installed, every probe answered as expected, the hash matched, `--allow-debugging` sessions verified with the debugging filter); arm64 tables checked against the Go `syscall` package at build time, not run on arm64 hardware (UNVERIFIED there).
 Also verified in CI on rootless Podman: the whole session conformance suite passes, including the terminal tests (a container's init starts as a process-group leader; it now joins its parent's group to take the terminal), the memory and process limit tests, `--allow-debugging`, and 27 escape probes blocked with 7 recorded exceptions. One test is skipped there with its reason: a container outlives a killed supervisor until the next start (D-034 k, Phase 9). The resource and escape probes now use only tools every image has (perl, sh) and fail when one is missing, instead of passing by accident.
@@ -137,6 +137,13 @@ Install scripts (D-044, PLAN 7.10): strict sessions turn package install scripts
 Limits on the host-side services (PLAN 7.3): a stdlib token bucket (`internal/ratelimit`) limits the broker to a burst of 60 requests and then 5 a second, refused with 429 before reaching GitHub, and the egress proxy to a burst of 100 new connections and then 20 a second, refused before any name is resolved. Egress tunnels that move nothing either way for 10 minutes are closed, and the broker's keep-alive connections after 60 s. Unit tests cover each (with `-race`). The numbers are first guesses; a very large `npm install` opening many connections at once has not been tried against them (UNVERIFIED), and a refusal says plainly what happened.
 
 Host-side input review (PLAN 7.4, docs/PARSER_REVIEW.md): every place the host reads bytes chosen by the sandbox, GitHub or the host is listed with its bounds and tests. New fuzzers for the CONNECT parser and the broker's route parser found one thing: the egress port accepted `+443` and `0443` (right port, no bypass; now plain decimal only). Reading the code found a second: code in the sandbox could leave directories without permissions so that `gitbox --destroy` stopped half way; the removal now opens them up through `O_NOFOLLOW` descriptors and never follows a link (test fails without the fix as a normal user).
+
+A second session for a repository already in use now stops before the user is asked to sign in (the workspace lock is taken first; integration test).
+
+Open, with defaults built: D-040 (private repositories sign in without the repository limit, since GitHub hides them before sign-in), D-044 (install scripts belong to the profile). Not built, as Nishant chose for now: P-ADR-12 and 13.
+
+## Phase 8 — in progress
+`--backend auto` now says, when it succeeds after skipping a backend, which one it chose and why each earlier one was not used, at session start and in `--check` (unit test). Failure already listed every rejection.
 
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
