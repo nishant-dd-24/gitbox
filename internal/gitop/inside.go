@@ -83,7 +83,7 @@ func Run(dir, remote string, in io.Reader) *Result {
 	case OpFetch:
 		r.Branches, oerr = g.fetch(remote)
 	case OpPush:
-		r.Moved, oerr = g.push(remote, req.Branch)
+		r.Moved, oerr = g.push(remote, req.Branch, req.Lease)
 	case OpPull:
 		r.Moved, oerr = g.pull(remote, req.Branch)
 	case OpSwitch:
@@ -375,6 +375,13 @@ func (g *gitRunner) branches() (*Branches, *Error) {
 	if perr != nil {
 		return nil, &Error{Kind: ErrGitFailed, Detail: "unexpected git for-each-ref output: " + perr.Error()}
 	}
+	// origin/HEAD names GitHub's main branch; a missing one is not an error.
+	if def, err := g.run(4096, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
+		name := strings.TrimPrefix(strings.TrimSpace(string(def)), "refs/remotes/origin/")
+		if ValidRefName(name) {
+			b.Default = name
+		}
+	}
 	return b, nil
 }
 
@@ -567,7 +574,7 @@ func (g *gitRunner) revID(ref string) (string, *Error) {
 
 // push uploads branch to the same name on remote. It is never forced: a
 // branch with newer work on GitHub is refused with ErrRejected.
-func (g *gitRunner) push(remote, branch string) (*Moved, *Error) {
+func (g *gitRunner) push(remote, branch, lease string) (*Moved, *Error) {
 	local := "refs/heads/" + branch
 	id, err := g.revID(local)
 	if err != nil {
@@ -576,15 +583,43 @@ func (g *gitRunner) push(remote, branch string) (*Moved, *Error) {
 	if id == "" {
 		return nil, &Error{Kind: ErrBadRevision}
 	}
-	out, _, perr := g.runAll(MaxDetailBytes, "push", "--porcelain", "--recurse-submodules=no", "--no-signed", remote, local+":"+local)
+	args := []string{"push", "--porcelain", "--recurse-submodules=no", "--no-signed"}
+	if lease != "" {
+		// The plan was made against GitHub's branch at lease, as last
+		// fetched. If the record moved since, the plan is out of date.
+		seen, err := g.revID("refs/remotes/origin/" + branch)
+		if err != nil {
+			return nil, err
+		}
+		if seen != lease {
+			return nil, &Error{Kind: ErrRejected, Detail: "GitHub's branch changed since the plan"}
+		}
+		// Keep what is about to leave GitHub's branch, before it leaves.
+		if _, err := g.run(4096, "update-ref", ReplacedRef(branch, lease), lease); err != nil {
+			return nil, err
+		}
+		// Git itself refuses if GitHub's branch is not at lease.
+		args = append(args, "--force-with-lease="+local+":"+lease)
+	}
+	out, _, perr := g.runAll(MaxDetailBytes, append(args, remote, local+":"+local)...)
+	stderr := ""
+	if perr != nil {
+		stderr = perr.Detail // git's own message, which names a GitHub rule
+	}
 	flag, summary, ok := pushLine(out, local)
 	switch {
 	case !ok && perr != nil:
+		if protected(stderr) {
+			return nil, &Error{Kind: ErrProtected, Detail: stderr}
+		}
 		return nil, perr
 	case !ok:
 		return nil, &Error{Kind: ErrGitFailed, Detail: "unexpected git push output"}
-	case flag == '!' && (strings.Contains(summary, "non-fast-forward") || strings.Contains(summary, "fetch first") || strings.Contains(summary, "[rejected]")):
-		return nil, &Error{Kind: ErrRejected}
+	case flag == '!' && (protected(summary) || protected(stderr)):
+		return nil, &Error{Kind: ErrProtected, Detail: cut(summary)}
+	case flag == '!' && (strings.Contains(summary, "non-fast-forward") || strings.Contains(summary, "fetch first") ||
+		strings.Contains(summary, "stale info") || strings.Contains(summary, "[rejected]")):
+		return nil, &Error{Kind: ErrRejected, Detail: cut(summary)}
 	case flag == '!':
 		return nil, &Error{Kind: ErrGitFailed, Detail: cut("GitHub or Gitbox refused the upload: " + summary)}
 	case perr != nil:
@@ -595,6 +630,15 @@ func (g *gitRunner) push(remote, branch string) (*Moved, *Error) {
 	case '=':
 		m.Old = id
 	case '*':
+		if lease != "" {
+			return nil, &Error{Kind: ErrGitFailed, Detail: "git created a branch it was asked to replace"}
+		}
+	case '+':
+		// A replacing upload; git ran it only because GitHub was at lease.
+		if lease == "" {
+			return nil, &Error{Kind: ErrGitFailed, Detail: "git replaced a branch without being asked"}
+		}
+		m.Old = lease
 	case ' ':
 		// "abc123..def456": the old tip is an ancestor, so it is here.
 		if i := strings.Index(summary, ".."); i > 0 {
@@ -607,6 +651,9 @@ func (g *gitRunner) push(remote, branch string) (*Moved, *Error) {
 	default:
 		return nil, &Error{Kind: ErrGitFailed, Detail: "unexpected git push result " + strconv.QuoteRune(flag)}
 	}
+	if lease != "" && m.Old != lease {
+		return nil, &Error{Kind: ErrGitFailed, Detail: "GitHub's branch was not where the plan saw it"}
+	}
 	if _, err := g.run(4096, "update-ref", "refs/remotes/origin/"+branch, id); err != nil {
 		return nil, err
 	}
@@ -615,6 +662,14 @@ func (g *gitRunner) push(remote, branch string) (*Moved, *Error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+// protected says whether GitHub's refusal is its branch protection or a
+// repository rule (GH006, GH013).
+func protected(s string) bool {
+	l := strings.ToLower(s)
+	return strings.Contains(l, "protected branch") || strings.Contains(l, "gh006") ||
+		strings.Contains(l, "gh013") || strings.Contains(l, "rule violation")
 }
 
 // track makes branch track the same name on origin, unless it tracks

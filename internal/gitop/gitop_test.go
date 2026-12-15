@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -978,5 +979,116 @@ func TestUndoRequests(t *testing.T) {
 	r, err := do(t, dir, ok)
 	if err != nil || len(r.Diff.Files) != 1 || r.Diff.Files[0].Path != "a.txt" || r.Diff.Files[0].Added != 1 {
 		t.Fatalf("diff between commits: %+v %v", r, err)
+	}
+}
+
+func TestReplacingPush(t *testing.T) {
+	dir, remote := repo(t)
+	git(t, dir, "push", "-q", "origin", "main")
+
+	// Someone uploads; we drop our last checkpoint and make another.
+	other := clone(t, remote)
+	write(t, other, "b.txt", "theirs\n")
+	git(t, other, "add", "b.txt")
+	git(t, other, "commit", "-q", "-m", "theirs")
+	git(t, other, "push", "-q", "origin", "main")
+	theirs := git(t, other, "rev-parse", "HEAD")
+	git(t, dir, "fetch", "-q", "origin")
+	write(t, dir, "c.txt", "ours\n")
+	git(t, dir, "add", "c.txt")
+	git(t, dir, "commit", "-q", "-m", "ours")
+	ours := git(t, dir, "rev-parse", "HEAD")
+
+	// Without a lease it is refused, never forced.
+	if _, err := doAt(t, dir, remote, Request{Op: OpPush, Branch: "main"}); !isKind(err, ErrRejected) {
+		t.Fatalf("push without a lease: %v", err)
+	}
+	// A lease that is not what Gitbox last saw of GitHub is refused
+	// before anything is sent.
+	if _, err := doAt(t, dir, remote, Request{Op: OpPush, Branch: "main", Lease: ours}); !isKind(err, ErrRejected) {
+		t.Fatalf("push with a lease other than origin/main: %v", err)
+	}
+
+	// GitHub moved again after the plan: git's own lease check refuses.
+	write(t, other, "b.txt", "theirs, again\n")
+	git(t, other, "commit", "-q", "-am", "theirs again")
+	git(t, other, "push", "-q", "origin", "main")
+	again := git(t, other, "rev-parse", "HEAD")
+	if _, err := doAt(t, dir, remote, Request{Op: OpPush, Branch: "main", Lease: theirs}); !isKind(err, ErrRejected) {
+		t.Fatalf("push with a stale lease: %v", err)
+	}
+	if got := git(t, remote, "rev-parse", "main"); got != again {
+		t.Fatal("a stale lease replaced newer work")
+	}
+
+	// Up to date: the branch is replaced, and what left GitHub is kept.
+	git(t, dir, "fetch", "-q", "origin")
+	r, err := doAt(t, dir, remote, Request{Op: OpPush, Branch: "main", Lease: again})
+	if err != nil || *r.Moved != (Moved{Branch: "main", Old: again, New: ours}) {
+		t.Fatalf("replacing push: %+v %v", r, err)
+	}
+	if got := git(t, remote, "rev-parse", "main"); got != ours {
+		t.Fatalf("remote main %s, want %s", got, ours)
+	}
+	if got := git(t, dir, "rev-parse", ReplacedRef("main", again)); got != again {
+		t.Fatalf("replaced work not kept: %s", got)
+	}
+	if got := git(t, dir, "rev-parse", "origin/main"); got != ours {
+		t.Fatalf("origin/main %s after the upload", got)
+	}
+
+	// GitHub's branch protection refuses, and says so.
+	hook := filepath.Join(remote, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'error: GH006: Protected branch update failed for refs/heads/main.' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "commit", "-q", "--allow-empty", "-m", "more")
+	if _, err := doAt(t, dir, remote, Request{Op: OpPush, Branch: "main"}); !isKind(err, ErrProtected) {
+		t.Fatalf("push to a protected branch: %v", err)
+	}
+	if got := git(t, remote, "rev-parse", "main"); got != ours {
+		t.Fatal("a protected branch moved")
+	}
+}
+
+func TestBranchesDefault(t *testing.T) {
+	_, remote := repo(t)
+	other := clone(t, remote)
+	r, err := do(t, other, Request{Op: OpBranches})
+	if err != nil || r.Branches.Default != "main" {
+		t.Fatalf("default branch: %+v %v", r, err)
+	}
+	dir, _ := repo(t) // no origin/HEAD
+	if r, err = do(t, dir, Request{Op: OpBranches}); err != nil || r.Branches.Default != "" {
+		t.Fatalf("no default branch: %+v %v", r, err)
+	}
+}
+
+func TestLeaseRequests(t *testing.T) {
+	id := strings.Repeat("a", 40)
+	for _, req := range []Request{
+		{Op: OpPull, Branch: "main", Lease: id},
+		{Op: OpPush, Branch: "main", Lease: "main"},
+		{Op: OpPush, Branch: "main", Lease: "abc"},
+	} {
+		req.Version = Version
+		if err := req.Check(); err == nil {
+			t.Errorf("accepted %+v", req)
+		}
+	}
+	ok := Request{Version: Version, Op: OpPush, Branch: "main", Lease: id}
+	if err := ok.Check(); err != nil {
+		t.Fatal(err)
+	}
+	other := strings.Repeat("b", 40)
+	if _, err := ParseResult(&ok, []byte(`{"version":`+strconv.Itoa(Version)+`,"moved":{"branch":"main","old":"`+other+`","new":"`+other+`"}}`)); err == nil {
+		t.Error("accepted a replacing upload from another commit")
+	}
+	if _, err := ParseResult(&ok, []byte(`{"version":`+strconv.Itoa(Version)+`,"moved":{"branch":"main","old":"`+id+`","new":"`+other+`"}}`)); err != nil {
+		t.Error(err)
+	}
+	b := Request{Version: Version, Op: OpBranches}
+	if _, err := ParseResult(&b, []byte(`{"version":`+strconv.Itoa(Version)+`,"branches":{"branches":[],"default":"-x"}}`)); err == nil {
+		t.Error("accepted a bad default branch")
 	}
 }

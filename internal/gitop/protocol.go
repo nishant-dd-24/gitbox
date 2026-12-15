@@ -75,6 +75,10 @@ const (
 // reset never makes a commit unreachable (D-057).
 func ResetRef(branch, id string) string { return "refs/gitbox/reset/" + branch + "/" + id }
 
+// ReplacedRef is where a replacing upload keeps the commit GitHub's
+// branch was at, so the work it took off GitHub stays on this computer.
+func ReplacedRef(branch, id string) string { return "refs/gitbox/replaced/" + branch + "/" + id }
+
 // Ways to settle a conflicted file.
 const (
 	TakeOurs   = "ours"   // the version on the current branch
@@ -133,6 +137,9 @@ type Request struct {
 	Parent int `json:"parent,omitempty"`
 	// Reset: ResetSoft, ResetMixed or ResetHard.
 	Mode string `json:"mode,omitempty"`
+	// Push: replace GitHub's branch, but only if it is at this commit
+	// (git push --force-with-lease); "" never replaces.
+	Lease string `json:"lease,omitempty"`
 	// Diff: the staged changes instead of the working tree's, or the
 	// working tree against Rev, and the paths to limit it to (none is all).
 	Staged bool     `json:"staged,omitempty"`
@@ -186,6 +193,7 @@ const (
 	ErrUnmerged      = "unmerged"        // only this branch has some commits; Detail is how many
 	ErrIsMerge       = "is_merge"        // reverting a merge commit needs a parent; Detail is how many it has
 	ErrIgnored       = "ignored"         // a file Git ignores is not discarded (no snapshot holds it); Detail is the path
+	ErrProtected     = "protected"       // GitHub protects the branch and refused the upload
 )
 
 // Error is a failed operation.
@@ -302,6 +310,9 @@ type Commit struct {
 // Branches are the local and remote-tracking branches.
 type Branches struct {
 	Branches []Branch `json:"branches"`
+	// Default is GitHub's main branch, as recorded when the workspace was
+	// cloned (origin/HEAD); "" when unknown.
+	Default string `json:"default,omitempty"`
 }
 
 // Branch is one branch.
@@ -408,6 +419,9 @@ func (r *Request) Check() error {
 	}
 	if r.Parent != 0 && r.Op != OpRevert || r.Mode != "" && r.Op != OpReset {
 		return errors.New("parent is for revert, mode for reset")
+	}
+	if r.Lease != "" && (r.Op != OpPush || !ValidID(r.Lease)) {
+		return errors.New("a lease is a commit id, for push")
 	}
 	if r.Identity != nil && !r.Identity.Valid() {
 		return errors.New("the identity is not a valid name and email")
@@ -579,7 +593,7 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		switch r.Error.Kind {
 		case ErrNotRepository, ErrNoGit, ErrBadRequest, ErrBadRevision, ErrGitFailed, ErrTooLarge,
 			ErrNoIdentity, ErrNothingToSave, ErrConflict, ErrRejected, ErrDiverged, ErrLocalChanges, ErrNoUpstream,
-			ErrExists, ErrCurrent, ErrUnmerged, ErrIsMerge, ErrIgnored:
+			ErrExists, ErrCurrent, ErrUnmerged, ErrIsMerge, ErrIgnored, ErrProtected:
 		default:
 			return nil, bad("unknown error kind")
 		}
@@ -603,6 +617,8 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		m := r.Moved
 		if m == nil || m.Branch != req.Branch || !ValidID(m.New) || (m.Old != "" && !ValidID(m.Old)) {
 			err = errors.New("bad moved branch")
+		} else if req.Lease != "" && m.Old != req.Lease {
+			err = errors.New("a replacing upload moved the branch from another commit")
 		}
 	case OpDeleteBranch:
 		// The branch is gone: New is empty and Old is the kept commit.
@@ -748,6 +764,9 @@ func checkBranches(b *Branches) error {
 	}
 	if current > 1 {
 		return errors.New("more than one current branch")
+	}
+	if b.Default != "" && !ValidRefName(b.Default) {
+		return errors.New("bad default branch")
 	}
 	return nil
 }
