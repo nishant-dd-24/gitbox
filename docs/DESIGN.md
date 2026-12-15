@@ -152,7 +152,7 @@ Planned hardening (post v0.1): seccomp denylist (`ptrace` outside the sandbox is
 
 ## 11. Workspace (SRS §7)
 
-Root default `~/gitbox/workspaces`; workspace `<root>/<repo>` (D-007). Identity `<owner>/<repo>` stored host-side in `~/gitbox/state/workspaces.json` (not mounted); a different owner for an existing name is a conflict. Validation: owner `^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`, repo `^[A-Za-z0-9._-]{1,100}$`, not `.`/`..`. Path resolved with `EvalSymlinks`, must stay under the root, be a directory owned by the caller and not group/world writable. `gitbox --destroy OWNER/REPO` requires typing the repository name to confirm.
+Root default `~/gitbox/workspaces`; workspace `<root>/<repo>` (D-007). Identity `<owner>/<repo>` stored host-side in `~/gitbox/state/workspaces.json` (not mounted); a different owner for an existing name is a conflict. Validation: owner 1–39 characters, `^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}$` (no leading, trailing or doubled hyphen); repo `^[A-Za-z0-9._-]{1,100}$` after stripping one `.git` suffix, not starting with `..`. A directory under the root that Gitbox did not record is never adopted. Each workspace has an `flock` in the state dir so two sessions never share one. Path resolved with `EvalSymlinks`, must stay under the root, be a directory owned by the caller and not group/world writable. `gitbox --destroy OWNER/REPO` requires typing the repository name to confirm.
 
 ## 12. Logging (SRS §11)
 
