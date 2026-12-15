@@ -85,6 +85,24 @@ func SetSize(fd uintptr, s Size) error {
 	return ioctl(fd, syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(&s)))
 }
 
+// GetMode returns the current terminal mode.
+func GetMode(fd uintptr) (*syscall.Termios, error) {
+	var t syscall.Termios
+	if err := ioctl(fd, syscall.TCGETS, uintptr(unsafe.Pointer(&t))); err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// ForegroundGroup returns the terminal's foreground process group.
+func ForegroundGroup(fd uintptr) (int, error) {
+	var pgrp int32
+	if err := ioctl(fd, syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&pgrp))); err != nil {
+		return 0, err
+	}
+	return int(pgrp), nil
+}
+
 // MakeRaw puts a terminal into raw mode (like cfmakeraw) and returns the
 // previous mode for Restore.
 func MakeRaw(fd uintptr) (*syscall.Termios, error) {

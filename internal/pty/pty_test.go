@@ -82,3 +82,37 @@ func TestSendRecvFD(t *testing.T) {
 		t.Fatalf("timeout not honoured: %v", err)
 	}
 }
+
+func TestGetModeAndForegroundGroup(t *testing.T) {
+	m, s, err := Open()
+	if err != nil {
+		t.Skip("no pty:", err)
+	}
+	defer m.Close()
+	defer s.Close()
+	before, err := GetMode(s.Fd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := MakeRaw(s.Fd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := GetMode(s.Fd())
+	if raw.Lflag&syscall.ICANON != 0 || *old != *before {
+		t.Fatal("raw mode not applied or previous mode wrong")
+	}
+	if err := Restore(s.Fd(), old); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := GetMode(s.Fd()); *after != *before {
+		t.Fatal("mode not restored")
+	}
+	// Not our controlling terminal: no foreground group to report.
+	if _, err := ForegroundGroup(s.Fd()); err == nil {
+		t.Log("foreground group reported for a non-controlling terminal")
+	}
+	if _, err := GetMode(uintptr(^uint(0) >> 1)); err == nil {
+		t.Fatal("GetMode on a bad descriptor succeeded")
+	}
+}
