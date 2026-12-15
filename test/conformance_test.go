@@ -45,7 +45,7 @@ func runChildSupervisor() int {
 	code, err := session.Run(context.Background(), session.Params{
 		Backend: bwrap.Detected(os.Getenv("GBT_BWRAP"), os.Getenv("GBT_SELF")), Config: cfg, Repo: "octo/crash",
 		Command: []string{"/bin/sh", "-c", os.Getenv("GBT_SCRIPT")}, RuntimeBase: os.Getenv("GBT_BASE"),
-		Stdin: devnull, Stdout: out, Stderr: io.Discard, Log: logx.New(io.Discard, logx.LevelError),
+		Stdin: devnull, Stdout: out, Stderr: out, Log: logx.New(io.Discard, logx.LevelError),
 		GitHubURL: os.Getenv("GBT_GITHUB"),
 	})
 	if err != nil {
@@ -68,7 +68,7 @@ func TestSupervisorSIGKILLTakesSandboxDown(t *testing.T) {
 	outPath := filepath.Join(t.TempDir(), "out")
 	os.WriteFile(outPath, nil, 0o600)
 	mark := strconv.Itoa(os.Getpid())
-	script := fmt.Sprintf("sleep 3007.%s & setsid sleep 3008.%s & echo ready; sleep 3009.%s", mark, mark, mark)
+	script := fmt.Sprintf("echo unsaved > /workspace/unsaved.txt; sleep 3007.%s & setsid sleep 3008.%s & echo ready; sleep 3009.%s", mark, mark, mark)
 	before, _ := runtimedir.List(base)
 	gh := newFakeGitHub(t)
 	gh.addRepo("octo/crash", false)
@@ -147,6 +147,46 @@ func TestSupervisorSIGKILLTakesSandboxDown(t *testing.T) {
 	out, err := exec.Command(e.self, "--cleanup").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "removed stale session "+left[0]) {
 		t.Fatalf("%v\n%s", err, out)
+	}
+
+	// PLAN 9.11: the next session of the workspace keeps the dead
+	// session's work in a snapshot before its own sandbox starts, tells
+	// the user, and resolves the journal.
+	os.WriteFile(outPath, nil, 0o600)
+	next := exec.Command(os.Args[0])
+	next.Env = append(os.Environ(), "GBT_SUPERVISOR=1", "GBT_ROOT="+root, "GBT_OUT="+outPath,
+		"GBT_BWRAP="+setupBwrap(t), "GBT_SELF="+e.self, "GBT_BASE="+base,
+		"GBT_SCRIPT=echo next-ran", "GBT_GITHUB="+gh.srv.URL)
+	if err := next.Run(); err != nil {
+		b, _ := os.ReadFile(outPath)
+		t.Fatalf("next session: %v\n%s", err, b)
+	}
+	b, _ := os.ReadFile(outPath)
+	store, err := recovery.Open(m.StateDir, "crash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := store.List()
+	var kept *recovery.Manifest
+	for _, in := range all {
+		if in.Status == recovery.StatusOK && in.Session == left[0] {
+			kept = in.Manifest
+		}
+	}
+	if err != nil || kept == nil || kept.Reason != recovery.ReasonInterrupted || kept.Consistency != recovery.BestEffort {
+		t.Fatalf("no interrupted snapshot of %s: %+v %v\n%s", left[0], all, err, b)
+	}
+	if snapshotFile(kept, "unsaved.txt") == nil {
+		t.Fatalf("the dead session's file is not in %s", kept.ID)
+	}
+	msg := string(b)
+	if !strings.Contains(msg, "the last session of octo/crash") || !strings.Contains(msg, "was interrupted.") ||
+		!strings.Contains(msg, "recovery snapshot "+kept.ID) || !strings.Contains(msg, "next-ran") ||
+		strings.Index(msg, kept.ID) > strings.Index(msg, "next-ran") {
+		t.Fatalf("user not told before the command ran:\n%s", msg)
+	}
+	if got, err := recovery.ScanJournals(m.StateDir); err != nil || len(got) != 0 {
+		t.Fatalf("journal not resolved: %+v %v", got, err)
 	}
 }
 

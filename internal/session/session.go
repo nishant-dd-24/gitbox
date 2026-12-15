@@ -333,6 +333,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	if snap != nil {
 		snap.template = launch
+		snap.reconcile(ctx, mgr.StateDir, wid.Repo, p.Stderr)
 	}
 	sb, err := p.Backend.Start(ctx, launch)
 	if err != nil {

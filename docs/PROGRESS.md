@@ -168,6 +168,8 @@ Every session whose sandbox started now ends with a recovery snapshot, taken aft
 
 `gitbox recover` lists, shows, restores and discards snapshots (9.12). Restore uses only a snapshot whose every file matches its hash, writes into a new directory (never the workspace, never over an existing directory) and keeps links as links. Unit tests restore a snapshot with a link to `/etc/passwd` and check it is not followed, refuse a damaged blob and leave nothing behind, refuse an existing or empty destination, and check that discard does nothing without the typed id.
 
+The next start of a workspace now keeps an interrupted session's work (9.11): before the new sandbox starts, it copies the workspace into a snapshot of the dead session, tells the user which snapshot holds it, and only then resolves the journal. The SIGKILL conformance test now starts a second supervisor and checks that a file the killed session wrote is in that snapshot and that the message comes before the command's output. The snapshot is marked best-effort because a container of a killed supervisor can still be running (D-034 k); that gap is open and belongs to the failure-case work.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

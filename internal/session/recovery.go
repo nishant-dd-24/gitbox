@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -56,33 +57,13 @@ type snapshotter struct {
 	last string // tree digest of this session's last snapshot
 }
 
-// take lists and copies the workspace and commits a snapshot. It returns
-// nil, nil when there is nothing new to keep.
+// take lists and copies the workspace and commits a snapshot of this
+// session. It returns nil, nil when there is nothing new to keep.
 func (s *snapshotter) take(ctx context.Context, reason, consistency string) (*recovery.Manifest, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	raw, err := s.list(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("listing the workspace: %w", err)
-	}
-	l, err := recovery.ParseList(raw)
-	if err != nil {
-		return nil, fmt.Errorf("the workspace's file list: %w", err)
-	}
-	m, err := recovery.Capture(s.store, s.workspace, l.Files, recovery.CaptureOptions{})
-	if err != nil {
-		return nil, err
-	}
-	if len(m.Files) == 0 {
-		return nil, nil
-	}
-	digest := recovery.TreeDigest(m.Files)
-	if digest == s.last {
-		return nil, nil
-	}
-	m.Repo, m.Session, m.Reason, m.Consistency = s.repo, s.session, reason, consistency
-	m.BaseCommit, m.Branch, m.BootID = l.Commit, l.Branch, bootID()
-	if err := s.store.Commit(m); err != nil {
+	m, digest, err := s.snapshot(ctx, s.session, reason, consistency, s.last)
+	if err != nil || m == nil {
 		return nil, err
 	}
 	s.last = digest
@@ -92,6 +73,37 @@ func (s *snapshotter) take(ctx context.Context, reason, consistency string) (*re
 		}
 	}
 	return m, nil
+}
+
+// snapshot lists and copies the workspace and commits it as a snapshot
+// of session, unless the workspace has no files or its tree digest is
+// prev. It returns the digest either way. The caller holds s.mu.
+func (s *snapshotter) snapshot(ctx context.Context, session, reason, consistency, prev string) (*recovery.Manifest, string, error) {
+	raw, err := s.list(ctx)
+	if err != nil {
+		return nil, "", fmt.Errorf("listing the workspace: %w", err)
+	}
+	l, err := recovery.ParseList(raw)
+	if err != nil {
+		return nil, "", fmt.Errorf("the workspace's file list: %w", err)
+	}
+	m, err := recovery.Capture(s.store, s.workspace, l.Files, recovery.CaptureOptions{})
+	if err != nil {
+		return nil, "", err
+	}
+	if len(m.Files) == 0 {
+		return nil, "", nil
+	}
+	digest := recovery.TreeDigest(m.Files)
+	if digest == prev {
+		return nil, digest, nil
+	}
+	m.Repo, m.Session, m.Reason, m.Consistency = s.repo, session, reason, consistency
+	m.BaseCommit, m.Branch, m.BootID = l.Commit, l.Branch, bootID()
+	if err := s.store.Commit(m); err != nil {
+		return nil, "", err
+	}
+	return m, digest, nil
 }
 
 // list runs `gitbox __snaplist` in a sandbox and returns what it wrote.
@@ -319,4 +331,88 @@ func snapshotAtEnd(s *snapshotter, started func() bool, stderr io.Writer) func()
 		}
 		return nil
 	}
+}
+
+// reconcile keeps the work of this workspace's interrupted sessions
+// (PLAN 9.11). It runs once the new session holds the workspace lock and
+// before its sandbox starts, so no session of this workspace can be
+// writing; a container whose supervisor was killed can outlive it, so the
+// copy is marked best-effort. The newest interrupted session gets one
+// snapshot of the workspace as it is now, unless its last snapshot
+// already matches. A journal is resolved only once its work is safe; on
+// a failure it stays, and the next start tries again.
+func (s *snapshotter) reconcile(ctx context.Context, stateDir, key string, stderr io.Writer) {
+	found, err := recovery.ScanJournals(stateDir)
+	if err != nil {
+		s.log.Errorf("session journals: %v", err)
+		fmt.Fprintf(stderr, "gitbox: could not check for interrupted sessions: %s\n", textsafe.Line(err.Error(), 300))
+		return
+	}
+	var mine []recovery.Interrupted
+	for _, i := range found {
+		if i.Session != s.session && workspaceKey(i.Repo) == key {
+			mine = append(mine, i)
+		}
+	}
+	if len(mine) == 0 {
+		return
+	}
+	sort.Slice(mine, func(a, b int) bool { return mine[a].Started.Before(mine[b].Started) })
+	for _, i := range mine[:len(mine)-1] {
+		s.log.Infof("interrupted session %s (started %s, %d snapshots) superseded by a later one", i.Session, i.Started.Format(time.RFC3339), len(i.Snapshots))
+		if err := i.Resolve(); err != nil {
+			s.log.Errorf("session journal %s: %v", i.Session, err)
+		}
+	}
+	i := mine[len(mine)-1]
+	what := "was interrupted"
+	switch {
+	case i.Dirty:
+		what = "ended without finishing its cleanup"
+	case i.BootID != "" && !i.SameBoot(bootID()):
+		what = "was interrupted before this computer restarted"
+	}
+	s.log.Infof("session %s %s (torn journal: %v)", i.Session, what, i.Torn)
+	head := fmt.Sprintf("gitbox: the last session of %s (started %s) %s.", textsafe.Line(i.Repo, 200), i.Started.Local().Format("2006-01-02 15:04"), what)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var prev, prevID string
+	if last, err := s.store.Latest(i.Session); err == nil && last != nil {
+		prev, prevID = last.TreeDigest, last.ID
+	}
+	ctx, cancel := context.WithTimeout(ctx, snapshotStepTimeout)
+	defer cancel()
+	m, digest, err := s.snapshot(ctx, i.Session, recovery.ReasonInterrupted, recovery.BestEffort, prev)
+	if err != nil {
+		s.log.Errorf("recovery snapshot of interrupted session %s: %v", i.Session, err)
+		fmt.Fprintf(stderr, "%s Its work is still in the workspace, but a recovery snapshot was NOT saved: %s\n", head, textsafe.Line(err.Error(), 300))
+		return
+	}
+	switch {
+	case m != nil:
+		fmt.Fprintf(stderr, "%s Its work is kept in recovery snapshot %s; see 'gitbox recover show %s'.\n", head, m.ID, m.ID)
+	case digest != "":
+		fmt.Fprintf(stderr, "%s The workspace matches its last recovery snapshot, %s.\n", head, prevID)
+	default:
+		fmt.Fprintf(stderr, "%s The workspace has no files to keep.\n", head)
+	}
+	// This session's own snapshots start from what is already kept.
+	s.last = digest
+	if err := i.Resolve(); err != nil {
+		s.log.Errorf("session journal %s: %v", i.Session, err)
+	}
+}
+
+// workspaceKey maps a journal's "OWNER/REPO" or "default" to the name of
+// its workspace, or "" when it names none.
+func workspaceKey(repo string) string {
+	if repo == workspace.DefaultName {
+		return repo
+	}
+	id, err := workspace.ParseID(repo)
+	if err != nil {
+		return ""
+	}
+	return id.Repo
 }
