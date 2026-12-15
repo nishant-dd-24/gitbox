@@ -142,6 +142,8 @@ Cleanup steps, each recorded with a result. A failed step is tried up to 3 times
 
 **Abrupt termination**: `--die-with-parent` (PDEATHSIG) kills bwrap if the supervisor dies; PID-namespace teardown kills everything inside. Stale runtime dirs and cgroups from a crashed supervisor are swept on the next start and by `gitbox --cleanup`, after confirming the recorded supervisor PID/start-time no longer exists.
 
+**Emergency stop (D-016; PLAN 10.1)**. `gitbox --panic` reads no configuration, so a broken file cannot stop it. For every runtime directory whose recorded supervisor still runs, it opens a pidfd for that PID, checks that the process has the recorded start time and belongs to the user, and sends SIGKILL through the pidfd, so a reused PID is never signalled; it then waits up to 5 s for each to be gone (a zombie counts as gone). There is no graceful cleanup and no snapshot: bwrap dies with its supervisor, and the sweep that follows (the same as `--cleanup`) kills what is left in each session cgroup, removes surviving containers and deletes every runtime directory. Workspaces, the recovery store and the session journals are kept, so the next start of each workspace keeps the interrupted work (11a). It exits 125 if any session or its state could not be removed, and says which.
+
 ## 8. Network (SRS §6.4)
 
 - `--unshare-net`: only `lo`, no routes. This is the enforcement; the proxy is the only exit.

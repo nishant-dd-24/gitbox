@@ -136,3 +136,28 @@ func TestSweepUnless(t *testing.T) {
 		t.Fatalf("left %v", left)
 	}
 }
+
+// A supervisor that has exited but not been collected by its parent is
+// dead, or the sweep would keep its state.
+func TestProcessRunningZombie(t *testing.T) {
+	c := exec.Command("sleep", "60")
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	start, err := ProcessStart(c.Process.Pid)
+	if err != nil || !ProcessRunning(c.Process.Pid, start) {
+		t.Fatalf("live process: %v", err)
+	}
+	c.Process.Kill()
+	deadline := time.Now().Add(5 * time.Second)
+	for ProcessRunning(c.Process.Pid, start) {
+		if time.Now().After(deadline) {
+			t.Fatal("zombie counted as running")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := ProcessStart(c.Process.Pid); err != nil {
+		t.Fatal("the zombie should still be there:", err)
+	}
+	c.Wait()
+}

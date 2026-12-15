@@ -174,6 +174,8 @@ The container gap D-034 k is closed: every start and `gitbox --cleanup` remove a
 
 Failure cases (9.9), each an integration test that checks the work is kept: a normal exit; the terminal closing; SIGTERM; the sandbox's init killed from outside (the session exits 137, cleanup is verified and the end snapshot holds the file written before); the supervisor killed (the next start keeps the work, and a surviving container is removed); a push that GitHub refuses (the snapshot holds the unpushed change, and its base commit is not the one on GitHub). Power loss is UNVERIFIED: only records and snapshots cut short are tested.
 
+Phase 10. `gitbox --panic` kills every running session at once and removes all runtime state, and keeps workspaces, recovery snapshots and journals. It signals a supervisor only through a pidfd after checking the start time and the owner (unit tests: a reused PID is left alone, a process already gone is fine). The integration test starts two real sessions on a runtime base of its own, stops both, and checks that the supervisors and sandboxed commands are gone, no runtime state is left, both workspaces still hold their files and both journals remain for the next start. On the way, a supervisor that has exited but not been collected by its parent now counts as dead, so its state is swept. Session and idle time limits were built with the lifecycle and are unit-tested.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

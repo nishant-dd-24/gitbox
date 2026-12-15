@@ -36,3 +36,55 @@ func runCleanup(env Env) int {
 	}
 	return ExitOK
 }
+
+// runPanic implements `gitbox --panic` (D-016): kill every running
+// session of this user at once and remove all runtime state. Workspaces,
+// recovery snapshots and session journals are kept.
+func runPanic(env Env) int {
+	base, _, err := runtimedir.Base()
+	if err != nil {
+		sayf(env.Stderr, "gitbox: %v\n", err)
+		return ExitFailure
+	}
+	killed, stale, err := session.Panic(base, StaleRemovers())
+	failed := 0
+	for _, k := range killed {
+		if k.Err != nil {
+			failed++
+			sayf(env.Stderr, "gitbox: session %s NOT stopped: %v\n", k.ID, k.Err)
+			continue
+		}
+		sayf(env.Stdout, "killed session %s (supervisor %d)\n", k.ID, k.PID)
+	}
+	for _, st := range stale {
+		if st.Err != nil {
+			failed++
+			sayf(env.Stderr, "gitbox: could not remove the state of session %s: %v\n", st.ID, st.Err)
+		}
+	}
+	if err != nil {
+		failed++
+		sayf(env.Stderr, "gitbox: %v\n", err)
+	}
+	if len(killed) == 0 {
+		sayln(env.Stdout, "no running Gitbox session found")
+	}
+	sayf(env.Stdout, "removed the runtime state of %d session(s)\n", len(stale)-countErr(stale))
+	if len(killed) > 0 {
+		sayln(env.Stdout, "Workspaces and recovery snapshots were not touched. The next start of each workspace keeps the interrupted work (see 'gitbox recover list').")
+	}
+	if failed > 0 {
+		return ExitFailure
+	}
+	return ExitOK
+}
+
+func countErr(stale []runtimedir.Stale) int {
+	n := 0
+	for _, st := range stale {
+		if st.Err != nil {
+			n++
+		}
+	}
+	return n
+}

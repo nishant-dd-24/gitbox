@@ -140,3 +140,21 @@ func TestRecoverDiscard(t *testing.T) {
 		t.Fatalf("still listed: %q", out)
 	}
 }
+
+// --panic reads no configuration, so a broken file cannot stop it. The
+// runtime base is a private one, so no real session is touched.
+func TestPanicIgnoresConfig(t *testing.T) {
+	dir, err := os.MkdirTemp("/dev/shm", "gbt-cli-")
+	if err != nil {
+		t.Skip("no /dev/shm")
+	}
+	defer os.RemoveAll(dir)
+	os.Chmod(dir, 0o700)
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	bad := filepath.Join(t.TempDir(), "c.json")
+	os.WriteFile(bad, []byte("{not json"), 0o600)
+	c, out, e := runIn(t, "", "--panic", "--config", bad)
+	if c != ExitOK || !strings.Contains(out, "no running Gitbox session found") {
+		t.Fatalf("%d %q %q", c, out, e)
+	}
+}

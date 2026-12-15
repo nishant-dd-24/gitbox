@@ -126,8 +126,8 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 ## Phase 10 — Emergency protocols (reading in D-016)
 | ID | Task | Status |
 |----|------|--------|
-| 10.1 | `gitbox --panic`: kill every Gitbox session of this user, wipe all runtime state, keep workspaces | todo |
-| 10.2 | Session timeout and idle timeout | todo |
+| 10.1 | `gitbox --panic`: kill every Gitbox session of this user, wipe all runtime state, keep workspaces | done (pidfd with start-time and owner check; integration-tested with two live sessions on a private runtime base; journals and workspaces kept) |
+| 10.2 | Session timeout and idle timeout | done (built with the lifecycle, DESIGN §7 "Time limits"; unit-tested with short limits; whole-minute limits are not run end to end) |
 
 ## Phase 11 — Ease of use and release
 | ID | Task | Status |

@@ -68,11 +68,13 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
 | GitHub device sign-in | Verified against a test server. **Unverified** against real GitHub: no OAuth/GitHub App client ID is registered yet |
 | Memory, process and CPU limits (cgroup v2) | Memory and process limits verified in CI by exceeding them, on Bubblewrap under a delegated cgroup and on rootless Podman; the CPU limit is checked as set, not measured. The strict profile refuses to start without them |
 | Remote token revocation | Not available: GitHub requires a client secret, which a public client must not hold. Tokens are wiped locally and expire |
-| Podman backend (rootless) | Verified in CI: the whole session conformance suite passes, with one recorded gap (a container outlives a killed supervisor until the next start) |
+| Podman backend (rootless) | Verified in CI: the whole session conformance suite passes, including a killed supervisor (its container is removed at the next start) |
 | Docker backend (rootless) | Implemented; **Unverified**: no rootless Docker on the test hosts |
 | System call filter (seccomp, amd64 and arm64) | Verified on amd64 for both backends: every refused call is tried each session and the filter's hash is checked. arm64 tables are checked at build time only |
 | Push policy in the broker | Verified against a test server: deletions, tag changes and other namespaces refused. **Not enforced**: force pushes of a branch |
-| `--destroy`, `--panic` | Not implemented yet (Phases 10 and 11) |
+| Recovery snapshots and `gitbox recover` | Verified: snapshots at session end and every 5 minutes, kept through a closed terminal, a crashed sandbox, a killed supervisor and a refused push; restore writes a verified copy into a new directory. **Unverified**: power loss |
+| `--panic` | Verified: stops every running session at once, keeps workspaces and recovery data |
+| `--destroy` | Not implemented yet (Phase 11) |
 
 ## Requirements
 
@@ -119,6 +121,8 @@ gitbox [options] [OWNER/REPO] [-- COMMAND [ARGS...]]
 
   --check            inspect host capabilities; no session is created
   --cleanup          remove state left by crashed sessions
+  --panic            stop every running session now; workspaces and
+                     recovery snapshots are kept
   --version, --help
 
 gitbox recover [list [OWNER/REPO|default]]
@@ -213,10 +217,10 @@ owner.
 |-------|-------|-------|
 | 0–5 | Threat model, CLI, Bubblewrap sandbox, lifecycle, network and limits, GitHub sign-in and broker (v0.1) | Done |
 | 6 | Rootless Docker and Podman backends, same conformance suite | Done (Docker unverified) |
-| 7 | Hardening: seccomp, push policy, repository-limited sign-in, AppArmor, git version floor, limits, parser review | In progress |
-| 8 | Fallbacks that never weaken a control | Planned |
-| 9 | Failure handling: error taxonomy, crash detection, bounded cleanup | Planned |
-| 10 | Emergency protocols: `--panic` | Planned |
+| 7 | Hardening: seccomp, push policy, repository-limited sign-in, AppArmor, git version floor, limits, parser review | Done |
+| 8 | Fallbacks that never weaken a control | Done |
+| 9 | Failure handling: bounded cleanup, crash detection, recovery snapshots, `gitbox recover` | Done (power loss unverified) |
+| 10 | Emergency protocols: `--panic`, time limits | Done |
 | 11 | Installer, signed releases, documentation | Planned |
 | 12–14 | Recovery store, guided Git operations, experience levels | Planned |
 | 15–17 | Terminal UI (Bubbletea), local web UI, external editors | Planned |

@@ -100,8 +100,28 @@ func ProcessStart(pid int) (uint64, error) {
 // SupervisorAlive reports whether the process recorded in m still runs.
 // A reused PID has a different start time and counts as dead.
 func (m Meta) SupervisorAlive() bool {
-	start, err := ProcessStart(m.SupervisorPID)
-	return err == nil && start == m.SupervisorStart
+	return ProcessRunning(m.SupervisorPID, m.SupervisorStart)
+}
+
+// ProcessRunning reports whether pid is still the process that started at
+// start and has not exited. A zombie has exited: only its parent has yet
+// to collect its status.
+func ProcessRunning(pid int, start uint64) bool {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return false
+	}
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return false
+	}
+	f := strings.Fields(s[i+1:])
+	if len(f) < 20 {
+		return false
+	}
+	got, err := strconv.ParseUint(f[19], 10, 64)
+	return err == nil && got == start && f[0] != "Z" && f[0] != "X"
 }
 
 // Stale describes a runtime directory left by a dead supervisor.

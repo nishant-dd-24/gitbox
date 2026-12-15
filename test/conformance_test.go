@@ -36,6 +36,13 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func childRepo() string {
+	if r := os.Getenv("GBT_REPO"); r != "" {
+		return r
+	}
+	return "octo/crash"
+}
+
 func runChildSupervisor() int {
 	cfg := config.Default()
 	cfg.WorkspaceRoot = os.Getenv("GBT_ROOT")
@@ -59,7 +66,7 @@ func runChildSupervisor() int {
 		limits = backend.Limits{MemoryMiB: l.MemoryMiB, CPUs: l.CPUs, Pids: l.Pids}
 	}
 	code, err := session.Run(context.Background(), session.Params{
-		Backend: be, Limits: limits, Config: cfg, Repo: "octo/crash",
+		Backend: be, Limits: limits, Config: cfg, Repo: childRepo(),
 		Command: []string{"/bin/sh", "-c", os.Getenv("GBT_SCRIPT")}, RuntimeBase: os.Getenv("GBT_BASE"),
 		Stdin: devnull, Stdout: out, Stderr: out, Log: logx.New(io.Discard, logx.LevelError),
 		GitHubURL: os.Getenv("GBT_GITHUB"),
@@ -229,4 +236,129 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// privateRuntimeBase is a runtime base of the test's own, so --panic
+// cannot reach sessions outside the test.
+func privateRuntimeBase(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/dev/shm", "gbt-panic-")
+	if err != nil {
+		t.Skip("no /dev/shm: ", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	os.Chmod(dir, 0o700)
+	base := filepath.Join(dir, "gitbox")
+	if err := os.Mkdir(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return base
+}
+
+// PLAN 10.1 (D-016): --panic kills every running session at once and
+// removes all runtime state, and keeps the workspaces, the recovery store
+// and the journals, so the next start keeps each session's work.
+func TestPanicStopsEverySession(t *testing.T) {
+	e := setup(t)
+	removers := map[string]backend.StaleRemover{}
+	if isContainer() {
+		b := containerBackend(t)
+		removers[backendKind()] = b
+	}
+	base := privateRuntimeBase(t)
+	root := filepath.Join(filepath.Dir(e.ws), "gitbox", "workspaces")
+	gh := newFakeGitHub(t)
+	mark := strconv.Itoa(os.Getpid())
+	type child struct {
+		cmd  *exec.Cmd
+		out  string
+		done chan error
+	}
+	var kids []child
+	for i, repo := range []string{"octo/panic1", "octo/panic2"} {
+		gh.addRepo(repo, false)
+		out := filepath.Join(t.TempDir(), "out")
+		os.WriteFile(out, nil, 0o600)
+		script := fmt.Sprintf("echo work > /workspace/work.txt; echo ready; sleep 302%d.%s", i, mark)
+		c := exec.Command(os.Args[0])
+		c.Env = append(os.Environ(), "GBT_SUPERVISOR=1", "GBT_ROOT="+root, "GBT_OUT="+out,
+			"GBT_BWRAP="+setupBwrap(t), "GBT_SELF="+e.self, "GBT_BASE="+base,
+			"GBT_SCRIPT="+script, "GBT_GITHUB="+gh.srv.URL, "GBT_REPO="+repo)
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		k := child{cmd: c, out: out, done: make(chan error, 1)}
+		go func() { k.done <- c.Wait() }()
+		t.Cleanup(func() { c.Process.Kill() })
+		kids = append(kids, k)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for _, k := range kids {
+		for {
+			if b, _ := os.ReadFile(k.out); strings.Contains(string(b), "ready") {
+				break
+			}
+			if time.Now().After(deadline) {
+				b, _ := os.ReadFile(k.out)
+				t.Fatalf("session never started:\n%s", b)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	pattern := "^sleep 302[01]\\." + mark
+	for {
+		out, _ := exec.Command("pgrep", "-f", pattern).Output()
+		if len(strings.Fields(string(out))) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected 2 sandboxed commands, found %q", out)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	killed, stale, err := session.Panic(base, removers)
+	if err != nil || len(killed) != 2 {
+		t.Fatalf("killed %+v err %v", killed, err)
+	}
+	for _, k := range killed {
+		if k.Err != nil {
+			t.Fatalf("session %s not stopped: %v", k.ID, k.Err)
+		}
+	}
+	for _, st := range stale {
+		if st.Err != nil {
+			t.Fatalf("state of %s not removed: %v", st.ID, st.Err)
+		}
+	}
+	for _, k := range kids {
+		select {
+		case <-k.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a supervisor survived --panic")
+		}
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		out, _ := exec.Command("pgrep", "-f", pattern).Output()
+		if len(strings.TrimSpace(string(out))) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sandboxed processes survived --panic: %s", out)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if left, _ := runtimedir.List(base); len(left) != 0 {
+		t.Fatalf("runtime state left: %v", left)
+	}
+	m, _ := workspace.NewManager(root)
+	for _, name := range []string{"panic1", "panic2"} {
+		if b, err := os.ReadFile(filepath.Join(root, name, "work.txt")); err != nil || string(b) != "work\n" {
+			t.Fatalf("workspace %s touched: %q %v", name, b, err)
+		}
+	}
+	if got, err := recovery.ScanJournals(m.StateDir); err != nil || len(got) != 2 {
+		t.Fatalf("journals of the stopped sessions: %+v %v", got, err)
+	}
 }
