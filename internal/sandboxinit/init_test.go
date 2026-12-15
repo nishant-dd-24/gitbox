@@ -34,3 +34,35 @@ func TestParseArgsRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestArgsForControl(t *testing.T) {
+	in := Options{NoFile: 512, Helper: "/run/gitbox/gitbox", Control: "/run/gitbox/ctl", EnvFile: "/run/gitbox/env", Command: []string{"/bin/sh"}}
+	a := ArgsFor("/run/gitbox/gitbox", in)
+	o, err := ParseArgs(a[2:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(*o, in) {
+		t.Fatalf("%+v", o)
+	}
+	for _, bad := range [][]string{
+		{"--nofile", "1", "--helper", "/h", "--control", "ctl", "--", "sh"},
+		{"--nofile", "1", "--helper", "/h", "--env", "env.json", "--", "sh"},
+	} {
+		if _, err := ParseArgs(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestParseEnv(t *testing.T) {
+	env, err := parseEnv([]byte(`{"HOME":"/workspace","PATH":"/usr/bin:/bin"}`))
+	if err != nil || env["HOME"] != "/workspace" || len(env) != 2 {
+		t.Fatal(env, err)
+	}
+	for _, bad := range []string{`{}`, `[]`, `{"A=B":"x"}`, `{"":"x"}`, `{"A\u0000":"x"}`, `{"A":"x\u0000"}`, `{"A":1}`} {
+		if _, err := parseEnv([]byte(bad)); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}

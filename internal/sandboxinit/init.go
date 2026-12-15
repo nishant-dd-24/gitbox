@@ -48,8 +48,22 @@ type Options struct {
 	Tmpfs   []string
 	Helper  string
 	Forward []string // ADDR=SOCKET pairs served by `__shim`
+	// Control, if set, is a directory holding the report, go-ahead and
+	// terminal sockets; __init connects to them and places them on
+	// descriptors 3, 4 and 5 (container backends, DECISIONS D-034 d).
+	Control string
+	// EnvFile, if set, is a JSON object that replaces the environment
+	// before the report is collected (container engines add their own).
+	EnvFile string
 	Command []string
 }
+
+// Socket names in a control directory.
+const (
+	ReportSocket  = "report.sock"
+	ProceedSocket = "proceed.sock"
+	PTYSocket     = "pty.sock"
+)
 
 type listFlag struct{ v *[]string }
 
@@ -66,6 +80,8 @@ func ParseArgs(args []string) (*Options, error) {
 	fs.StringVar(&o.Helper, "helper", "", "")
 	fs.BoolVar(&o.PTY, "pty", false, "")
 	fs.Var(listFlag{&o.Forward}, "forward", "")
+	fs.StringVar(&o.Control, "control", "", "")
+	fs.StringVar(&o.EnvFile, "env", "", "")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -75,6 +91,11 @@ func ParseArgs(args []string) (*Options, error) {
 	for _, f := range o.Forward {
 		if _, err := shim.ParseForward(f); err != nil {
 			return nil, err
+		}
+	}
+	for _, p := range []string{o.Control, o.EnvFile} {
+		if p != "" && !strings.HasPrefix(p, "/") {
+			return nil, fmt.Errorf("%q is not an absolute path", p)
 		}
 	}
 	if *tmpfs != "" {
@@ -93,6 +114,18 @@ func Main(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gitbox __init:", err)
 		return ExitUsage
+	}
+	if o.Control != "" {
+		if err := connectControl(o.Control, o.PTY); err != nil {
+			fmt.Fprintln(os.Stderr, "gitbox __init: control sockets:", err)
+			return ExitAborted
+		}
+	}
+	if o.EnvFile != "" {
+		if err := loadEnv(o.EnvFile); err != nil {
+			fmt.Fprintln(os.Stderr, "gitbox __init: environment:", err)
+			return ExitAborted
+		}
 	}
 	report := os.NewFile(ReportFD, "report")
 	proceed := os.NewFile(ProceedFD, "proceed")
@@ -219,12 +252,141 @@ func attachPTY() error {
 	return nil
 }
 
+// connectControl connects to the control sockets in dir and places them
+// on ReportFD, ProceedFD and PTYFD (/dev/null there without a terminal),
+// exactly the descriptors bwrap passes. Raw system calls keep the Go
+// runtime's poller out of the low descriptor numbers.
+func connectControl(dir string, ptyMode bool) error {
+	names := []string{ReportSocket, ProceedSocket, PTYSocket}
+	var fds []int
+	defer func() {
+		for _, fd := range fds {
+			syscall.Close(fd)
+		}
+	}()
+	for i, n := range names {
+		if i == 2 && !ptyMode {
+			fd, err := syscall.Open(os.DevNull, syscall.O_RDWR|syscall.O_CLOEXEC, 0)
+			if err != nil {
+				return err
+			}
+			fds = append(fds, fd)
+			continue
+		}
+		fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+		if err != nil {
+			return err
+		}
+		fds = append(fds, fd)
+		if err := syscall.Connect(fd, &syscall.SockaddrUnix{Name: dir + "/" + n}); err != nil {
+			return fmt.Errorf("%s: %w", n, err)
+		}
+	}
+	// A target held by something else (the Go runtime's poller, say)
+	// must not be overwritten; that would be silent corruption.
+	for _, target := range []int{ReportFD, ProceedFD, PTYFD} {
+		if fdOpen(target) && !contains(fds, target) {
+			return fmt.Errorf("descriptor %d is already in use", target)
+		}
+	}
+	// Move out of the way first so no target number is still in use.
+	high := make([]int, len(fds))
+	for i, fd := range fds {
+		h, err := dupAbove(fd, 64)
+		if err != nil {
+			return err
+		}
+		high[i] = h
+	}
+	for _, fd := range fds {
+		syscall.Close(fd)
+	}
+	fds = high
+	for i, target := range []int{ReportFD, ProceedFD, PTYFD} {
+		if err := syscall.Dup3(high[i], target, 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func fdOpen(fd int) bool {
+	_, _, e := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_GETFD, 0)
+	return e == 0
+}
+
+func contains(xs []int, x int) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}
+
+func dupAbove(fd, min int) (int, error) {
+	r, _, e := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_DUPFD_CLOEXEC, uintptr(min))
+	if e != 0 {
+		return -1, e
+	}
+	return int(r), nil
+}
+
+// loadEnv replaces the environment with the JSON object in path.
+func loadEnv(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	env, err := parseEnv(b)
+	if err != nil {
+		return err
+	}
+	os.Clearenv()
+	for k, v := range env {
+		if err := os.Setenv(k, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// parseEnv decodes and checks an environment file: a non-empty JSON
+// object of names to values, no name with "=" or NUL, no value with NUL.
+func parseEnv(b []byte) (map[string]string, error) {
+	var env map[string]string
+	if err := json.Unmarshal(b, &env); err != nil {
+		return nil, err
+	}
+	if len(env) == 0 {
+		return nil, errors.New("empty environment")
+	}
+	for k, v := range env {
+		if k == "" || strings.ContainsAny(k, "=\x00") || strings.ContainsRune(v, 0) {
+			return nil, fmt.Errorf("invalid variable %q", k)
+		}
+	}
+	return env, nil
+}
+
 // PTYReady is the supervisor's acknowledgement on the pty socket.
 const PTYReady = 'R'
 
 // Args builds the `__init` argument list for the supervisor.
 func Args(helper string, nofile uint64, ptyMode bool, tmpfs, forward, command []string) []string {
-	a := []string{helper, "__init", "--nofile", fmt.Sprint(nofile), "--helper", helper}
+	return ArgsFor(helper, Options{NoFile: nofile, PTY: ptyMode, Tmpfs: tmpfs, Forward: forward, Command: command})
+}
+
+// ArgsFor builds the `__init` argument list from options.
+func ArgsFor(helper string, o Options) []string {
+	ptyMode, forward, tmpfs, command := o.PTY, o.Forward, o.Tmpfs, o.Command
+	a := []string{helper, "__init", "--nofile", fmt.Sprint(o.NoFile), "--helper", helper}
+	if o.Control != "" {
+		a = append(a, "--control", o.Control)
+	}
+	if o.EnvFile != "" {
+		a = append(a, "--env", o.EnvFile)
+	}
 	if ptyMode {
 		a = append(a, "--pty")
 	}
