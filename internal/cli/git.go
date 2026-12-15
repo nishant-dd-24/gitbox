@@ -93,6 +93,12 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 		return runFinish(ctx, a, env)
 	case "abort":
 		return runAbort(ctx, a, env)
+	case "discard":
+		return runDiscard(ctx, a, g.Paths, env)
+	case "revert":
+		return runRevert(ctx, a, opts.Repo, g, env)
+	case "reset":
+		return runReset(ctx, a, opts.Repo, g, env)
 	case "diff":
 		var d *gitop.Diff
 		if d, err = a.Changes(ctx, g.Staged, g.Paths); err == nil {

@@ -56,6 +56,9 @@ func TestParseGit(t *testing.T) {
 		"git octo/x combine", "git octo/x combine a b", "git octo/x conflicts a b", "git octo/x resolve a",
 		"git octo/x resolve --keep mine", "git octo/x resolve --keep ours a", "git octo/x save --keep mine",
 		"git octo/x finish x", "git octo/x abort --keep mine",
+		"git octo/x discard a", "git octo/x revert", "git octo/x revert a --parent 0", "git octo/x revert a --hard",
+		"git octo/x reset", "git octo/x reset a --soft --hard", "git octo/x reset a --parent 1", "git octo/x reset a -- f",
+		"git octo/x log --hard",
 	} {
 		if _, err := Parse(strings.Fields(line)); !errors.Is(err, ErrUsage) {
 			t.Errorf("%s: %v", line, err)
@@ -312,5 +315,89 @@ func TestCombineCommands(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "mine\n" {
 		t.Fatalf("a.txt = %q", b)
+	}
+}
+
+// Undo commands ask first; a hard reset that throws changes away also
+// needs the branch's name typed; a merge commit's sides are listed.
+func TestUndoCommands(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Ada", "-c", "user.email=a@example.com"}, args...)...)
+		c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(name, text, msg string) {
+		t.Helper()
+		os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644)
+		run("add", name)
+		run("commit", "-q", "-m", msg)
+	}
+	run("init", "-q", "-b", "main")
+	commit("a.txt", "one\n", "One")
+	first := run("rev-parse", "HEAD")
+	commit("a.txt", "two\n", "Two")
+	a := &app.App{Repo: "octo/x", Runner: inProcess{dir: dir}, Identity: &gitop.Identity{Name: "Ada", Email: "a@example.com"}}
+	ctx := context.Background()
+	var out, errb bytes.Buffer
+	env := Env{Stdout: &out, Stderr: &errb}
+	read := func(name string) string {
+		b, _ := os.ReadFile(filepath.Join(dir, name))
+		return string(b)
+	}
+
+	// Discard.
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("oops\n"), 0o644)
+	env.Stdin = strings.NewReader("n\n")
+	if code := runDiscard(ctx, a, nil, env); code != ExitFailure || read("a.txt") != "oops\n" {
+		t.Fatalf("discarded without a yes: %d", code)
+	}
+	env.Stdin = strings.NewReader("y\n")
+	if code := runDiscard(ctx, a, nil, env); code != ExitOK || read("a.txt") != "two\n" {
+		t.Fatalf("discard: %d %s", code, errb.String())
+	}
+
+	// Revert shows the change, then records the undo.
+	out.Reset()
+	env.Stdin = strings.NewReader("y\n")
+	if code := runRevert(ctx, a, "octo/x", GitArgs{Rev: "HEAD"}, env); code != ExitOK || read("a.txt") != "one\n" {
+		t.Fatalf("revert: %d %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "-one") || !strings.Contains(out.String(), "+two") {
+		t.Fatalf("change not shown:\n%s", out.String())
+	}
+
+	// A merge lists its sides and stops.
+	run("checkout", "-q", "-b", "idea", first)
+	commit("b.txt", "b\n", "Idea")
+	run("checkout", "-q", "main")
+	run("merge", "-q", "--no-edit", "idea")
+	out.Reset()
+	if code := runRevert(ctx, a, "octo/x", GitArgs{Rev: "HEAD"}, env); code != ExitFailure || !strings.Contains(out.String(), "--parent N") || !strings.Contains(out.String(), "2  ") {
+		t.Fatalf("merge revert: %d\n%s", code, out.String())
+	}
+
+	// Hard reset with unsaved changes needs the branch name typed.
+	head := run("rev-parse", "HEAD")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("unsaved\n"), 0o644)
+	env.Stdin = strings.NewReader("y\nmaster\n")
+	if code := runReset(ctx, a, "octo/x", GitArgs{Rev: first, Mode: "hard"}, env); code != ExitFailure || run("rev-parse", "HEAD") != head || read("a.txt") != "unsaved\n" {
+		t.Fatalf("hard reset with the wrong name: %d", code)
+	}
+	out.Reset()
+	env.Stdin = strings.NewReader("y\nmain\n")
+	if code := runReset(ctx, a, "octo/x", GitArgs{Rev: first, Mode: "hard"}, env); code != ExitOK || run("rev-parse", "HEAD") != first || read("a.txt") != "one\n" {
+		t.Fatalf("hard reset: %d %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "reset "+head) || !strings.Contains(out.String(), "would leave the branch") {
+		t.Fatalf("reset output:\n%s", out.String())
 	}
 }

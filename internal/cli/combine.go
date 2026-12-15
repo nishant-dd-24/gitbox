@@ -79,16 +79,16 @@ Then: gitbox git %s finish   (or abort, to go back to before)
 func runConflicts(ctx context.Context, a *app.App, repo string, paths []string, env Env) int {
 	w := env.Stdout
 	if len(paths) == 0 {
-		list, merging, err := a.Conflicts(ctx)
+		list, ongoing, err := a.Conflicts(ctx)
 		if err != nil {
 			showProblem(env.Stderr, err)
 			return ExitFailure
 		}
 		switch {
-		case !merging && len(list) == 0:
-			sayln(w, "No combination is in progress and nothing conflicts.")
+		case ongoing == app.OngoingNone && len(list) == 0:
+			sayln(w, "No combination or undo is in progress and nothing conflicts.")
 		case len(list) == 0:
-			sayf(w, "Every conflict is settled. To record the combination: gitbox git %s finish\n", oneLine(workspaceName(repo)))
+			sayf(w, "Every conflict is settled. To record the %s: gitbox git %s finish\n", ongoing, oneLine(workspaceName(repo)))
 		default:
 			sayf(w, "%s still to settle:\n", count(len(list), "file"))
 			for _, p := range list {
@@ -154,19 +154,19 @@ func runResolve(ctx context.Context, a *app.App, repo string, g GitArgs, env Env
 	if left > 0 {
 		sayf(env.Stdout, " %s still to settle (gitbox git %s conflicts).\n", count(left, "file"), oneLine(workspaceName(repo)))
 	} else {
-		sayf(env.Stdout, " Nothing conflicts now; to record the combination: gitbox git %s finish\n", oneLine(workspaceName(repo)))
+		sayf(env.Stdout, " Nothing conflicts now; to record it: gitbox git %s finish\n", oneLine(workspaceName(repo)))
 	}
 	return ExitOK
 }
 
 // runFinish records the combination after a yes.
 func runFinish(ctx context.Context, a *app.App, env Env) int {
-	list, merging, err := a.Conflicts(ctx)
+	list, ongoing, err := a.Conflicts(ctx)
 	if err != nil {
 		showProblem(env.Stderr, err)
 		return ExitFailure
 	}
-	if merging && len(list) == 0 && !confirm(env, "Record the combination as a checkpoint?") {
+	if ongoing != app.OngoingNone && len(list) == 0 && !confirm(env, "Record the "+ongoing+" as a checkpoint?") {
 		sayln(env.Stderr, "gitbox: not finished; nothing was changed.")
 		return ExitFailure
 	}
@@ -175,18 +175,18 @@ func runFinish(ctx context.Context, a *app.App, env Env) int {
 		showProblem(env.Stderr, err)
 		return ExitFailure
 	}
-	sayf(env.Stdout, "Combined. %s is now at %s, on this computer only until you upload it.\n", oneLine(s.Branch), short(s.ID))
+	sayf(env.Stdout, "Recorded. %s is now at %s, on this computer only until you upload it.\n", oneLine(s.Branch), short(s.ID))
 	return ExitOK
 }
 
 // runAbort goes back to before the combination after a yes.
 func runAbort(ctx context.Context, a *app.App, env Env) int {
-	_, merging, err := a.Conflicts(ctx)
+	_, ongoing, err := a.Conflicts(ctx)
 	if err != nil {
 		showProblem(env.Stderr, err)
 		return ExitFailure
 	}
-	if merging && !confirm(env, "Abort the combination and go back to before it? Files you settled go back too; a recovery snapshot is kept.") {
+	if ongoing != app.OngoingNone && !confirm(env, "Abort the "+ongoing+" and go back to before it? Files you settled go back too; a recovery snapshot is kept.") {
 		sayln(env.Stderr, "gitbox: not aborted; nothing was changed.")
 		return ExitFailure
 	}
@@ -195,6 +195,6 @@ func runAbort(ctx context.Context, a *app.App, env Env) int {
 		showProblem(env.Stderr, err)
 		return ExitFailure
 	}
-	sayf(env.Stdout, "Aborted. Back at %s, as before combining.\n", short(s.ID))
+	sayf(env.Stdout, "Aborted. Back at %s, as before.\n", short(s.ID))
 	return ExitOK
 }

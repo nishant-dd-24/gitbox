@@ -67,19 +67,32 @@ func (a *App) Combine(ctx context.Context, p *CombinePlan) (*gitop.Combined, err
 	return r.Combined, nil
 }
 
-// Conflicts lists the conflicted files and says whether a combination is
-// in progress.
-func (a *App) Conflicts(ctx context.Context) (paths []string, merging bool, err error) {
+// Ongoing values: what is in progress.
+const (
+	OngoingNone    = ""
+	OngoingCombine = "combination"
+	OngoingRevert  = "undo"
+)
+
+// Conflicts lists the conflicted files and says what is in progress
+// (OngoingCombine, OngoingRevert or OngoingNone).
+func (a *App) Conflicts(ctx context.Context) (paths []string, ongoing string, err error) {
 	st, err := a.Status(ctx)
 	if err != nil {
-		return nil, false, err
+		return nil, "", err
 	}
 	for _, f := range st.Files {
 		if f.Kind == gitop.KindConflict {
 			paths = append(paths, f.Path)
 		}
 	}
-	return paths, st.Merging != "" || st.Reverting != "", nil
+	switch {
+	case st.Merging != "":
+		ongoing = OngoingCombine
+	case st.Reverting != "":
+		ongoing = OngoingRevert
+	}
+	return paths, ongoing, nil
 }
 
 // ConflictVersions shows both sides of one conflicted file.
@@ -130,7 +143,8 @@ func (a *App) Resolve(ctx context.Context, paths []string, take string) (*gitop.
 	return r.Status, nil
 }
 
-// FinishCombine records the combination once nothing conflicts.
+// FinishCombine records the combination or the revert in progress once
+// nothing conflicts.
 func (a *App) FinishCombine(ctx context.Context) (*gitop.Saved, error) {
 	req := gitop.Request{Op: gitop.OpFinish}
 	if a.Identity != nil && a.Identity.Valid() {
@@ -143,7 +157,8 @@ func (a *App) FinishCombine(ctx context.Context) (*gitop.Saved, error) {
 	return r.Commit, nil
 }
 
-// AbortCombine goes back to how things were before combining.
+// AbortCombine goes back to how things were before the combination or
+// the revert in progress.
 func (a *App) AbortCombine(ctx context.Context) (*gitop.Saved, error) {
 	r, err := a.call(ctx, gitop.Request{Op: gitop.OpAbort}, true)
 	if err != nil {

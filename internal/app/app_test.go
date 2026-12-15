@@ -508,8 +508,8 @@ func TestJourneyCombine(t *testing.T) {
 	git(t, l.dir, "reset", "-q", "--hard", start)
 	p, _ = a.PlanCombine(ctx, "idea")
 	a.Combine(ctx, p)
-	if paths, merging, err := a.Conflicts(ctx); err != nil || !merging || len(paths) != 1 {
-		t.Fatalf("conflicts: %v %v %v", paths, merging, err)
+	if paths, ongoing, err := a.Conflicts(ctx); err != nil || ongoing != OngoingCombine || len(paths) != 1 {
+		t.Fatalf("conflicts: %v %v %v", paths, ongoing, err)
 	}
 	if s, err := a.AbortCombine(ctx); err != nil || s.ID != start {
 		t.Fatalf("abort: %+v %v", s, err)

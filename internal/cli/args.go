@@ -81,9 +81,11 @@ type Options struct {
 type GitArgs struct {
 	Action string   // one of the actions in the usage text
 	Keep   string   // resolve: "mine", "theirs" or "edited"
+	Parent int      // revert: the side of a merge commit to keep
+	Mode   string   // reset: "soft", "mixed" or "hard" ("" is mixed)
 	Branch string   // new-branch, switch, delete-branch: the branch
 	From   string   // new-branch: where it starts ("" is the current checkpoint)
-	Rev    string   // log: where to start ("" is the current commit); combine: what comes in
+	Rev    string   // log: where to start ("" is the current commit); combine: what comes in; revert, reset: the checkpoint
 	Limit  int      // log: how many commits (0 is 20)
 	Staged bool     // diff: what the next checkpoint would hold
 	Paths  []string // diff: the files to show; save: the files to save; conflicts, resolve: the files
@@ -449,6 +451,18 @@ Commands:
                         edited it (refused while conflict markers remain)
   git OWNER/REPO|default finish | abort
                         record the combination, or go back to before it
+  git OWNER/REPO|default discard [-- PATH...]
+                        put changed files back as at the last checkpoint
+                        (new files are deleted); asks first, after a
+                        recovery snapshot
+  git OWNER/REPO|default revert REV [--parent N]
+                        record a new checkpoint that undoes REV; history
+                        is kept; a merge needs the side to keep
+  git OWNER/REPO|default reset REV [--soft|--mixed|--hard]
+                        move this branch back to REV (mixed keeps your
+                        changes); asks first and keeps the checkpoint it
+                        leaves; --hard throws unsaved changes away and
+                        needs the branch name typed
   git OWNER/REPO upload  review and upload the current branch's checkpoints
                         to GitHub; asks first, never overwrites newer work
   git OWNER/REPO get     get the latest checkpoints from GitHub into the
@@ -503,6 +517,20 @@ func parseGit(args []string) (*Options, error) {
 			g.Message, err = value()
 		case name == "--from":
 			g.From, err = value()
+		case name == "--parent":
+			var v string
+			if v, err = value(); err == nil {
+				if n, cerr := strconv.Atoi(v); cerr != nil || n < 1 || n > 64 {
+					err = usageErr("--parent must be a number from 1 to 64")
+				} else {
+					g.Parent = n
+				}
+			}
+		case a == "--soft" || a == "--mixed" || a == "--hard":
+			if g.Mode != "" {
+				err = usageErr("choose one of --soft, --mixed and --hard")
+			}
+			g.Mode = a[2:]
 		case name == "--keep":
 			if g.Keep, err = value(); err == nil && keepTake[g.Keep] == "" {
 				err = usageErr("unknown --keep %q (want mine, theirs or edited)", g.Keep)
@@ -530,7 +558,7 @@ func parseGit(args []string) (*Options, error) {
 		}
 	}
 	if len(pos) < 2 {
-		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish or abort)")
+		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert or reset)")
 	}
 	o.Repo, g.Action, pos = pos[0], pos[1], pos[2:]
 	if o.Repo == "default" {
@@ -553,9 +581,9 @@ func parseGit(args []string) (*Options, error) {
 			return nil, usageErr("git %s takes one branch name", g.Action)
 		}
 		g.Branch = pos[0]
-	case "combine":
+	case "combine", "revert", "reset":
 		if len(pos) != 1 {
-			return nil, usageErr("git combine takes one branch or checkpoint")
+			return nil, usageErr("git %s takes one branch or checkpoint", g.Action)
 		}
 		g.Rev = pos[0]
 	case "conflicts", "resolve":
@@ -568,18 +596,24 @@ func parseGit(args []string) (*Options, error) {
 		if g.Action == "resolve" && (len(g.Paths) == 0 || g.Keep == "") {
 			return nil, usageErr("git resolve needs --keep mine|theirs|edited and the files: git %s resolve --keep mine -- PATH...", workspaceName(o.Repo))
 		}
-	case "diff", "save":
+	case "diff", "save", "discard":
 		if len(pos) > 0 {
 			return nil, usageErr("put the files after --: git %s %s -- PATH...", o.Repo, g.Action)
 		}
 	default:
-		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish or abort)", g.Action)
+		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert or reset)", g.Action)
 	}
 	if g.Message != "" && g.Action != "save" {
 		return nil, usageErr("-m only applies to git save")
 	}
 	if g.From != "" && g.Action != "new-branch" {
 		return nil, usageErr("--from only applies to git new-branch")
+	}
+	if g.Parent != 0 && g.Action != "revert" {
+		return nil, usageErr("--parent only applies to git revert")
+	}
+	if g.Mode != "" && g.Action != "reset" {
+		return nil, usageErr("--soft, --mixed and --hard only apply to git reset")
 	}
 	if g.Keep != "" && g.Action != "resolve" {
 		return nil, usageErr("--keep only applies to git resolve")
@@ -590,8 +624,8 @@ func parseGit(args []string) (*Options, error) {
 	if g.Staged && g.Action != "diff" {
 		return nil, usageErr("--staged only applies to git diff")
 	}
-	if len(g.Paths) > 0 && g.Action != "diff" && g.Action != "save" && g.Action != "conflicts" && g.Action != "resolve" {
-		return nil, usageErr("files only apply to git diff, save, conflicts and resolve")
+	if len(g.Paths) > 0 && g.Action != "diff" && g.Action != "save" && g.Action != "conflicts" && g.Action != "resolve" && g.Action != "discard" {
+		return nil, usageErr("files only apply to git diff, save, discard, conflicts and resolve")
 	}
 	return o, nil
 }
