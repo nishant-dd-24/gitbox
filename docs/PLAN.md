@@ -56,7 +56,7 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 |----|------|--------|
 | 4.1 | Egress proxy with allowlist and address vetting | done |
 | 4.2 | In-sandbox shims and proxy env; network verification | done |
-| 4.3 | cgroup v2: discovery, systemd-run delegation, limits, CLONE_INTO_CGROUP, cgroup.kill | todo |
+| 4.3 | cgroup v2: discovery, systemd-run delegation, limits, CLONE_INTO_CGROUP, cgroup.kill | done |
 | 4.4 | tmpfs sizes, RLIMIT_NOFILE, execution timeout | todo |
 | 4.5 | Conformance: net-*, res-* | todo |
 | 4.R | Phase 4 review; gate for Phase 5 | todo |
