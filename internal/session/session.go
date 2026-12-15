@@ -81,6 +81,10 @@ type Params struct {
 	// tests set them, to use a fake GitHub.
 	SignIn    *auth.Flow
 	GitHubURL string
+	// SnapshotEvery is the period of recovery snapshots while the
+	// command runs: 0 selects every 5 minutes (D-046), a negative value
+	// turns them off. Only tests set it.
+	SnapshotEvery time.Duration
 }
 
 // BackendLimits are the configured limits a backend can apply itself:
@@ -357,6 +361,15 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, err
 	}
 	_ = m.To(Running, "")
+	if snap != nil && p.SnapshotEvery >= 0 {
+		every := p.SnapshotEvery
+		if every == 0 {
+			every = periodicSnapshotEvery
+		}
+		// Added after "terminate sandbox", so it runs before it: a
+		// snapshot in progress is stopped, not killed half-way.
+		cleanup.add("stop periodic snapshots", snap.periodic(ctx, every))
+	}
 	if err := term.attach(sb, func(t *Terminated) { cancel(t) }); err != nil {
 		return -1, err
 	}

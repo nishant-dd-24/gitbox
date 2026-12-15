@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/session"
@@ -166,5 +167,53 @@ func TestSessionEndSnapshotInCgroup(t *testing.T) {
 	all, err := recoveryStore(t, p, workspace.DefaultName).List()
 	if err != nil || len(all) != 1 || all[0].Status != recovery.StatusOK || snapshotFile(all[0].Manifest, "kept.txt") == nil {
 		t.Fatalf("%+v %v", all, err)
+	}
+}
+
+// PLAN 9.8: while the command runs, the workspace is copied periodically
+// (best-effort, since files may change meanwhile); a copy equal to the
+// previous one is not written, and the copy at the end is skipped when
+// nothing changed since the last periodic one.
+func TestPeriodicSnapshots(t *testing.T) {
+	script := `
+echo one > /workspace/f
+sleep 1.5
+echo two > /workspace/f
+sleep 1.5
+`
+	p, msgs, _ := sessionParams(t, "", "/bin/sh", "-c", script)
+	p.SnapshotEvery = 400 * time.Millisecond
+	code, err := session.Run(context.Background(), p)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d err %v\n%s", code, err, msgs)
+	}
+	all, err := recoveryStore(t, p, workspace.DefaultName).List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var periodic []*recovery.Manifest
+	for _, i := range all {
+		if i.Status != recovery.StatusOK {
+			t.Fatalf("%+v", i)
+		}
+		switch i.Manifest.Reason {
+		case recovery.ReasonPeriodic:
+			if i.Manifest.Consistency != recovery.BestEffort {
+				t.Fatalf("periodic snapshot marked %s", i.Manifest.Consistency)
+			}
+			periodic = append(periodic, i.Manifest)
+		case recovery.ReasonSessionEnd:
+			t.Fatalf("end snapshot written although nothing changed after the last periodic one:\n%s", msgs)
+		}
+	}
+	// About seven ticks over two contents: a snapshot only when the
+	// content changed (two, or more if a tick met a write half-done).
+	if len(periodic) < 2 || len(periodic) > 4 {
+		t.Fatalf("%d periodic snapshots:\n%s", len(periodic), msgs)
+	}
+	for i := 1; i < len(periodic); i++ {
+		if periodic[i].TreeDigest == periodic[i-1].TreeDigest {
+			t.Fatalf("unchanged snapshot written:\n%s", msgs)
+		}
 	}
 }

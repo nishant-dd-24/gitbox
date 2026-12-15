@@ -32,6 +32,9 @@ const (
 	// step: the lister, then copying at most 200 MiB.
 	snapshotStepTimeout = 150 * time.Second
 	maxListerStderr     = 4096
+	// periodicSnapshotEvery is how often the workspace is copied while
+	// the command runs (D-046).
+	periodicSnapshotEvery = 5 * time.Minute
 )
 
 // snapshotter takes the recovery snapshots of one session.
@@ -210,6 +213,43 @@ func bootID() string {
 		return ""
 	}
 	return id
+}
+
+// periodic takes a snapshot every period while ctx lasts. Its files may
+// come from slightly different moments, since the command keeps running
+// (consistency best-effort); one equal to the previous is not written.
+// Failures are logged, not printed, because the session may own the
+// terminal. It returns the function that stops it and waits for a
+// snapshot in progress to end.
+func (s *snapshotter) periodic(ctx context.Context, every time.Duration) func() error {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			m, err := s.take(ctx, recovery.ReasonPeriodic, recovery.BestEffort)
+			switch {
+			case ctx.Err() != nil:
+				return
+			case err != nil:
+				s.log.Errorf("periodic recovery snapshot: %v", err)
+			case m != nil:
+				s.log.Infof("recovery snapshot %s (periodic): %d files, %d left out", m.ID, len(m.Files), len(m.Skipped))
+			}
+		}
+	}()
+	return func() error {
+		cancel()
+		<-done
+		return nil
+	}
 }
 
 // newSnapshotter opens the workspace's recovery store. Without one the
