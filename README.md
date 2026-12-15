@@ -18,9 +18,8 @@ gitbox                         # sandboxed shell in the "default" workspace
 gitbox --check                 # what this host can enforce; starts nothing
 ```
 
-> **Pre-release.** v0.1 (Phases 0 to 5) is built and tested; there is no
-> tagged release or installer yet. Read [Status](#status) before relying
-> on it.
+> **Pre-release.** Phases 0 to 10 are built and tested; there is no
+> tagged release yet. Read [Status](#status) before relying on it.
 
 ## How it works
 
@@ -89,6 +88,13 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
   and cpu controllers delegated to your user (a systemd user session
   normally provides this).
 - `git` on the host's `/usr` (it is used inside the sandbox).
+
+## Install
+
+Releases come with an installer that checks a signature and a checksum
+before it installs anything, needs no root and changes no shell start-up
+file. See [docs/INSTALL.md](docs/INSTALL.md). Until the first release,
+build from source.
 
 ## Build
 
