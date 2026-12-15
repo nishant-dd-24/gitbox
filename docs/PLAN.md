@@ -17,8 +17,8 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 ## Phase 1 — CLI and host preflight
 | ID | Task | Status |
 |----|------|--------|
-| 1.1 | Go module, `cmd/gitbox`, version stamping, Makefile, CI-ready `make check` | todo |
-| 1.2 | `logx` redacting logger | todo |
+| 1.1 | Go module, `cmd/gitbox`, version stamping, Makefile, CI-ready `make check` | done |
+| 1.2 | `logx` redacting logger | done |
 | 1.3 | CLI parser: `[flags] [OWNER/REPO] [-- cmd…]`, `--docker`, `--podman`, `--backend`, `--check`, `--version`, `--verbose`, `--help`, `--destroy`, `--profile`, `--cleanup` | todo |
 | 1.4 | Config file (JSON), defaults from SRS §6.7, validation, credential-key refusal | todo |
 | 1.5 | Security profiles (`strict`, `standard`) and requirement evaluation | todo |
