@@ -105,7 +105,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 8.1 | `--backend auto` explains each rejected backend | done (on failure as before; on success, `Selected.Explain` at session start and in `--check`) |
 | 8.2 | cgroup delegation fallbacks: current cgroup → systemd-run scope → refuse (strict) | done (a scope that will not start now takes the same path as no scope; failure path checked here, success path runs in CI's integration step) |
 | 8.3 | Runtime dir fallbacks: XDG_RUNTIME_DIR → /dev/shm → refuse | done |
-| 8.4 | Upstream HTTP proxy support for egress and broker (corporate/lab networks) | todo |
+| 8.4 | Upstream HTTP proxy support for egress and broker (corporate/lab networks) | done (built in Phase 4/5, D-029, D-033; now `--check` names it and warns when the shell sets proxy variables Gitbox ignores; proxies that need a password not supported) |
 
 ## Phase 9 — Failure handling (recovery core included, D-045)
 | ID | Task | Status |

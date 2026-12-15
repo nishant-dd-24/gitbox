@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/nishant-dd-24/gitbox/internal/backend"
@@ -44,6 +45,8 @@ func runCheck(ctx context.Context, opts *Options, cfg *config.Config, env Env) i
 			sayf(out, "                         %s: %s\n", c.Path, c.Reason)
 		}
 	}
+	lvl, txt := upstreamProxyLine(cfg.Network.UpstreamProxy, os.Getenv)
+	sayf(out, "  [%-4s] upstream proxy %s\n", lvl, txt)
 
 	reg := registryFunc(f, cfg)
 	selected := map[string]backend.Capabilities{}

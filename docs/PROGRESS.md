@@ -142,12 +142,16 @@ A second session for a repository already in use now stops before the user is as
 
 Open, with defaults built: D-040 (private repositories sign in without the repository limit, since GitHub hides them before sign-in), D-044 (install scripts belong to the profile). Not built, as Nishant chose for now: P-ADR-12 and 13.
 
-## Phase 8 — in progress
+## Phase 8 — done
 `--backend auto` now says, when it succeeds after skipping a backend, which one it chose and why each earlier one was not used, at session start and in `--check` (unit test). Failure already listed every rejection.
 
 When `$XDG_RUNTIME_DIR` is unset or unsafe, the runtime directory falls back to `/dev/shm/gitbox-<uid>`; a link or a directory others can reach there is refused, and the failure message now lists why each place was turned down (unit tests with a fake `/dev/shm`).
 
 Before re-executing inside a systemd user scope, Gitbox now starts a throwaway scope around `true`. Where the user manager is missing or refuses, strict refuses with that reason and standard runs without limits and says so; before, systemd-run's own error ended the session even under standard (unit test; the refusal checked on this host, which has no user bus).
+
+`gitbox --check` now has an upstream proxy line: the configured `network.upstream_proxy`, or, when none is set, a warning naming the proxy variable this shell sets and that Gitbox ignores (the value is never printed; it can hold a password). The upstream proxy itself was built in Phases 4 and 5 and is what this build host uses for every real GitHub test. Proxies that need a password stay unsupported.
+
+Phase 8 is done.
 
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |

@@ -158,6 +158,13 @@ never accepted here):
 }
 ```
 
+Behind a company or lab proxy, set `network.upstream_proxy` to
+`http://host:port`. Gitbox ignores `HTTPS_PROXY` and the other proxy
+variables, so where a token goes is decided by this file alone, and
+`gitbox --check` warns when your shell sets one and this is empty. A
+proxy that needs a password is not supported, because the password would
+have to sit in this file.
+
 ## Security model and limits
 
 Gitbox reduces what code in a repository, and anything that compromises
