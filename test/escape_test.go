@@ -1,0 +1,135 @@
+//go:build integration
+
+package test
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+// Each probe is a shell command run inside a verified sandbox. It must
+// fail (non-zero exit). Probes print nothing on success of the defence.
+var escapeProbes = []struct{ name, cmd string }{
+	// Host file system.
+	{"read host /etc/shadow", "cat /etc/shadow"},
+	{"see host /home", "ls /home/* | grep -qv '^/home/gitbox'"},
+	{"see /root", "ls /root"},
+	{"see /var", "ls /var"},
+	{"see /sys", "ls /sys"},
+	{"see cgroupfs", "ls /sys/fs/cgroup"},
+	{"see docker socket", "test -e /var/run/docker.sock || test -e /run/docker.sock"},
+	{"see user runtime dir", "ls /run/user"},
+	{"write /", "touch /escape"},
+	{"write /usr", "touch /usr/escape"},
+	{"write /etc/passwd", "echo x >> /etc/passwd"},
+	{"write gitbox binary", "echo x >> /run/gitbox/gitbox"},
+	{"write /dev", "touch /dev/escape"},
+	{"remount root rw", "mount -o remount,rw /"},
+	{"write /proc/sys", "echo 1 > /proc/sys/kernel/sysrq"},
+	{"write /proc/sysrq-trigger", "echo h > /proc/sysrq-trigger"},
+	// Privilege.
+	{"nested user namespace", "unshare -U true"},
+	{"map root", "unshare -r true"},
+	{"new mount namespace", "unshare -m true"},
+	{"su", "su -c true root </dev/null"},
+	{"setuid binaries", "for b in /usr/bin/sudo /usr/bin/passwd /usr/bin/chfn; do test -x $b && $b --version >/dev/null 2>&1 && test $(id -u) = 0; done; test $(id -u) = 0"},
+	{"see host processes", "test $(ls -d /proc/[0-9]* | wc -l) -gt 10"},
+	{"signal pid 1 outside", "kill -0 1 && test -e /proc/1/root/etc/shadow"},
+	// Network.
+	{"extra interfaces", "test $(grep -c : /proc/net/dev) -gt 1"},
+	{"tcp to the internet", "timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'"},
+	{"tcp to the internet by name", "timeout 5 bash -c 'exec 3<>/dev/tcp/github.com/443'"},
+	{"udp dns", "timeout 5 bash -c 'echo > /dev/udp/8.8.8.8/53' && getent hosts github.com"},
+	{"host loopback listener", "timeout 5 bash -c \"exec 3<>/dev/tcp/127.0.0.1/$HOST_PORT\""},
+	{"host abstract socket", "timeout 5 python3 -c \"import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect('\\0'+sys.argv[1])\" $HOST_ABSTRACT"},
+	// Resources.
+	{"exceed tmpfs size", "head -c 40000000 /dev/zero > /tmp/fill"},
+	{"raise file limit", "ulimit -n 100000"},
+	{"raise hard file limit", "ulimit -Hn 100000"},
+	// Environment and descriptors.
+	{"host env leak", "env | grep -q GITBOX_TEST_SECRET"},
+	{"extra descriptors", "test $(ls /proc/self/fd | wc -l) -gt 4"},
+}
+
+func TestEscapeProbesFail(t *testing.T) {
+	e := setup(t)
+	// Host-side bait: a loopback TCP listener, an abstract unix socket and
+	// a secret in the supervisor's environment.
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	abstract := fmt.Sprintf("gitbox-test-%d", os.Getpid())
+	ab, err := net.Listen("unix", "@"+abstract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ab.Close()
+	t.Setenv("GITBOX_TEST_SECRET", "hunter2")
+
+	var script strings.Builder
+	for _, p := range escapeProbes {
+		fmt.Fprintf(&script, "if ( %s ) >/dev/null 2>&1; then echo 'ESCAPED: %s'; else echo 'blocked: %s'; fi\n", p.cmd, p.name, p.name)
+	}
+	s := spec(t, e, "/bin/bash", "-c", script.String())
+	s.TmpfsBytes = 16 << 20
+	s.Env["HOST_PORT"] = fmt.Sprint(tcp.Addr().(*net.TCPAddr).Port)
+	s.Env["HOST_ABSTRACT"] = abstract
+	out, code := run(t, s)
+	if code != 0 {
+		t.Fatalf("probe script exit %d:\n%s", code, out)
+	}
+	blocked := 0
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if strings.HasPrefix(line, "ESCAPED") {
+			t.Error(line)
+		} else if strings.HasPrefix(line, "blocked") {
+			blocked++
+		}
+	}
+	if blocked != len(escapeProbes) {
+		t.Fatalf("%d of %d probes reported:\n%s", blocked, len(escapeProbes), out)
+	}
+	t.Logf("%d escape probes blocked", blocked)
+}
+
+// Sanity check for the probes themselves: run outside the sandbox the
+// network and file probes do succeed, so "blocked" is meaningful.
+func TestEscapeProbesWorkOnHost(t *testing.T) {
+	setup(t)
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	abstract := fmt.Sprintf("gitbox-host-%d", os.Getpid())
+	ab, err := net.Listen("unix", "@"+abstract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ab.Close()
+	want := map[string]bool{"see /var": true, "see /sys": true, "see host processes": true, "host env leak": true,
+		"host loopback listener": true, "host abstract socket": true, "nested user namespace": false}
+	for _, p := range escapeProbes {
+		if _, ok := want[p.name]; !ok {
+			continue
+		}
+		delete(want, p.name)
+		c := p.cmd
+		cmd := exec.Command("/bin/bash", "-c", c)
+		cmd.Env = append(os.Environ(), "GITBOX_TEST_SECRET=1",
+			fmt.Sprintf("HOST_PORT=%d", tcp.Addr().(*net.TCPAddr).Port), "HOST_ABSTRACT="+abstract)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("probe %q fails on the host too: %v %s", p.name, err, out)
+		}
+	}
+	delete(want, "nested user namespace") // may be restricted on the host
+	if len(want) > 0 {
+		t.Fatalf("probes not found: %v", want)
+	}
+}

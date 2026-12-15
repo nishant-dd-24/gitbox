@@ -141,3 +141,25 @@ func TestSandboxBackgroundProcessesDie(t *testing.T) {
 		t.Fatalf("sandbox process survived: %s", out)
 	}
 }
+
+// A sandbox that is not given the go-ahead never runs its command.
+func TestUnverifiedSandboxNeverRunsCommand(t *testing.T) {
+	e := setup(t)
+	devnull, _ := os.Open(os.DevNull)
+	defer devnull.Close()
+	sb, err := bwrap.Start(context.Background(), bwrap.StartConfig{Bwrap: setupBwrap(t),
+		Spec: spec(t, e, "/bin/sh", "-c", "touch /workspace/ran"), NoFile: 256, Stdin: devnull, Stdout: devnull, Stderr: devnull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.Proceed(); err == nil {
+		t.Fatal("Proceed before Verify succeeded")
+	}
+	sb.Wait()
+	if err := sb.VerifyGone(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(e.ws, "ran")); !os.IsNotExist(err) {
+		t.Fatal("command ran without verification")
+	}
+}
