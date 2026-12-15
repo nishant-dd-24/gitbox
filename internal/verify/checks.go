@@ -151,3 +151,124 @@ func CheckCollectErrors(r *Report) Finding {
 	}
 	return ok("collect", "all state readable")
 }
+
+// CheckFileLimit requires both RLIMIT_NOFILE values to be at most max, so
+// the sandbox cannot raise its own limit.
+func CheckFileLimit(r *Report, max uint64) Finding {
+	if r.NoFile[0] == 0 || r.NoFile[0] > max || r.NoFile[1] > max {
+		return bad("rlimit-nofile", fmt.Sprintf("soft %d hard %d, want both <= %d", r.NoFile[0], r.NoFile[1], max))
+	}
+	return ok("rlimit-nofile", fmt.Sprintf("soft %d hard %d", r.NoFile[0], r.NoFile[1]))
+}
+
+// BindExpect identifies a host path that must appear at a sandbox mount
+// point: the filesystem's major:minor and a suffix of the host path that
+// mountinfo reports as the mount's root.
+type BindExpect struct {
+	Dev      string
+	HostPath string
+	Writable bool
+}
+
+// MountPolicy describes the only acceptable mount table.
+type MountPolicy struct {
+	// Writable mount points and their required filesystem type ("" = any).
+	Writable map[string]string
+	// ReadOnly mount points that may exist; prefixes ending in "/" allow
+	// any point directly below them (e.g. "/etc/").
+	ReadOnly []string
+	// Binds are host directories/files whose identity is checked.
+	Binds map[string]BindExpect
+	// Required points that must be present.
+	Required []string
+}
+
+func (p MountPolicy) allowedRO(point string) bool {
+	for _, a := range p.ReadOnly {
+		if strings.HasSuffix(a, "/") {
+			if strings.HasPrefix(point, a) && !strings.Contains(point[len(a):], "/") {
+				return true
+			}
+		} else if point == a {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckMounts compares the sandbox mount table with policy: every mount is
+// expected, everything not explicitly writable is read-only, and bound
+// host paths are the ones intended.
+func CheckMounts(r *Report, p MountPolicy) Findings {
+	var out Findings
+	seen := map[string]bool{}
+	for _, m := range r.Mounts {
+		seen[m.Point] = true
+		if fs, ok := p.Writable[m.Point]; ok {
+			if fs != "" && m.FSType != fs {
+				out = append(out, bad("mount "+m.Point, fmt.Sprintf("filesystem %s, want %s", m.FSType, fs)))
+				continue
+			}
+		} else if !p.allowedRO(m.Point) {
+			out = append(out, bad("mount "+m.Point, "unexpected mount of "+m.Root+" ("+m.FSType+")"))
+			continue
+		} else if !m.ReadOnly() {
+			out = append(out, bad("mount "+m.Point, "writable, must be read-only"))
+			continue
+		}
+		if b, ok := p.Binds[m.Point]; ok {
+			if m.Dev != b.Dev || m.Root == "" || !strings.HasSuffix(b.HostPath, m.Root) {
+				out = append(out, bad("mount "+m.Point, fmt.Sprintf("bound %s on %s, want %s on %s", m.Root, m.Dev, b.HostPath, b.Dev)))
+				continue
+			}
+			if b.Writable == m.ReadOnly() {
+				out = append(out, bad("mount "+m.Point, "unexpected read/write mode"))
+				continue
+			}
+		}
+	}
+	for _, req := range p.Required {
+		if !seen[req] {
+			out = append(out, bad("mount "+req, "missing"))
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, ok("mounts", fmt.Sprintf("%d mounts match the policy", len(r.Mounts))))
+	}
+	return out
+}
+
+// runtimeFD reports descriptors the Go runtime opens for itself.
+func runtimeFD(target string) bool {
+	return target == "anon_inode:[eventpoll]" || target == "anon_inode:[eventfd]" ||
+		strings.HasPrefix(target, "anon_inode:[pidfd]")
+}
+
+// CheckFDs requires the open descriptors to be exactly want, apart from
+// the Go runtime's own epoll/eventfd/pidfd handles.
+func CheckFDs(r *Report, want []int) Finding {
+	var got []int
+	for _, fd := range r.FDs {
+		if !runtimeFD(fd.Target) {
+			got = append(got, fd.Num)
+		}
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		return bad("fds", fmt.Sprintf("open descriptors %v, want %v", r.FDs, want))
+	}
+	return ok("fds", fmt.Sprint(got))
+}
+
+// CheckEnv requires the environment to contain only the given names.
+func CheckEnv(r *Report, allowed map[string]bool) Finding {
+	var extra []string
+	for _, k := range r.Env {
+		if !allowed[k] {
+			extra = append(extra, k)
+		}
+	}
+	if len(extra) > 0 {
+		return bad("env", "unexpected variables: "+strings.Join(extra, ","))
+	}
+	return ok("env", fmt.Sprintf("%d variables, all expected", len(r.Env)))
+}

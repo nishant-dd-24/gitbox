@@ -27,9 +27,10 @@ type Report struct {
 	Pids       []int             `json:"pids"`       // visible processes
 	NestedUser string            `json:"nested_user"`
 	Mounts     []Mount           `json:"mounts"`
-	FDs        []int             `json:"fds"`
+	FDs        []FD              `json:"fds"`
 	Env        []string          `json:"env"` // variable names only
 	TmpfsSizes map[string]uint64 `json:"tmpfs_sizes"`
+	NoFile     [2]uint64         `json:"nofile"` // RLIMIT_NOFILE soft, hard
 	Errors     []string          `json:"errors,omitempty"`
 }
 
@@ -77,6 +78,12 @@ func Collect(tmpfsPaths []string, helper string) *Report {
 		fail("mountinfo", err)
 	}
 	r.FDs = openFDs()
+	var rl syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rl); err == nil {
+		r.NoFile = [2]uint64{rl.Cur, rl.Max}
+	} else {
+		fail("rlimit nofile", err)
+	}
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		r.Env = append(r.Env, k)
@@ -144,15 +151,31 @@ func visiblePids(proc string) []int {
 	return out
 }
 
-func openFDs() []int {
-	ents, _ := os.ReadDir("/proc/self/fd")
-	var out []int
-	for _, e := range ents {
-		if n, err := strconv.Atoi(e.Name()); err == nil {
-			out = append(out, n)
-		}
+// FD is an open descriptor and what it refers to.
+type FD struct {
+	Num    int    `json:"num"`
+	Target string `json:"target"`
+}
+
+// openFDs lists open descriptors, excluding the one used to read the list.
+func openFDs() []FD {
+	d, err := os.Open("/proc/self/fd")
+	if err != nil {
+		return nil
 	}
-	sort.Ints(out)
+	defer d.Close()
+	self := int(d.Fd())
+	names, _ := d.Readdirnames(-1)
+	var out []FD
+	for _, n := range names {
+		num, err := strconv.Atoi(n)
+		if err != nil || num == self {
+			continue
+		}
+		t, _ := os.Readlink("/proc/self/fd/" + n)
+		out = append(out, FD{num, t})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Num < out[j].Num })
 	return out
 }
 
@@ -184,6 +207,7 @@ func tryNestedUserNS(helper string) string {
 type Mount struct {
 	Point   string `json:"point"`
 	Root    string `json:"root"`
+	Dev     string `json:"dev"` // major:minor of the mounted filesystem
 	FSType  string `json:"fstype"`
 	Source  string `json:"source"`
 	Options string `json:"options"` // per-mount options (ro/rw, nosuid, ...)
@@ -222,6 +246,7 @@ func ReadMountInfo(path string) ([]Mount, error) {
 			return nil, errors.New("malformed mountinfo line: " + sc.Text())
 		}
 		out = append(out, Mount{
+			Dev:     fields[2],
 			Root:    unescape(fields[3]),
 			Point:   filepath.Clean(unescape(fields[4])),
 			Options: fields[5],
