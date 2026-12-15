@@ -60,6 +60,8 @@ func Main(args []string, env Env) int {
 		return ExitOK
 	case CmdAppArmorProfile:
 		return runAppArmorProfile(env)
+	case CmdExplain:
+		return runExplain(opts, env)
 	case CmdPanic:
 		// No configuration is read: an emergency stop must work even
 		// when the configuration file is broken.

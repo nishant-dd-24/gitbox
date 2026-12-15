@@ -27,6 +27,7 @@ const (
 	CmdList
 	CmdGit
 	CmdLevel
+	CmdExplain
 )
 
 func (c Command) String() string {
@@ -55,6 +56,8 @@ func (c Command) String() string {
 		return "git"
 	case CmdLevel:
 		return "level"
+	case CmdExplain:
+		return "explain"
 	}
 	return "unknown"
 }
@@ -83,6 +86,8 @@ type Options struct {
 	// Level is `gitbox level`'s level, or "" to show it (and, on a
 	// terminal, ask).
 	Level string
+	// Explain is `gitbox explain`'s word, or "" for the list.
+	Explain string
 }
 
 // GitArgs are the arguments of `gitbox git` (PLAN 13.2): read-only Git
@@ -142,6 +147,18 @@ func Parse(args []string) (*Options, error) {
 	}
 	if len(args) > 0 && args[0] == "level" {
 		return parseLevel(args[1:])
+	}
+	if len(args) > 0 && args[0] == "explain" {
+		for _, a := range args[1:] {
+			if strings.HasPrefix(a, "-") {
+				return nil, usageErr("explain: unknown option %q", a)
+			}
+		}
+		w := strings.Join(args[1:], " ")
+		if len(w) > 100 {
+			return nil, usageErr("explain: too long")
+		}
+		return &Options{Command: CmdExplain, Explain: w}, nil
 	}
 	o := &Options{Command: CmdRun}
 	cmdSet := ""
@@ -458,6 +475,8 @@ Commands:
   level [beginner|advanced|expert]
                         show the experience level, or change it; it decides
                         what Gitbox shows and explains, never what is allowed
+  explain [WORD]        explain a Git word or a Gitbox operation in plain
+                        words, with the technical detail
   --apparmor-profile    print an AppArmor profile that lets this host's bwrap
                         use user namespaces (for an administrator to load)
   recover [list [OWNER/REPO|default]]
