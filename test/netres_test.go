@@ -117,8 +117,10 @@ func cgroupParams(t *testing.T, cmd ...string) (session.Params, string) {
 // res-memory: allocating far beyond memory.max ends in the OOM killer
 // inside the session cgroup, never in a host-wide OOM or a hang.
 func TestMemoryLimitEnforced(t *testing.T) {
-	p, outPath := cgroupParams(t, "/bin/bash", "-c",
-		`head -c 400000000 /dev/zero | tail -c 1 >/dev/null; echo "survived $?"`)
+	// The bytes object is written in full, so every page is resident;
+	// a pipeline through tail would keep only a few megabytes.
+	p, outPath := cgroupParams(t, "/usr/bin/python3", "-c",
+		`b = b"x" * 400_000_000; print("survived", len(b))`)
 	p.Config.Limits.MemoryMiB = 64
 	code, err := session.Run(context.Background(), p)
 	if err != nil {
@@ -127,7 +129,7 @@ func TestMemoryLimitEnforced(t *testing.T) {
 	out, _ := os.ReadFile(outPath)
 	// memory.oom.group kills the whole session, so the echo never runs
 	// or reports the killed pipeline.
-	if strings.Contains(string(out), "survived 0") || code == 0 {
+	if strings.Contains(string(out), "survived") || code == 0 {
 		t.Fatalf("allocation of 400 MB succeeded under a 64 MiB limit (exit %d): %s", code, out)
 	}
 }
