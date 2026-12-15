@@ -45,6 +45,9 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 	}
 	defer done()
 	a := &app.App{Repo: opts.Repo, Runner: &sessionRunner{p: p}, Identity: hostIdentity()}
+	if l := openActivity(cfg, opts.Repo, env); l != nil {
+		a.Activity, a.RecordFailed = l, activityFailed(env)
+	}
 	env.quiet = !cfg.UI.Explanations
 	g := opts.Git
 	var err error

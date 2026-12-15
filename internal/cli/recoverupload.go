@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nishant-dd-24/gitbox/internal/activity"
 	"github.com/nishant-dd-24/gitbox/internal/broker"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
@@ -84,6 +85,10 @@ func runRecoverUpload(ctx context.Context, opts *Options, cfg *config.Config, en
 	switch code {
 	case recovery.PushDone:
 		sayf(env.Stdout, "Snapshot %s is on GitHub as branch %s of %s (commit %s).\nGitbox never merges it. %s\n", in.ID, branch, u.Repo, u.Commit[:12], kept)
+		noteActivity(mgr.StateDir, key, activity.Entry{Op: "recover-upload",
+			Summary: fmt.Sprintf("Uploaded recovery snapshot %s to GitHub as the new branch %s.", in.ID, branch),
+			Branch:  branch, After: string(u.Commit), Where: activity.GitHub, Reversible: activity.No,
+			Undo: "Others may already have it. The branch can be deleted on GitHub; Gitbox never merges it."}, env)
 		return ExitOK
 	case recovery.PushAlready:
 		sayf(env.Stdout, "Snapshot %s was already uploaded as branch %s of %s; nothing changed.\n", in.ID, branch, u.Repo)

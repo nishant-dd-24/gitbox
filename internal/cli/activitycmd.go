@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/activity"
 	"github.com/nishant-dd-24/gitbox/internal/config"
@@ -130,5 +131,18 @@ func openActivity(cfg *config.Config, repo string, env Env) *activity.Log {
 func activityFailed(env Env) func(error) {
 	return func(err error) {
 		sayf(env.Stderr, "gitbox: the change was made, but it could not be added to the activity history: %v\n", err)
+	}
+}
+
+// noteActivity adds e, timed now, to the history of workspace key. Like
+// openActivity, it reports a failure and never undoes what was done.
+func noteActivity(stateDir, key string, e activity.Entry, env Env) {
+	e.Time = time.Now().UTC()
+	l, err := activity.Open(stateDir, key)
+	if err == nil {
+		err = l.Add(e)
+	}
+	if err != nil {
+		activityFailed(env)(err)
 	}
 }

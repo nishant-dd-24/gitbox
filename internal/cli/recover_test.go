@@ -92,6 +92,10 @@ func TestRecoverListShowRestore(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(want, "src/main.go")); err != nil || string(b) != "package main\n" {
 		t.Fatalf("restored %q %v", b, err)
 	}
+	c, out, e = runIn(t, "", "activity", "octo/hello", "--config", cfg)
+	if c != ExitOK || !strings.Contains(out, "Restored recovery snapshot "+m.ID) || !strings.Contains(out, "can be undone") {
+		t.Fatalf("restore not in the activity history: %d %q %q", c, out, e)
+	}
 	// Never over an existing directory.
 	if c, _, e := runIn(t, "", "recover", "restore", m.ID, "--config", cfg); c != ExitFailure || !strings.Contains(e, "already exists") {
 		t.Fatalf("restore twice: %d %q", c, e)
@@ -138,6 +142,10 @@ func TestRecoverDiscard(t *testing.T) {
 	}
 	if _, out, _ := runIn(t, "", "recover", "--config", cfg); !strings.Contains(out, "no recovery snapshots") {
 		t.Fatalf("still listed: %q", out)
+	}
+	_, out, _ := runIn(t, "", "activity", "octo/hello", "--config", cfg)
+	if strings.Count(out, "Discarded recovery snapshot") != 1 || !strings.Contains(out, "Why not: A discarded snapshot cannot be brought back.") {
+		t.Fatalf("discard not in the activity history once: %q", out)
 	}
 }
 

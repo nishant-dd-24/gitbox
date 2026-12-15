@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nishant-dd-24/gitbox/internal/activity"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
@@ -75,6 +76,10 @@ func recoverAction(r RecoverArgs, mgr *workspace.Manager, env Env) error {
 		}
 		sayf(env.Stdout, "restored %d files of snapshot %s (%s) to %s\n", len(in.Manifest.Files), in.ID, in.Manifest.Repo, abs)
 		sayln(env.Stdout, "Nothing in the workspace was changed; compare and copy what you need.")
+		noteActivity(mgr.StateDir, key, activity.Entry{Op: "recover-restore",
+			Summary: fmt.Sprintf("Restored recovery snapshot %s into a new folder, %s.", in.ID, abs),
+			Where:   activity.Local, Reversible: activity.Reversible,
+			Undo: "Nothing in the workspace changed. Delete the new folder when you no longer need it."}, env)
 		return nil
 	case "discard":
 		return recoverDiscard(r, key, in, st, mgr, env)
@@ -257,6 +262,10 @@ func recoverDiscard(r RecoverArgs, key string, in *recovery.Info, st *recovery.S
 		return err
 	}
 	sayf(env.Stdout, "discarded snapshot %s\n", in.ID)
+	noteActivity(mgr.StateDir, key, activity.Entry{Op: "recover-discard",
+		Summary: fmt.Sprintf("Discarded recovery snapshot %s.", in.ID),
+		Where:   activity.Local, Reversible: activity.No,
+		Undo: "A discarded snapshot cannot be brought back."}, env)
 	// Unreferenced file contents are removed only when no session of
 	// the workspace is running (the store's rule).
 	release, err := mgr.Lock(workspace.ID{Repo: key})
