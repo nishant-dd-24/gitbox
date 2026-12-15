@@ -89,14 +89,21 @@ func (a *App) translate(req gitop.Request, err error) error {
 			p.Next = `Set them once on this computer, and Gitbox uses them for projects that set none: git config --global user.name "Your Name" && git config --global user.email you@example.com`
 		case gitop.ErrNothingToSave:
 			p.Kind, p.What = ProblemInput, "Those files have no changes to save."
-			switch op {
-			case gitop.OpFinish, gitop.OpAbort:
+			switch {
+			case op == gitop.OpFinish && ge.Detail == gitop.EmptyAfterSettling:
+				p.What = "As the files were settled, nothing changes, so nothing was recorded; it is over."
+			case op == gitop.OpFinish || op == gitop.OpAbort:
 				p.What = "No combination or undo is in progress."
-			case gitop.OpRevert:
+			case op == gitop.OpRevert:
 				p.What = "That checkpoint's changes are already undone here."
+			case op == gitop.OpCopy:
+				p.What = "That checkpoint's changes are already here."
 			}
 		case gitop.ErrConflict:
-			if op == gitop.OpMerge || op == gitop.OpRevert || op == gitop.OpReset {
+			if op == gitop.OpMerge || op == gitop.OpRevert || op == gitop.OpReset || op == gitop.OpCopy || op == gitop.OpAmend {
+				if strings.Contains(ge.Detail, "cherry-pick") {
+					return inProgressProblem("Copying a checkpoint").with(err, ge.Detail)
+				}
 				if strings.Contains(ge.Detail, "revert") {
 					return inProgressProblem("An undo (revert)").with(err, ge.Detail)
 				}
@@ -136,6 +143,9 @@ func (a *App) translate(req gitop.Request, err error) error {
 			return unmergedProblem(req.Branch, ge.Detail).with(err, "")
 		case gitop.ErrIsMerge:
 			p.Kind, p.What = ProblemInput, "That checkpoint combined lines of work; choose which one to keep."
+			if op == gitop.OpCopy {
+				p.What = "That checkpoint combined lines of work; choose the one whose changes to copy."
+			}
 		case gitop.ErrIgnored:
 			p.Kind, p.What = ProblemInput, fmt.Sprintf("%s is a file Git ignores, so no recovery snapshot holds it, and Gitbox does not delete it.", ge.Detail)
 			p.Safe = "Nothing was changed."
@@ -218,6 +228,8 @@ func describe(op string) string {
 		return "move the branch"
 	case gitop.OpAmend:
 		return "amend the checkpoint"
+	case gitop.OpCopy:
+		return "copy the checkpoint"
 	}
 	return "do that"
 }

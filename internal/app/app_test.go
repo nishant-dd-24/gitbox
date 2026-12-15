@@ -768,3 +768,67 @@ func TestJourneyAmend(t *testing.T) {
 		t.Fatalf("amend a local checkpoint: %+v %v", p, err)
 	}
 }
+
+// Journey "Copy a checkpoint" (cherry-pick, PLAN 13.9): reviewed with its
+// changes, recorded by the same author, conflicts settled as in a
+// combination, and nothing recorded twice.
+func TestJourneyCopy(t *testing.T) {
+	a, l := project(t)
+	ctx := context.Background()
+	a.Identity = &gitop.Identity{Name: "Ada", Email: "ada@example.com"}
+	git(t, l.dir, "checkout", "-q", "-b", "idea")
+	commitFile(t, l.dir, "idea.txt", "idea\n", "An idea")
+	idea := strings.TrimSpace(gitOut(t, l.dir, "rev-parse", "HEAD"))
+	commitFile(t, l.dir, "notes.txt", "idea's notes\n", "Notes on idea")
+	clash := strings.TrimSpace(gitOut(t, l.dir, "rev-parse", "HEAD"))
+	git(t, l.dir, "checkout", "-q", "main")
+
+	p, err := a.PlanCopy(ctx, idea, 0)
+	if err != nil || p.Branch != "main" || p.Commit.Subject != "An idea" || p.Changes == nil || len(p.Changes.Files) != 1 {
+		t.Fatalf("copy plan: %+v %v", p, err)
+	}
+	if c, err := a.Copy(ctx, p); err != nil || c.New == "" {
+		t.Fatalf("copy: %+v %v", c, err)
+	}
+	if _, err := a.Copy(ctx, p); problemKind(t, err) != ProblemInput {
+		t.Fatalf("copy twice: %v", err)
+	}
+
+	commitFile(t, l.dir, "notes.txt", "main's notes\n", "Notes on main")
+	if p, err = a.PlanCopy(ctx, clash, 0); err != nil {
+		t.Fatal(err)
+	}
+	c, err := a.Copy(ctx, p)
+	if err != nil || len(c.Conflicts) != 1 {
+		t.Fatalf("copy with a conflict: %+v %v", c, err)
+	}
+	if _, ongoing, err := a.Conflicts(ctx); err != nil || ongoing != OngoingCopy {
+		t.Fatalf("ongoing: %q %v", ongoing, err)
+	}
+	if _, err := a.PlanCopy(ctx, idea, 0); problemKind(t, err) != ProblemConflict {
+		t.Fatalf("copy while copying: %v", err)
+	}
+	// Keeping only this branch's version leaves nothing to copy.
+	head := strings.TrimSpace(gitOut(t, l.dir, "rev-parse", "HEAD"))
+	if _, err := a.Resolve(ctx, []string{"notes.txt"}, gitop.TakeOurs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.FinishCombine(ctx); problemKind(t, err) != ProblemInput {
+		t.Fatalf("finish an empty copy: %v", err)
+	}
+	if _, ongoing, _ := a.Conflicts(ctx); ongoing != OngoingNone || strings.TrimSpace(gitOut(t, l.dir, "rev-parse", "HEAD")) != head {
+		t.Fatalf("an empty copy left %q", ongoing)
+	}
+	if _, err := a.Copy(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Resolve(ctx, []string{"notes.txt"}, gitop.TakeTheirs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.FinishCombine(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(gitOut(t, l.dir, "log", "-1", "--format=%s")); got != "Notes on idea" {
+		t.Fatalf("finished copy: %q", got)
+	}
+}

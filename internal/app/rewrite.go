@@ -9,6 +9,7 @@ import (
 
 // Plain descriptions (addendum §7, PLAN 13.9).
 const (
+	ExplainCopy  = "Copying a checkpoint makes the same changes again on this branch, as a new checkpoint by the same author. The original stays where it is."
 	ExplainAmend = "Amending changes the last checkpoint: its description, the files in it, or both. Git records it as a new checkpoint in its place; Gitbox keeps the old one, so nothing is lost."
 )
 
@@ -101,4 +102,35 @@ func (a *App) Amend(ctx context.Context, p *AmendPlan) (*gitop.Moved, error) {
 		return nil, err
 	}
 	return r.Moved, nil
+}
+
+// CopyPlan is what copying a checkpoint onto the current branch would
+// do: Changes are the changes it repeats. For a merge commit the user
+// chooses the side whose changes are copied (Parent, from Parents).
+type CopyPlan struct{ RevertPlan }
+
+// PlanCopy reviews copying rev onto the current branch (cherry-pick).
+func (a *App) PlanCopy(ctx context.Context, rev string, parent int) (*CopyPlan, error) {
+	p, err := a.planApply(ctx, rev, parent, "Switch to the branch that should get the copy first.")
+	if err != nil {
+		return nil, err
+	}
+	return &CopyPlan{*p}, nil
+}
+
+// Copy records the copy. Conflicts stop it as they stop a combination,
+// and it is finished or aborted the same way.
+func (a *App) Copy(ctx context.Context, p *CopyPlan) (*gitop.Combined, error) {
+	if p.NeedsParent() {
+		return nil, &Problem{Kind: ProblemInput, What: "That checkpoint combined two lines of work; choose the one whose changes to copy."}
+	}
+	req := gitop.Request{Op: gitop.OpCopy, Rev: p.Commit.ID, Parent: p.Parent}
+	if a.Identity != nil && a.Identity.Valid() {
+		req.Identity = a.Identity
+	}
+	r, err := a.call(ctx, req, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.Combined, nil
 }

@@ -72,10 +72,11 @@ const (
 	OngoingNone    = ""
 	OngoingCombine = "combination"
 	OngoingRevert  = "undo"
+	OngoingCopy    = "copy"
 )
 
 // Conflicts lists the conflicted files and says what is in progress
-// (OngoingCombine, OngoingRevert or OngoingNone).
+// (OngoingCombine, OngoingRevert, OngoingCopy or OngoingNone).
 func (a *App) Conflicts(ctx context.Context) (paths []string, ongoing string, err error) {
 	st, err := a.Status(ctx)
 	if err != nil {
@@ -91,6 +92,8 @@ func (a *App) Conflicts(ctx context.Context) (paths []string, ongoing string, er
 		ongoing = OngoingCombine
 	case st.Reverting != "":
 		ongoing = OngoingRevert
+	case st.Copying != "":
+		ongoing = OngoingCopy
 	}
 	return paths, ongoing, nil
 }

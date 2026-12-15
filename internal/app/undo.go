@@ -25,6 +25,8 @@ func busy(st *gitop.Status) error {
 		return inProgressProblem("A combination")
 	case st.Reverting != "":
 		return inProgressProblem("An undo (revert)")
+	case st.Copying != "":
+		return inProgressProblem("Copying a checkpoint")
 	}
 	return nil
 }
@@ -129,6 +131,12 @@ func (p *RevertPlan) NeedsParent() bool { return len(p.Commit.Parents) > 1 && p.
 // commit, parent chooses which side is kept (0 lists them, with
 // NeedsParent).
 func (a *App) PlanRevert(ctx context.Context, rev string, parent int) (*RevertPlan, error) {
+	return a.planApply(ctx, rev, parent, "Switch to the branch where the undo should be recorded first.")
+}
+
+// planApply reviews recording rev's changes, undone or repeated, on the
+// current branch.
+func (a *App) planApply(ctx context.Context, rev string, parent int, offBranch string) (*RevertPlan, error) {
 	if !gitop.ValidRev(rev) {
 		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%q is not a checkpoint.", rev)}
 	}
@@ -141,7 +149,7 @@ func (a *App) PlanRevert(ctx context.Context, rev string, parent int) (*RevertPl
 	}
 	if st.Branch == "" {
 		return nil, &Problem{Kind: ProblemInput, What: "You are looking at an old checkpoint, not a branch.",
-			Next: "Switch to the branch where the undo should be recorded first."}
+			Next: offBranch}
 	}
 	l, err := a.History(ctx, rev, 1)
 	if err != nil {
