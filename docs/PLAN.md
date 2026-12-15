@@ -79,8 +79,8 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 6.1 | Shared container backend: rootless detection, refuse rootful | done |
 | 6.2 | `docker run`/`podman run` argument builder (ro root, cap-drop ALL, no-new-privileges, limits, `--network none`, tmpfs, explicit mounts, `--rm`) | done |
 | 6.3 | Pinned image requirement (digest), runtime image Containerfile | done |
-| 6.4 | Same conformance suite against container backends | todo |
-| 6.R | Phase 6 review | todo |
+| 6.4 | Same conformance suite against container backends | done (Podman in CI; Docker UNVERIFIED) |
+| 6.R | Phase 6 review | done |
 
 ## Phase 7 — Hardening
 | ID | Task | Status |

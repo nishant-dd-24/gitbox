@@ -100,6 +100,22 @@ Review against SRS §6.5, §6.6:
 - §6.6: device flow with the code shown and the phone instruction, cancellation, expiry and denial handled, responses never logged. Deviations recorded: remote revocation is not possible for a public client (D-012, reported SKIPPED); "minimum permissions" depends on the app Nishant registers: a GitHub App with per-repository access and expiring tokens is recommended (D-011); the default `repo` scope applies only to an OAuth App and is account-wide.
 - Sign-in happens before the workspace lock is taken, so a busy workspace is refused only after signing in. Minor; noted for Phase 9 (failure handling).
 
+## Phase 6 — done (2026-12-15)
+Built: Docker and Podman backends driven through their CLIs (D-034). Rootless engines only, read from the engine; images pinned by digest and never pulled. `__init --control` connects to report, go-ahead and terminal sockets bound into the container; every connection is tied to the container by `SO_PEERCRED`, the container init's pid from `inspect` and the namespaces. Mount policy as strict as bwrap's plus what an OCI runtime adds. Limits read back from the host's cgroup files. `internal/nouserns` adds a seccomp filter that blocks user namespace creation, because Podman's default profile allows it. Container conformance tests and a CI job on rootless Podman 4.9.3 (ubuntu-24.04).
+
+Verified in CI on real rootless Podman 4.9.3:
+- `gitbox --check`: every Podman capability satisfied for strict and standard, including no-nested-userns (blocked by Gitbox's filter) and memory, swap, process and CPU limits applied by Podman and read back from the host.
+- Session lifecycle: the command runs, its exit code comes back, the workspace persists, no container is left.
+- Escape probes: 21 of 28 blocked; the other 7 are recorded container differences with reasons (read-only /sys and cgroupfs, the image's own /var and /home, the private /dev tmpfs, setuid binaries without capabilities, and pid 1 being the engine's init).
+- The first real runs found four differences from the written policy, all refused as designed (fail closed) and then fixed: Podman rejects `uid=`/`gid=` tmpfs options; Podman adds its own read-only tmpfs mounts (now turned off); the read-only `/sys/dev/block` mask and `/run/.containerenv`; nested user namespaces allowed.
+
+Verified in CI on a real host (bwrap backend): the memory and process limit tests pass under a delegated cgroup (systemd user scope). The memory test had a bug that would have made it fail on any host (it never allocated much); it now allocates 400 MB under a 64 MiB limit and the session is killed.
+
+UNVERIFIED:
+- Docker: no rootless Docker is available on the build host or in CI (the runner's Docker is rootful and is refused, as it should be). Docker-specific parts (uid 0 mapped to the user, the `/run` copy-up, the init path) are tested against fakes only.
+- Docker and Podman on hosts with a hybrid cgroup layout.
+- Known gap until Phase 9: a container started for a supervisor that is killed keeps running until the next Gitbox start removes it (D-034 k).
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|
@@ -109,7 +125,7 @@ Review against SRS §6.5, §6.6:
 | 4 | No host credentials | Verified (escape probes, credential search) |
 | 5 | No unrelated host processes | Verified |
 | 6 | Enforced network restrictions | Verified |
-| 7 | Mandatory resource limits active | Implemented, fail closed in strict; enforcement UNVERIFIED on this host (no cgroup v2 controllers) |
+| 7 | Mandatory resource limits active | Verified in CI (bwrap under a delegated cgroup; Podman limits read back from the host); fail closed in strict |
 | 8 | Repository writable and persistent | Verified |
 | 9 | GitHub device authentication works | Verified against a fake GitHub; real GitHub UNVERIFIED until a client ID exists (D-011) |
 | 10 | Raw credentials inaccessible to project processes | Verified |
@@ -119,4 +135,4 @@ Review against SRS §6.5, §6.6:
 | 14 | No managed child processes survive | Verified |
 | 15 | Failed security checks prevent execution | Verified |
 | 16 | No automatic fallback weakens security | Verified for strict (refuses); standard prints what is NOT ENFORCED |
-| 17 | Conformance suite passes | Passes on this host, with the two resource tests skipped as UNVERIFIED |
+| 17 | Conformance suite passes | Passes; in CI including the resource tests and rootless Podman |
