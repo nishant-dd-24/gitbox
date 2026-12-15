@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/app"
@@ -40,7 +44,7 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 		return code
 	}
 	defer done()
-	a := &app.App{Repo: opts.Repo, Runner: &sessionRunner{p: p}}
+	a := &app.App{Repo: opts.Repo, Runner: &sessionRunner{p: p}, Identity: hostIdentity()}
 	g := opts.Git
 	var err error
 	switch g.Action {
@@ -63,6 +67,8 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 		if b, err = a.Branches(ctx); err == nil {
 			showBranches(env.Stdout, b)
 		}
+	case "save":
+		return runSave(ctx, a, g, env)
 	case "diff":
 		var d *gitop.Diff
 		if d, err = a.Changes(ctx, g.Staged, g.Paths); err == nil {
@@ -246,3 +252,80 @@ func clip(s string, n int) string {
 
 // oneLine keeps a name from the repository on one line.
 func oneLine(s string) string { return textsafe.Line(s, 0) }
+
+// runSave is `gitbox git REPO save`: review, describe, confirm, save
+// (addendum §5.1).
+func runSave(ctx context.Context, a *app.App, g GitArgs, env Env) int {
+	plan, err := a.PlanCheckpoint(ctx, g.Paths)
+	if err != nil {
+		showProblem(env.Stderr, err)
+		return ExitFailure
+	}
+	w := env.Stdout
+	sayln(w, app.ExplainCheckpoint)
+	where := "not on a branch"
+	if plan.Branch != "" {
+		where = "on branch " + oneLine(plan.Branch)
+	}
+	sayf(w, "\nThe checkpoint will save %s (%s):\n", count(len(plan.Files), "file"), where)
+	for _, f := range plan.Files {
+		if f.Kind == gitop.KindRenamed {
+			sayf(w, "  %-22s %s -> %s\n", fileState(f), oneLine(f.Orig), oneLine(f.Path))
+		} else {
+			sayf(w, "  %-22s %s\n", fileState(f), oneLine(f.Path))
+		}
+	}
+	if plan.Diff != nil && len(plan.Diff.Files) > 0 {
+		sayln(w, "\nChanges to files Git already tracks:")
+		showDiff(w, plan.Diff, false)
+	}
+	in := bufio.NewReader(env.Stdin)
+	message := g.Message
+	if message == "" {
+		sayf(w, "\nDescribe the checkpoint [%s]: ", oneLine(plan.Suggestion))
+		line, err := in.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return ExitFailure
+		}
+		if message = strings.TrimSpace(line); message == "" {
+			message = plan.Suggestion
+		}
+	}
+	sayf(w, "Save this checkpoint as \"%s\"? [y/N] ", oneLine(message))
+	line, err := in.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return ExitFailure
+	}
+	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		sayln(env.Stderr, "gitbox: not saved; nothing was changed.")
+		return ExitFailure
+	}
+	saved, err := a.Checkpoint(ctx, plan, message)
+	if err != nil {
+		showProblem(env.Stderr, err)
+		return ExitFailure
+	}
+	sayf(w, "Saved checkpoint %s. It is on this computer only until you upload it.\n", short(saved.ID))
+	return ExitOK
+}
+
+// hostIdentity is the user's name and email from the host's global Git
+// configuration: the user's own file, never the workspace (D-022), read
+// with no repository in reach. Nil when either is unset or unusable.
+func hostIdentity() *gitop.Identity {
+	get := func(key string) string {
+		c := exec.Command("git", "config", "--global", "--get", key)
+		c.Dir = "/"
+		c.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1")
+		out, err := c.Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	id := &gitop.Identity{Name: get("user.name"), Email: get("user.email")}
+	if !id.Valid() {
+		return nil
+	}
+	return id
+}

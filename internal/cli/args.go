@@ -79,11 +79,14 @@ type Options struct {
 // GitArgs are the arguments of `gitbox git` (PLAN 13.2): read-only Git
 // operations on a workspace, each run in its own sandbox.
 type GitArgs struct {
-	Action string   // "status", "log", "branches" or "diff"
+	Action string   // "status", "log", "branches", "diff" or "save"
 	Rev    string   // log: where to start ("" is the current commit)
 	Limit  int      // log: how many commits (0 is 20)
 	Staged bool     // diff: what the next checkpoint would hold
-	Paths  []string // diff: the files to show
+	Paths  []string // diff: the files to show; save: the files to save
+	// Message is save's description (-m); without it the user is asked,
+	// with a suggestion.
+	Message string
 }
 
 // RecoverArgs are the arguments of `gitbox recover` (PLAN 9.12).
@@ -420,6 +423,10 @@ Commands:
   git OWNER/REPO|default diff [--staged] [-- PATH...]
                         the changes not yet in a checkpoint (or, --staged,
                         what the next checkpoint would hold)
+  git OWNER/REPO|default save [-m TEXT] [-- PATH...]
+                        review and save a checkpoint (commit) of the
+                        chosen files, or of every changed file; asks first,
+                        and takes a recovery snapshot before saving
                         git also takes --profile, --log-file and --config;
                         Git runs in a sandbox with no network
   --version             print version
@@ -464,6 +471,8 @@ func parseGit(args []string) (*Options, error) {
 			}
 		case name == "--log-file":
 			o.LogFile, err = value()
+		case name == "-m" || name == "--message":
+			g.Message, err = value()
 		case name == "--limit":
 			var v string
 			if v, err = value(); err == nil {
@@ -487,7 +496,7 @@ func parseGit(args []string) (*Options, error) {
 		}
 	}
 	if len(pos) < 2 {
-		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches or diff)")
+		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff or save)")
 	}
 	o.Repo, g.Action, pos = pos[0], pos[1], pos[2:]
 	if o.Repo == "default" {
@@ -505,12 +514,15 @@ func parseGit(args []string) (*Options, error) {
 		if len(pos) == 1 {
 			g.Rev = pos[0]
 		}
-	case "diff":
+	case "diff", "save":
 		if len(pos) > 0 {
-			return nil, usageErr("put the files to show after --: git %s diff -- PATH...", o.Repo)
+			return nil, usageErr("put the files after --: git %s %s -- PATH...", o.Repo, g.Action)
 		}
 	default:
-		return nil, usageErr("unknown git action %q (want status, log, branches or diff)", g.Action)
+		return nil, usageErr("unknown git action %q (want status, log, branches, diff or save)", g.Action)
+	}
+	if g.Message != "" && g.Action != "save" {
+		return nil, usageErr("-m only applies to git save")
 	}
 	if g.Limit != 0 && g.Action != "log" {
 		return nil, usageErr("--limit only applies to git log")
@@ -518,8 +530,8 @@ func parseGit(args []string) (*Options, error) {
 	if g.Staged && g.Action != "diff" {
 		return nil, usageErr("--staged only applies to git diff")
 	}
-	if len(g.Paths) > 0 && g.Action != "diff" {
-		return nil, usageErr("files only apply to git diff")
+	if len(g.Paths) > 0 && g.Action != "diff" && g.Action != "save" {
+		return nil, usageErr("files only apply to git diff and git save")
 	}
 	return o, nil
 }
