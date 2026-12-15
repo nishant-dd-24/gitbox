@@ -66,11 +66,12 @@ func Prepare(dir, remote string, stderr io.Writer) error {
 	if err != nil {
 		return errors.New("git is not installed in the sandbox")
 	}
-	run := func(args ...string) error {
+	runTo := func(out io.Writer, args ...string) error {
 		c := exec.Command(git, args...)
-		c.Dir, c.Stdin, c.Stdout, c.Stderr = dir, nil, stderr, stderr
+		c.Dir, c.Stdin, c.Stdout, c.Stderr = dir, nil, out, out
 		return c.Run()
 	}
+	run := func(args ...string) error { return runTo(stderr, args...) }
 	u, _ := url.Parse(remote)
 	switch plan {
 	case Clone:
@@ -79,7 +80,7 @@ func Prepare(dir, remote string, stderr io.Writer) error {
 			return fmt.Errorf("clone failed: %w", err)
 		}
 	case SetOrigin:
-		if run("remote", "get-url", "origin") == nil {
+		if runTo(io.Discard, "remote", "get-url", "origin") == nil {
 			err = run("remote", "set-url", "origin", remote)
 		} else {
 			err = run("remote", "add", "origin", remote)
