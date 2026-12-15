@@ -98,6 +98,56 @@ func TestGitOpInSandbox(t *testing.T) {
 	}
 }
 
+// PLAN 13.9 (D-059): rearranging runs git rebase in the sandbox, with
+// the steps handed to Git through its sequence editor, and keeps the
+// branch as it was.
+func TestGitOpRearrangeInSandbox(t *testing.T) {
+	p, msgs, _ := sessionParams(t, "octo/arrange")
+	p.SignIn = nil
+	mgr, _ := workspace.NewManager(p.Config.WorkspaceRoot)
+	os.MkdirAll(mgr.StateDir, 0o700)
+	ws := filepath.Join(mgr.Root, "arrange")
+	os.MkdirAll(ws, 0o700)
+	git := func(args ...string) string {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-C", ws, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "first")
+	base := git("rev-parse", "HEAD")
+	var ids []string
+	for _, name := range []string{"a", "b", "c"} {
+		os.WriteFile(filepath.Join(ws, name+".txt"), []byte(name+"\n"), 0o644)
+		git("add", name+".txt")
+		git("commit", "-q", "-m", "Add "+name)
+		ids = append(ids, git("rev-parse", "HEAD"))
+	}
+	req := gitop.Request{Version: gitop.Version, Op: gitop.OpRebase, Rev: base,
+		Identity: &gitop.Identity{Name: "t", Email: "t@example.com"},
+		Steps: []gitop.Step{{Action: gitop.StepPick, ID: ids[2]}, {Action: gitop.StepPick, ID: ids[0]}, {Action: gitop.StepFixup, ID: ids[1]}}}
+	b, _ := json.Marshal(req)
+	var out []byte
+	p.GitOp = &session.GitOp{Name: "rebase", Request: b, Write: true, Result: &out}
+	if code, err := session.Run(context.Background(), p); err != nil || code != 0 {
+		t.Fatalf("code %d err %v\n%s", code, err, msgs)
+	}
+	r, err := gitop.ParseResult(&req, out)
+	if err != nil || r.Combined.New == "" || r.Combined.Old != ids[2] {
+		t.Fatalf("rebase: %+v %v\n%s", r, err, msgs)
+	}
+	if got := git("log", "--format=%s", base+"..HEAD"); got != "Add a\nAdd c" {
+		t.Fatalf("after: %q", got)
+	}
+	if git("rev-parse", gitop.RewrittenRef("main", ids[2])) != ids[2] {
+		t.Fatal("the branch as it was is not kept")
+	}
+}
+
 // PLAN 13.4 (D-054): a network operation signs in and reaches GitHub only
 // through the session's broker: an upload is never forced, the broker's
 // push policy still holds, and getting the latest only fast-forwards.
