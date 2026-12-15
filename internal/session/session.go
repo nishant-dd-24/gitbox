@@ -401,7 +401,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		log.Infof("debugging allowed: ptrace and process_vm_readv/writev reach the kernel")
 		fmt.Fprintln(p.Stderr, "gitbox: debugging is allowed in this session: debuggers can attach to its processes (--allow-debugging).")
 	}
-	installScriptsNotice(p, log)
+	if p.GitOp == nil {
+		installScriptsNotice(p, log)
+	}
 	if cg != nil {
 		launch.Cgroup = cg.Dir()
 	}

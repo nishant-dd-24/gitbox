@@ -1,0 +1,248 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/app"
+	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/gitop"
+	"github.com/nishant-dd-24/gitbox/internal/session"
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
+)
+
+// sessionRunner runs each Git operation as its own session (D-053).
+type sessionRunner struct {
+	p *session.Params
+}
+
+func (r *sessionRunner) RunGit(ctx context.Context, name string, req []byte, write bool) ([]byte, error) {
+	var out []byte
+	p := *r.p
+	p.GitOp = &session.GitOp{Name: name, Request: req, Write: write, Result: &out}
+	code, err := session.Run(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("the Git helper exited with status %d", code)
+	}
+	return out, nil
+}
+
+// runGit implements `gitbox git` (PLAN 13.2).
+func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int {
+	p, done, code := prepareSession(ctx, opts, cfg, env)
+	if p == nil {
+		return code
+	}
+	defer done()
+	a := &app.App{Repo: opts.Repo, Runner: &sessionRunner{p: p}}
+	g := opts.Git
+	var err error
+	switch g.Action {
+	case "status":
+		var s *gitop.Status
+		if s, err = a.Status(ctx); err == nil {
+			showStatus(env.Stdout, s)
+		}
+	case "log":
+		limit := g.Limit
+		if limit == 0 {
+			limit = 20
+		}
+		var l *gitop.Log
+		if l, err = a.History(ctx, g.Rev, limit); err == nil {
+			showLog(env.Stdout, l)
+		}
+	case "branches":
+		var b *gitop.Branches
+		if b, err = a.Branches(ctx); err == nil {
+			showBranches(env.Stdout, b)
+		}
+	case "diff":
+		var d *gitop.Diff
+		if d, err = a.Changes(ctx, g.Staged, g.Paths); err == nil {
+			showDiff(env.Stdout, d, g.Staged)
+		}
+	}
+	if err != nil {
+		showProblem(env.Stderr, err)
+		return ExitFailure
+	}
+	return ExitOK
+}
+
+func showProblem(w io.Writer, err error) {
+	var p *app.Problem
+	if !errors.As(err, &p) {
+		sayf(w, "gitbox: %v\n", err)
+		return
+	}
+	sayf(w, "gitbox: %s\n", p.What)
+	for _, s := range []string{p.Safe, p.Next} {
+		if s != "" {
+			sayf(w, "  %s\n", s)
+		}
+	}
+	if p.Details != "" {
+		sayf(w, "  details: %s\n", oneLine(p.Details))
+	}
+}
+
+func showStatus(w io.Writer, s *gitop.Status) {
+	switch {
+	case s.Branch == "":
+		sayf(w, "Not on a branch (at checkpoint %s).\n", short(s.Head))
+	case s.Head == "":
+		sayf(w, "On branch %s, with no checkpoint yet.\n", oneLine(s.Branch))
+	default:
+		sayf(w, "On branch %s.\n", oneLine(s.Branch))
+	}
+	if s.Upstream != "" {
+		sayf(w, "Uploads go to %s: %s.\n", oneLine(s.Upstream), aheadBehind(s.Ahead, s.Behind))
+	}
+	if len(s.Files) == 0 {
+		sayln(w, "No changes since the last checkpoint.")
+		return
+	}
+	sayf(w, "Changed files (%d):\n", len(s.Files))
+	for _, f := range s.Files {
+		if f.Kind == gitop.KindRenamed {
+			sayf(w, "  %-22s %s -> %s\n", fileState(f), oneLine(f.Orig), oneLine(f.Path))
+		} else {
+			sayf(w, "  %-22s %s\n", fileState(f), oneLine(f.Path))
+		}
+	}
+}
+
+func fileState(f gitop.File) string {
+	switch f.Kind {
+	case gitop.KindConflict:
+		return "conflict"
+	case gitop.KindUntracked:
+		return "new, not tracked"
+	}
+	words := map[string]string{"M": "modified", "A": "added", "D": "deleted", "T": "type changed", "R": "renamed", "C": "copied"}
+	if f.Index != "." && f.Worktree != "." {
+		return words[f.Worktree] + ", partly staged"
+	}
+	if f.Index != "." {
+		return words[f.Index] + ", staged"
+	}
+	return words[f.Worktree]
+}
+
+func showLog(w io.Writer, l *gitop.Log) {
+	if len(l.Commits) == 0 {
+		sayln(w, "No checkpoints yet.")
+		return
+	}
+	for _, c := range l.Commits {
+		merge := ""
+		if len(c.Parents) > 1 {
+			merge = " (combines two versions)"
+		}
+		sayf(w, "%s  %s  %-16s %s%s\n", short(c.ID), time.Unix(c.When, 0).UTC().Format("2006-01-02"),
+			oneLine(clip(c.Author, 16)), oneLine(c.Subject), merge)
+	}
+	if l.More {
+		sayln(w, "(older checkpoints not shown; use --limit)")
+	}
+}
+
+func showBranches(w io.Writer, b *gitop.Branches) {
+	var local, remote []gitop.Branch
+	for _, br := range b.Branches {
+		if br.Remote {
+			remote = append(remote, br)
+		} else {
+			local = append(local, br)
+		}
+	}
+	sayf(w, "Branches on this computer (%d):\n", len(local))
+	for _, br := range local {
+		mark := " "
+		if br.Current {
+			mark = "*"
+		}
+		track := ""
+		switch {
+		case br.Gone:
+			track = fmt.Sprintf("  (was uploaded to %s, which is gone)", oneLine(br.Upstream))
+		case br.Upstream != "":
+			track = fmt.Sprintf("  -> %s: %s", oneLine(br.Upstream), aheadBehind(br.Ahead, br.Behind))
+		}
+		sayf(w, "%s %s  %s%s\n", mark, oneLine(br.Name), short(br.Head), track)
+	}
+	if len(remote) > 0 {
+		sayf(w, "Branches on GitHub, as last fetched (%d):\n", len(remote))
+		for _, br := range remote {
+			sayf(w, "  %s  %s\n", oneLine(br.Name), short(br.Head))
+		}
+	}
+}
+
+func showDiff(w io.Writer, d *gitop.Diff, staged bool) {
+	if len(d.Files) == 0 {
+		if staged {
+			sayln(w, "Nothing is staged for the next checkpoint.")
+		} else {
+			sayln(w, "No changes to tracked files since the last checkpoint.")
+		}
+		return
+	}
+	for _, f := range d.Files {
+		if f.Binary {
+			sayf(w, "  binary     %s\n", oneLine(f.Path))
+		} else {
+			sayf(w, "  +%-4d -%-4d %s\n", f.Added, f.Deleted, oneLine(f.Path))
+		}
+	}
+	sayln(w)
+	sayf(w, "%s", d.Patch)
+	if d.Truncated {
+		sayf(w, "\n(the changes are longer than %d MiB; the rest is not shown)\n", gitop.MaxPatchBytes>>20)
+	}
+}
+
+// aheadBehind is the upload state of a branch, as last fetched.
+func aheadBehind(ahead, behind int) string {
+	switch {
+	case ahead == 0 && behind == 0:
+		return "up to date, as last fetched"
+	case behind == 0:
+		return count(ahead, "checkpoint") + " not uploaded"
+	case ahead == 0:
+		return count(behind, "checkpoint") + " to get"
+	}
+	return count(ahead, "checkpoint") + " not uploaded, " + count(behind, "checkpoint") + " to get"
+}
+
+func short(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+func count(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+func clip(s string, n int) string {
+	r := []rune(s)
+	if len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+// oneLine keeps a name from the repository on one line.
+func oneLine(s string) string { return textsafe.Line(s, 0) }

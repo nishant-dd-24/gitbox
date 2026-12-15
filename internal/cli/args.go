@@ -4,6 +4,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -21,6 +22,7 @@ const (
 	CmdAppArmorProfile
 	CmdRecover
 	CmdList
+	CmdGit
 )
 
 func (c Command) String() string {
@@ -45,6 +47,8 @@ func (c Command) String() string {
 		return "recover"
 	case CmdList:
 		return "list"
+	case CmdGit:
+		return "git"
 	}
 	return "unknown"
 }
@@ -68,6 +72,18 @@ type Options struct {
 	Raw            []string // the arguments as given, for re-execution
 	// Recover holds `gitbox recover`'s arguments.
 	Recover RecoverArgs
+	// Git holds `gitbox git`'s arguments.
+	Git GitArgs
+}
+
+// GitArgs are the arguments of `gitbox git` (PLAN 13.2): read-only Git
+// operations on a workspace, each run in its own sandbox.
+type GitArgs struct {
+	Action string   // "status", "log", "branches" or "diff"
+	Rev    string   // log: where to start ("" is the current commit)
+	Limit  int      // log: how many commits (0 is 20)
+	Staged bool     // diff: what the next checkpoint would hold
+	Paths  []string // diff: the files to show
 }
 
 // RecoverArgs are the arguments of `gitbox recover` (PLAN 9.12).
@@ -93,6 +109,9 @@ func usageErr(format string, args ...any) error {
 func Parse(args []string) (*Options, error) {
 	if len(args) > 0 && args[0] == "recover" {
 		return parseRecover(args[1:])
+	}
+	if len(args) > 0 && args[0] == "git" {
+		return parseGit(args[1:])
 	}
 	o := &Options{Command: CmdRun}
 	cmdSet := ""
@@ -392,9 +411,115 @@ Commands:
   recover upload ID [--profile P] [--log-file F]
                         after review, push a snapshot to a new branch
                         gitbox/recovery/SESSION/ID (sensitive files stay out)
+  git OWNER/REPO|default status
+                        changed files, the branch and what is not uploaded
+  git OWNER/REPO|default log [REV] [--limit N]
+                        the latest checkpoints (commits), newest first
+  git OWNER/REPO|default branches
+                        local and remote branches
+  git OWNER/REPO|default diff [--staged] [-- PATH...]
+                        the changes not yet in a checkpoint (or, --staged,
+                        what the next checkpoint would hold)
+                        git also takes --profile, --log-file and --config;
+                        Git runs in a sandbox with no network
   --version             print version
   -h, --help            this help
 
 With no OWNER/REPO, the "default" workspace is used. Closing the terminal
 or exiting the shell destroys the session; the workspace is kept.
 `
+
+// parseGit parses `gitbox git OWNER/REPO|default ACTION [ARGS] [OPTIONS]`.
+func parseGit(args []string) (*Options, error) {
+	o := &Options{Command: CmdGit}
+	g := &o.Git
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			g.Paths = append([]string{}, args[i+1:]...)
+			break
+		}
+		name, val, hasVal := strings.Cut(a, "=")
+		value := func() (string, error) {
+			if hasVal {
+				if val == "" {
+					return "", usageErr("%s needs a value", name)
+				}
+				return val, nil
+			}
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return "", usageErr("%s needs a value", name)
+			}
+			i++
+			return args[i], nil
+		}
+		var err error
+		switch {
+		case name == "--config":
+			o.ConfigPath, err = value()
+		case name == "--profile":
+			if o.Profile, err = value(); err == nil && o.Profile != "strict" && o.Profile != "standard" {
+				err = usageErr("unknown profile %q (want strict or standard)", o.Profile)
+			}
+		case name == "--log-file":
+			o.LogFile, err = value()
+		case name == "--limit":
+			var v string
+			if v, err = value(); err == nil {
+				if n, cerr := strconv.Atoi(v); cerr != nil || n < 1 || n > 500 {
+					err = usageErr("--limit must be a number from 1 to 500")
+				} else {
+					g.Limit = n
+				}
+			}
+		case a == "--staged":
+			g.Staged = true
+		case a == "-v" || a == "--verbose":
+			o.Verbose = true
+		case strings.HasPrefix(a, "-"):
+			err = usageErr("unknown option %q for git", a)
+		default:
+			pos = append(pos, a)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(pos) < 2 {
+		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches or diff)")
+	}
+	o.Repo, g.Action, pos = pos[0], pos[1], pos[2:]
+	if o.Repo == "default" {
+		o.Repo = ""
+	}
+	switch g.Action {
+	case "status", "branches":
+		if len(pos) > 0 {
+			return nil, usageErr("git %s takes no arguments", g.Action)
+		}
+	case "log":
+		if len(pos) > 1 {
+			return nil, usageErr("git log takes at most one revision")
+		}
+		if len(pos) == 1 {
+			g.Rev = pos[0]
+		}
+	case "diff":
+		if len(pos) > 0 {
+			return nil, usageErr("put the files to show after --: git %s diff -- PATH...", o.Repo)
+		}
+	default:
+		return nil, usageErr("unknown git action %q (want status, log, branches or diff)", g.Action)
+	}
+	if g.Limit != 0 && g.Action != "log" {
+		return nil, usageErr("--limit only applies to git log")
+	}
+	if g.Staged && g.Action != "diff" {
+		return nil, usageErr("--staged only applies to git diff")
+	}
+	if len(g.Paths) > 0 && g.Action != "diff" {
+		return nil, usageErr("files only apply to git diff")
+	}
+	return o, nil
+}

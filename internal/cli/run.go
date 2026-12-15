@@ -78,6 +78,8 @@ func Main(args []string, env Env) int {
 		return runRecover(opts, cfg, env)
 	case CmdList:
 		return runList(cfg, env)
+	case CmdGit:
+		return runGit(context.Background(), opts, cfg, env)
 	case CmdDestroy:
 		return runDestroy(opts, cfg, env)
 	}
