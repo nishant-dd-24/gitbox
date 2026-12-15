@@ -45,7 +45,8 @@ type snapshotter struct {
 	workspace string // host path
 	repo      string // OWNER/REPO or "default", recorded in manifests
 	session   string
-	runDir    string // the session's runtime directory
+	runDir    string            // the session's runtime directory
+	journal   *recovery.Journal // nil without one
 	log       *logx.Logger
 	// template is the session's launch; each lister run copies it.
 	template backend.Launch
@@ -85,6 +86,11 @@ func (s *snapshotter) take(ctx context.Context, reason, consistency string) (*re
 		return nil, err
 	}
 	s.last = digest
+	if s.journal != nil {
+		if err := s.journal.Append(recovery.Record{Type: recovery.JournalSnapshot, Snapshot: m.ID}); err != nil {
+			s.log.Errorf("session journal: %v", err)
+		}
+	}
 	return m, nil
 }
 
@@ -252,10 +258,29 @@ func (s *snapshotter) periodic(ctx context.Context, every time.Duration) func() 
 	}
 }
 
+// openJournal starts the session's journal (PLAN 9.10). Without one the
+// session still runs, but if it is interrupted the next start cannot
+// tell; the user is told.
+func openJournal(p Params, stateDir, id string, wid workspace.ID, log *logx.Logger) *recovery.Journal {
+	j, err := recovery.OpenJournal(stateDir, id)
+	if err == nil {
+		err = j.Append(recovery.Record{Type: recovery.JournalStart, Repo: wid.String(), BootID: bootID(), PID: os.Getpid()})
+		if err != nil {
+			j.Discard()
+		}
+	}
+	if err != nil {
+		log.Errorf("session journal: %v", err)
+		fmt.Fprintf(p.Stderr, "gitbox: if this session is interrupted, the next start will not notice it: %s\n", textsafe.Line(err.Error(), 300))
+		return nil
+	}
+	return j
+}
+
 // newSnapshotter opens the workspace's recovery store. Without one the
 // session still runs: its work stays in the workspace, and the user is
 // told that no recovery copies will be kept.
-func newSnapshotter(p Params, stateDir string, wid workspace.ID, wsPath, id, runDir string, cg *cgroup.Session, log *logx.Logger) *snapshotter {
+func newSnapshotter(p Params, stateDir string, wid workspace.ID, wsPath, id, runDir string, cg *cgroup.Session, j *recovery.Journal, log *logx.Logger) *snapshotter {
 	store, err := recovery.Open(stateDir, wid.Repo)
 	if err != nil {
 		log.Errorf("recovery store: %v", err)
@@ -264,7 +289,7 @@ func newSnapshotter(p Params, stateDir string, wid workspace.ID, wsPath, id, run
 	}
 	return &snapshotter{
 		backend: p.Backend, cg: cg, store: store, workspace: wsPath,
-		repo: wid.String(), session: id, runDir: runDir, log: log,
+		repo: wid.String(), session: id, runDir: runDir, journal: j, log: log,
 	}
 }
 

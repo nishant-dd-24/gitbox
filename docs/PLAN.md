@@ -119,7 +119,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 9.7 | Snapshots at session end, normal and unexpected, after the sandbox is terminated (was 12.4) | done for every end the supervisor survives; a killed supervisor is 9.10–9.11 |
 | 9.8 | Periodic snapshots, skipped when unchanged, crash and power-loss safe (was 12.5) | done |
 | 9.9 | Tests: each failure case (normal exit, terminal closure, sandbox crash, supervisor killed, power loss, failed upload) (was 12.8) | todo |
-| 9.10 | Append-only session journal | todo |
+| 9.10 | Append-only session journal | done (flock liveness, CRC-checked records, fsync per append; SIGKILL of the supervisor leaves an interrupted journal, integration-tested) |
 | 9.11 | Reconciliation of interrupted sessions on the next start | todo |
 | 9.12 | `gitbox recover` with list, show, restore and discard | todo |
 

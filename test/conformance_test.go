@@ -18,6 +18,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
+	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/session"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
@@ -134,6 +135,14 @@ func TestSupervisorSIGKILLTakesSandboxDown(t *testing.T) {
 	}
 	if len(left) != 1 {
 		t.Fatalf("expected the dead session's runtime directory, found %v", left)
+	}
+	// PLAN 9.10: the journal shows the session as interrupted, in this
+	// boot.
+	got, err := recovery.ScanJournals(m.StateDir)
+	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil || len(got) != 1 || got[0].Session != left[0] || got[0].Repo != "octo/crash" ||
+		!got[0].SameBoot(strings.TrimSpace(string(boot))) || got[0].Dirty || got[0].Torn {
+		t.Fatalf("interrupted session not found in the journal: %+v %v", got, err)
 	}
 	out, err := exec.Command(e.self, "--cleanup").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "removed stale session "+left[0]) {

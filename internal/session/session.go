@@ -26,6 +26,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/gitprep"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
 	"github.com/nishant-dd-24/gitbox/internal/profile"
+	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxfs"
 	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
@@ -169,6 +170,18 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, err
 	}
 	cleanup.add("release workspace lock", func() error { release(); return nil })
+	// The journal is ended last, before the lock is released, so its end
+	// record says whether every other step finished (PLAN 9.10).
+	journal := openJournal(p, mgr.StateDir, id, wid, log)
+	if journal != nil {
+		cleanup.add("end session journal", func() error {
+			outcome := recovery.EndClean
+			if cleanup.failed > 0 {
+				outcome = recovery.EndDirty
+			}
+			return journal.End(outcome)
+		})
+	}
 	var tok *auth.Token
 	if wid.IsDefault() {
 		_ = m.To(Authenticating, "skipped: default workspace has no repository")
@@ -283,7 +296,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	// Added before the terminal and the sandbox, so it runs after both
 	// are gone and before the cgroup, the runtime directory and the
 	// workspace lock are released (cleanup runs last added first).
-	snap := newSnapshotter(p, mgr.StateDir, wid, ws.Path, id, rt.Path, cg, log)
+	snap := newSnapshotter(p, mgr.StateDir, wid, ws.Path, id, rt.Path, cg, journal, log)
 	var started atomic.Bool
 	if snap != nil {
 		cleanup.addWithin("save recovery snapshot", snapshotStepTimeout, snapshotAtEnd(snap, started.Load, p.Stderr))
@@ -437,6 +450,9 @@ type steps struct {
 	// Zero values select the cleanup* constants; tests set them.
 	tries                  int
 	pause, timeout, budget time.Duration
+	// failed counts the steps that have failed or timed out so far in
+	// run; a later step can read it.
+	failed int
 }
 
 type step struct {
@@ -536,6 +552,7 @@ func (s *steps) run() ([]stepResult, error) {
 		default:
 			s.log.Errorf("cleanup: %s: %s after %d tries: %v", st.name, r.state, r.tries, r.err)
 			errs = append(errs, fmt.Errorf("%s: %w", st.name, r.err))
+			s.failed++
 		}
 		out = append(out, r)
 	}

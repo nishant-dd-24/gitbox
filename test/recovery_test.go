@@ -5,6 +5,7 @@ package test
 import (
 	"context"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,11 @@ mkdir -p src && echo 'package x' > src/x.go
 	}
 	if !strings.Contains(msgs.String(), "CLEANING -> DESTROYED (cleanup verified)") {
 		t.Errorf("cleanup not verified:\n%s", msgs)
+	}
+	// A session that ended cleanly leaves no journal (PLAN 9.10).
+	wm, _ := workspace.NewManager(p.Config.WorkspaceRoot)
+	if ents, err := os.ReadDir(recovery.JournalDir(wm.StateDir)); err != nil || len(ents) != 0 {
+		t.Fatalf("journals left: %v %v", ents, err)
 	}
 }
 
