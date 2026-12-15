@@ -22,6 +22,13 @@ it works and what it does not protect against.
 
 With no repository, `gitbox` opens an empty default workspace.
 
+Gitbox has three experience levels: beginner, advanced and expert. Run
+`gitbox level` to see what each shows and pick one; until you do,
+beginner is used. You can change it any time, for example
+`gitbox level advanced`. The level only changes what Gitbox shows and how
+much it explains. The sandbox, the checks and every question Gitbox asks
+before changing something are the same at every level.
+
 ## Signing in
 
 Public repositories need no sign-in to clone and fetch. To push, or to
@@ -80,7 +87,10 @@ refused while a session uses it, and its recovery snapshots are kept.
 it ends and every 5 minutes while it runs, outside the sandbox. That
 covers a closed terminal, a crash, a killed process and a push GitHub
 refused. If a session was interrupted, the next one for that repository
-says so and names the snapshot.
+says so and names the snapshot. The interval is `recovery.snapshot_interval`
+in the configuration. Setting `recovery.enabled` to false keeps no copies,
+and then Gitbox refuses Git changes, because each one takes a snapshot
+first.
 
 ```sh
 gitbox recover                    # snapshots, newest first, and interrupted sessions

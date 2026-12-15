@@ -206,9 +206,15 @@ never accepted here):
   "network": { "allow": ["proxy.golang.org", "*.npmjs.org"], "upstream_proxy": "" },
   "auth": { "client_id": "" },
   "toolchain": { "extra_ro_paths": ["/opt/go"] },
-  "container": { "image": "" }
+  "container": { "image": "" },
+  "ui": { "experience": "beginner", "interface": "auto", "explanations": true },
+  "recovery": { "enabled": true, "snapshot_interval": "5m" }
 }
 ```
+
+`gitbox level` shows the experience level and changes it. The level
+decides what Gitbox shows and how it explains it, never what the sandbox
+allows or what needs your yes.
 
 Behind a company or lab proxy, set `network.upstream_proxy` to
 `http://host:port`. Gitbox ignores `HTTPS_PROXY` and the other proxy

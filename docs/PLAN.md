@@ -167,7 +167,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 ## Phase 14 — Experience levels, explanations, activity history (addendum §2, §3, §8, §9, §11; D-024, D-025)
 | ID | Task | Status |
 |----|------|--------|
-| 14.1 | `ui`, `git`, `recovery` config sections with validation; setup-time level choice, changeable later | todo |
+| 14.1 | `ui`, `git`, `recovery` config sections with validation; setup-time level choice, changeable later (D-060) | done |
 | 14.2 | Operation availability matrix (addendum 7.1); disclosure per screen ("More options", remembered) and a command palette; levels set defaults only (D-048) | todo |
 | 14.3 | Plain-language explanations with optional technical details | todo |
 | 14.4 | Activity history (persistent, local; reversible flag never overstated) | todo |
