@@ -27,6 +27,8 @@ func busy(st *gitop.Status) error {
 		return inProgressProblem("An undo (revert)")
 	case st.Copying != "":
 		return inProgressProblem("Copying a checkpoint")
+	case st.Rearranging != "":
+		return inProgressProblem("Rearranging checkpoints")
 	}
 	return nil
 }

@@ -134,3 +134,128 @@ func (a *App) Copy(ctx context.Context, p *CopyPlan) (*gitop.Combined, error) {
 	}
 	return r.Combined, nil
 }
+
+// ExplainRearrange is the plain description of rearranging (rebase).
+const ExplainRearrange = "Rearranging changes the order of this branch's recent checkpoints, leaves some out, or folds one into the one before it. Git records them again as new checkpoints; Gitbox keeps the branch as it was, so nothing is lost."
+
+// MaxRearrange is how many checkpoints one rearrangement covers.
+const MaxRearrange = 100
+
+// RearrangePlan is what rearranging the checkpoints after Base would
+// work on: Commits, oldest first.
+type RearrangePlan struct {
+	Branch   string
+	Base     gitop.Commit
+	Commits  []gitop.Commit
+	OnGitHub bool // some of them are on GitHub (as last checked)
+}
+
+// PlanRearrange reviews rearranging the checkpoints after base on the
+// current branch.
+func (a *App) PlanRearrange(ctx context.Context, base string) (*RearrangePlan, error) {
+	if !gitop.ValidRev(base) {
+		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%q is not a branch or checkpoint.", base)}
+	}
+	st, err := a.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := busy(st); err != nil {
+		return nil, err
+	}
+	if st.Branch == "" || st.Head == "" {
+		return nil, &Problem{Kind: ProblemInput, What: "You are not on a branch with checkpoints.",
+			Next: "Switch to the branch to rearrange first."}
+	}
+	l, err := a.History(ctx, base, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(l.Commits) != 1 {
+		return nil, &Problem{Kind: ProblemInput, What: "There is no checkpoint with that name."}
+	}
+	p := &RearrangePlan{Branch: st.Branch, Base: l.Commits[0]}
+	// The base must be an earlier checkpoint of this branch.
+	if extra, err := a.call(ctx, gitop.Request{Op: gitop.OpLog, Rev: p.Base.ID, Since: st.Head, Limit: 1}, false); err != nil {
+		return nil, err
+	} else if len(extra.Log.Commits) > 0 || p.Base.ID == st.Head {
+		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%s is not an earlier checkpoint of %s.", shortID(p.Base.ID), st.Branch),
+			Next: "Choose a checkpoint from this branch's history; the ones after it are rearranged."}
+	}
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpLog, Rev: st.Head, Since: p.Base.ID, Limit: MaxRearrange}, false)
+	if err != nil {
+		return nil, err
+	}
+	if r.Log.More {
+		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("More than %d checkpoints come after that one.", MaxRearrange),
+			Next: "Choose a later starting point."}
+	}
+	for i := len(r.Log.Commits) - 1; i >= 0; i-- {
+		c := r.Log.Commits[i]
+		if len(c.Parents) > 1 {
+			return nil, &Problem{Kind: ProblemInput, What: "A checkpoint that combined lines of work is among these, and Gitbox does not rearrange those.",
+				Next: "Choose a later starting point, after the combination."}
+		}
+		p.Commits = append(p.Commits, c)
+	}
+	for _, c := range p.Commits {
+		on, err := a.uploaded(ctx, st, c.ID)
+		if err != nil {
+			return nil, err
+		}
+		if on {
+			p.OnGitHub = true
+			break
+		}
+	}
+	return p, nil
+}
+
+// Rearrange records the checkpoints again as steps say: one step for
+// each of the plan's checkpoints, in the order wanted. Conflicts stop it
+// as they stop a combination; it is then finished or aborted.
+func (a *App) Rearrange(ctx context.Context, p *RearrangePlan, steps []gitop.Step) (*gitop.Combined, error) {
+	in := map[string]bool{}
+	for _, c := range p.Commits {
+		in[c.ID] = true
+	}
+	seen := map[string]bool{}
+	kept := false
+	for _, s := range steps {
+		if !in[s.ID] || seen[s.ID] {
+			return nil, &Problem{Kind: ProblemInput, What: "Name each checkpoint after the starting point once."}
+		}
+		seen[s.ID] = true
+		switch s.Action {
+		case gitop.StepPick:
+			kept = true
+		case gitop.StepDrop:
+		case gitop.StepSquash, gitop.StepFixup:
+			if !kept {
+				return nil, &Problem{Kind: ProblemInput, What: "A checkpoint can only be folded into one that is kept before it."}
+			}
+		default:
+			return nil, &Problem{Kind: ProblemInput, What: "Each checkpoint is kept, left out, or folded into the one before."}
+		}
+	}
+	if len(seen) != len(p.Commits) {
+		return nil, &Problem{Kind: ProblemInput, What: "Name each checkpoint after the starting point once."}
+	}
+	req := gitop.Request{Op: gitop.OpRebase, Rev: p.Base.ID, Steps: steps}
+	if a.Identity != nil && a.Identity.Valid() {
+		req.Identity = a.Identity
+	}
+	r, err := a.call(ctx, req, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.Combined, nil
+}
+
+// shortID is the first 12 characters of a commit id, as Gitbox shows it.
+func shortID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}

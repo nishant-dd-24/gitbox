@@ -832,3 +832,74 @@ func TestJourneyCopy(t *testing.T) {
 		t.Fatalf("finished copy: %q", got)
 	}
 }
+
+func TestJourneyRearrange(t *testing.T) {
+	a, l := project(t)
+	ctx := context.Background()
+	a.Identity = &gitop.Identity{Name: "Ada", Email: "ada@example.com"}
+	rev := func(r string) string { return strings.TrimSpace(gitOut(t, l.dir, "rev-parse", r)) }
+	base := rev("HEAD")
+	commitFile(t, l.dir, "b.txt", "1\n", "Add b")
+	c1 := rev("HEAD")
+	commitFile(t, l.dir, "c.txt", "c\n", "Add c")
+	c2 := rev("HEAD")
+	commitFile(t, l.dir, "b.txt", "2\n", "Change b")
+	c3 := rev("HEAD")
+
+	if _, err := a.PlanRearrange(ctx, c3); problemKind(t, err) != ProblemInput {
+		t.Fatalf("rearrange after the last checkpoint: %v", err)
+	}
+	p, err := a.PlanRearrange(ctx, base)
+	if err != nil || p.Branch != "main" || len(p.Commits) != 3 || p.Commits[0].ID != c1 || p.Commits[2].ID != c3 || p.OnGitHub {
+		t.Fatalf("plan: %+v %v", p, err)
+	}
+	if _, err := a.Rearrange(ctx, p, []gitop.Step{{Action: gitop.StepPick, ID: c1}}); problemKind(t, err) != ProblemInput {
+		t.Fatalf("steps leaving one out: %v", err)
+	}
+	same := []gitop.Step{{Action: gitop.StepPick, ID: c1}, {Action: gitop.StepPick, ID: c2}, {Action: gitop.StepPick, ID: c3}}
+	if _, err := a.Rearrange(ctx, p, same); problemKind(t, err) != ProblemInput {
+		t.Fatalf("same order: %v", err)
+	}
+
+	// Moving "Change b" before "Add b" conflicts; settle and finish.
+	c, err := a.Rearrange(ctx, p, []gitop.Step{{Action: gitop.StepPick, ID: c2}, {Action: gitop.StepPick, ID: c3}, {Action: gitop.StepFixup, ID: c1}})
+	if err != nil || len(c.Conflicts) != 1 {
+		t.Fatalf("rearrange with a conflict: %+v %v", c, err)
+	}
+	if _, ongoing, err := a.Conflicts(ctx); err != nil || ongoing != OngoingRearrange {
+		t.Fatalf("ongoing: %q %v", ongoing, err)
+	}
+	if _, err := a.PlanRearrange(ctx, base); problemKind(t, err) != ProblemConflict {
+		t.Fatalf("rearrange while rearranging: %v", err)
+	}
+	if _, err := a.Resolve(ctx, []string{"b.txt"}, gitop.TakeTheirs); err != nil {
+		t.Fatal(err)
+	}
+	_, err = a.FinishCombine(ctx)
+	if problemKind(t, err) != ProblemConflict {
+		t.Fatalf("finish into the next conflict: %v", err)
+	}
+	if _, err := a.Resolve(ctx, []string{"b.txt"}, gitop.TakeOurs); err != nil {
+		t.Fatal(err)
+	}
+	s, err := a.FinishCombine(ctx)
+	if err != nil || s.Branch != "main" {
+		t.Fatalf("finish: %+v %v", s, err)
+	}
+	if got := gitOut(t, l.dir, "log", "--format=%s", base+"..HEAD"); strings.TrimSpace(got) != "Change b\nAdd c" {
+		t.Fatalf("after: %q", got)
+	}
+	if rev(gitop.RewrittenRef("main", c3)) != c3 {
+		t.Fatal("the old branch was not kept")
+	}
+
+	// Once uploaded, the plan says so.
+	shared(t, l)
+	git(t, l.dir, "fetch", "-q", l.remote, "+refs/heads/*:refs/remotes/origin/*")
+	git(t, l.dir, "config", "branch.main.remote", "origin")
+	git(t, l.dir, "config", "branch.main.merge", "refs/heads/main")
+	git(t, l.dir, "remote", "add", "origin", l.remote)
+	if p, err = a.PlanRearrange(ctx, base); err != nil || !p.OnGitHub {
+		t.Fatalf("plan after upload: %+v %v", p, err)
+	}
+}

@@ -73,6 +73,10 @@ const (
 	OngoingCombine = "combination"
 	OngoingRevert  = "undo"
 	OngoingCopy    = "copy"
+	// OngoingRearrange is a rearrangement stopped at a checkpoint that
+	// conflicts: "mine" is the branch as arranged so far, "theirs" the
+	// checkpoint being placed.
+	OngoingRearrange = "rearrangement"
 )
 
 // Conflicts lists the conflicted files and says what is in progress
@@ -94,6 +98,8 @@ func (a *App) Conflicts(ctx context.Context) (paths []string, ongoing string, er
 		ongoing = OngoingRevert
 	case st.Copying != "":
 		ongoing = OngoingCopy
+	case st.Rearranging != "":
+		ongoing = OngoingRearrange
 	}
 	return paths, ongoing, nil
 }

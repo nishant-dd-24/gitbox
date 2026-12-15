@@ -98,9 +98,14 @@ func (a *App) translate(req gitop.Request, err error) error {
 				p.What = "That checkpoint's changes are already undone here."
 			case op == gitop.OpCopy:
 				p.What = "That checkpoint's changes are already here."
+			case op == gitop.OpRebase:
+				p.What = "That is the order they are already in, so nothing changes."
 			}
 		case gitop.ErrConflict:
-			if op == gitop.OpMerge || op == gitop.OpRevert || op == gitop.OpReset || op == gitop.OpCopy || op == gitop.OpAmend {
+			if op == gitop.OpMerge || op == gitop.OpRevert || op == gitop.OpReset || op == gitop.OpCopy || op == gitop.OpAmend || op == gitop.OpRebase {
+				if strings.Contains(ge.Detail, "rebase") {
+					return inProgressProblem("Rearranging checkpoints").with(err, ge.Detail)
+				}
 				if strings.Contains(ge.Detail, "cherry-pick") {
 					return inProgressProblem("Copying a checkpoint").with(err, ge.Detail)
 				}
@@ -120,6 +125,10 @@ func (a *App) translate(req gitop.Request, err error) error {
 			p.Kind, p.What = ProblemConflict, "Some files still hold two versions from combining work."
 			p.Safe = "Nothing has been lost."
 			p.Next = "Choose which changes to keep in them first."
+			if op == gitop.OpFinish && ge.Detail == gitop.NextConflicts {
+				p.What = "That checkpoint is placed, and the next one conflicts too."
+				p.Next = "Settle its files the same way, then finish again (or abort to go back to before)."
+			}
 		case gitop.ErrRejected:
 			if req.Lease != "" {
 				return changedSinceProblem(req.Branch).with(err, ge.Detail)
@@ -145,6 +154,10 @@ func (a *App) translate(req gitop.Request, err error) error {
 			p.Kind, p.What = ProblemInput, "That checkpoint combined lines of work; choose which one to keep."
 			if op == gitop.OpCopy {
 				p.What = "That checkpoint combined lines of work; choose the one whose changes to copy."
+			}
+			if op == gitop.OpRebase {
+				p.What = "A checkpoint that combined lines of work is among these, and Gitbox does not rearrange those."
+				p.Next = "Choose a later starting point, after the combination."
 			}
 		case gitop.ErrIgnored:
 			p.Kind, p.What = ProblemInput, fmt.Sprintf("%s is a file Git ignores, so no recovery snapshot holds it, and Gitbox does not delete it.", ge.Detail)
@@ -230,6 +243,8 @@ func describe(op string) string {
 		return "amend the checkpoint"
 	case gitop.OpCopy:
 		return "copy the checkpoint"
+	case gitop.OpRebase:
+		return "rearrange the checkpoints"
 	}
 	return "do that"
 }
