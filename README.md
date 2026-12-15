@@ -74,7 +74,7 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
 | Push policy in the broker | Verified against a test server: deletions, tag changes and other namespaces refused. **Not enforced**: force pushes of a branch |
 | Recovery snapshots and `gitbox recover` | Verified: snapshots at session end and every 5 minutes, kept through a closed terminal, a crashed sandbox, a killed supervisor and a refused push; restore writes a verified copy into a new directory. **Unverified**: power loss |
 | `--panic` | Verified: stops every running session at once, keeps workspaces and recovery data |
-| `--destroy` | Not implemented yet (Phase 11) |
+| `--list`, `--destroy` | Unit-tested: `--destroy` asks for the repository name, refuses a workspace in use and keeps its recovery snapshots |
 
 ## Requirements
 
@@ -121,6 +121,9 @@ gitbox [options] [OWNER/REPO] [-- COMMAND [ARGS...]]
 
   --check            inspect host capabilities; no session is created
   --cleanup          remove state left by crashed sessions
+  --list             list workspaces, which are in use, and their snapshots
+  --destroy OWNER/REPO  delete a workspace after you type its name; its
+                     recovery snapshots are kept
   --panic            stop every running session now; workspaces and
                      recovery snapshots are kept
   --version, --help

@@ -20,6 +20,7 @@ const (
 	CmdPanic
 	CmdAppArmorProfile
 	CmdRecover
+	CmdList
 )
 
 func (c Command) String() string {
@@ -42,6 +43,8 @@ func (c Command) String() string {
 		return "apparmor-profile"
 	case CmdRecover:
 		return "recover"
+	case CmdList:
+		return "list"
 	}
 	return "unknown"
 }
@@ -210,6 +213,10 @@ func Parse(args []string) (*Options, error) {
 			if err = noVal(); err == nil {
 				err = setCmd(name, CmdCleanup)
 			}
+		case "--list":
+			if err = noVal(); err == nil {
+				err = setCmd(name, CmdList)
+			}
 		case "--panic":
 			if err = noVal(); err == nil {
 				err = setCmd(name, CmdPanic)
@@ -234,7 +241,7 @@ func Parse(args []string) (*Options, error) {
 		if len(o.ExecArgs) > 0 {
 			return nil, usageErr("--destroy does not run a command")
 		}
-	case CmdCheck, CmdVersion, CmdHelp, CmdCleanup, CmdPanic, CmdAppArmorProfile:
+	case CmdCheck, CmdVersion, CmdHelp, CmdCleanup, CmdPanic, CmdAppArmorProfile, CmdList:
 		if o.Repo != "" || len(o.ExecArgs) > 0 {
 			return nil, usageErr("%s does not take a repository or command", cmdSet)
 		}
@@ -340,7 +347,9 @@ Options:
 
 Commands:
   --check               inspect host capabilities; no session is created
-  --destroy OWNER/REPO  delete a workspace (asks for confirmation)
+  --list                list workspaces, with running sessions and snapshots
+  --destroy OWNER/REPO  delete a workspace (asks for confirmation); its
+                        recovery snapshots are kept
   --cleanup             remove state left by crashed sessions
   --panic               kill every running Gitbox session and wipe its state
                         (workspaces are kept)

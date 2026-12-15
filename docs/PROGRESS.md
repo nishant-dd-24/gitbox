@@ -176,6 +176,9 @@ Failure cases (9.9), each an integration test that checks the work is kept: a no
 
 Phase 10. `gitbox --panic` kills every running session at once and removes all runtime state, and keeps workspaces, recovery snapshots and journals. It signals a supervisor only through a pidfd after checking the start time and the owner (unit tests: a reused PID is left alone, a process already gone is fine). The integration test starts two real sessions on a runtime base of its own, stops both, and checks that the supervisors and sandboxed commands are gone, no runtime state is left, both workspaces still hold their files and both journals remain for the next start. On the way, a supervisor that has exited but not been collected by its parent now counts as dead, so its state is swept. Session and idle time limits were built with the lifecycle and are unit-tested.
 
+## Phase 11 — in progress
+11.4. `gitbox --list` shows each workspace Gitbox created, when, whether a running session is using it (read from the live runtime metadata, so it never takes a lock), whether its directory has gone, and how many recovery snapshots it has. `gitbox --destroy OWNER/REPO` is now wired: it asks for the repository name, takes the workspace lock (so a running session's workspace is refused), deletes the directory, and keeps the recovery snapshots, saying how many and how to see them; journals of interrupted sessions of that workspace are closed, since their work went with it. The default workspace is not deleted this way. Unit tests cover the listing, a session in use, a wrong or missing confirmation, an unknown workspace and the snapshots surviving.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

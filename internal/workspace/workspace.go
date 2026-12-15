@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -272,6 +273,35 @@ func (m *Manager) Lock(id ID) (release func(), err error) {
 		return nil, err
 	}
 	return func() { f.Close() }, nil
+}
+
+// Listed is one workspace in List.
+type Listed struct {
+	ID      ID
+	Path    string
+	Created time.Time
+	Missing bool // recorded, but its directory is gone
+}
+
+// List returns the workspaces Gitbox created, the default one included,
+// sorted by name. It reads the record without the state lock: a
+// workspace created at the same moment may be missing from the list.
+func (m *Manager) List() ([]Listed, error) {
+	st, err := m.loadState()
+	if err != nil {
+		return nil, err
+	}
+	var out []Listed
+	for repo, rec := range st {
+		id := ID{Owner: rec.Owner, Repo: repo}
+		l := Listed{ID: id, Path: m.Path(id), Created: rec.Created}
+		if _, err := os.Lstat(l.Path); errors.Is(err, os.ErrNotExist) {
+			l.Missing = true
+		}
+		out = append(out, l)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID.String() < out[j].ID.String() })
+	return out, nil
 }
 
 // Destroy deletes a workspace after confirm returns the exact repository

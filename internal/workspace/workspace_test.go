@@ -236,3 +236,28 @@ func TestDestroyHostileTree(t *testing.T) {
 		t.Fatalf("directory outside the workspace changed: %v %v", fi.Mode(), err)
 	}
 }
+
+func TestList(t *testing.T) {
+	m := newMgr(t)
+	if l, err := m.List(); err != nil || len(l) != 0 {
+		t.Fatalf("empty: %v %v", l, err)
+	}
+	for _, id := range []ID{{"octo", "zeta"}, {Repo: DefaultName}, {"octo", "alpha"}} {
+		if _, err := m.Open(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(m.Path(ID{"octo", "zeta"})); err != nil {
+		t.Fatal(err)
+	}
+	l, err := m.List()
+	if err != nil || len(l) != 3 {
+		t.Fatalf("list: %v %v", l, err)
+	}
+	if l[1].ID != (ID{"octo", "alpha"}) || l[2].ID != (ID{"octo", "zeta"}) || !l[2].Missing || l[1].Missing || l[1].Created.IsZero() {
+		t.Fatalf("list: %+v", l)
+	}
+	if l[0].ID != (ID{Repo: DefaultName}) || l[0].Path != m.Path(l[0].ID) {
+		t.Fatalf("default: %+v", l[0])
+	}
+}
