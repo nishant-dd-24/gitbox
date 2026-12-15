@@ -15,7 +15,7 @@ import (
 )
 
 // `gitbox ui` in a real terminal: it asks the level at first start and
-// saves it, reads the workspace through a sandbox, writes no log file of
+// saves it, reads the workspace and a file's changes through sandboxes, writes no log file of
 // its own, and gives the terminal back when it quits (PLAN 15.1, D-066).
 func TestUIInATerminal(t *testing.T) {
 	e := setup(t)
@@ -35,6 +35,13 @@ func TestUIInATerminal(t *testing.T) {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
+	os.WriteFile(filepath.Join(ws, "README.md"), []byte("Hello\n"), 0o600)
+	for _, args := range [][]string{{"add", "README.md"}, {"commit", "-q", "-m", "readme"}} {
+		if out, err := exec.Command("git", append([]string{"-C", ws}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	os.WriteFile(filepath.Join(ws, "README.md"), []byte("Hello, sandbox\n"), 0o600)
 	os.WriteFile(filepath.Join(ws, "notes.txt"), []byte("hello\n"), 0o600)
 
 	h := newHostTerminal(t)
@@ -60,8 +67,12 @@ func TestUIInATerminal(t *testing.T) {
 	h.waitFor(t, "\x1b[?1049h") // the alternate screen
 	h.waitFor(t, "How much should Gitbox show?")
 	h.master.Write([]byte("2"))
-	h.waitFor(t, "Experience level: advanced")
+	h.waitFor(t, "level advanced")
 	h.waitFor(t, "notes.txt")
+	h.waitFor(t, "README.md")
+	// The diff of the first file, read through another sandbox.
+	h.master.Write([]byte("\r"))
+	h.waitFor(t, "+Hello, sandbox")
 	h.master.Write([]byte("q"))
 	select {
 	case err := <-done:
