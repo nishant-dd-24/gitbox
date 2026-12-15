@@ -1,0 +1,162 @@
+# Gitbox technical design (TDD)
+
+Status: Phase 0 deliverable; updated as phases land. Normative source: `SRS-v0.1.0.md`. Threats: `THREAT_MODEL.md`. Decisions: `DECISIONS.md`.
+
+## 1. Process model
+
+```
+gitbox (supervisor, host, trusted)
+ ├─ egress proxy        unix socket  <rt>/egress.sock   -> allowlisted host:443 only
+ ├─ git broker          unix socket  <rt>/git.sock      -> https://github.com/<owner>/<repo>.git only
+ ├─ pty master          relays host terminal <-> sandbox pty
+ └─ bwrap  (in session cgroup, --die-with-parent)
+     └─ bwrap init (PID 1 of sandbox PID ns)
+         └─ gitbox-init (= /usr/lib/gitbox/gitbox __init, ro-bound)
+             ├─ shim 127.0.0.1:3128 -> /run/gitbox/egress.sock
+             ├─ shim 127.0.0.1:3129 -> /run/gitbox/git.sock
+             └─ $SHELL (or `-- command`)          <- untrusted from here on
+```
+
+- `<rt>` is the session runtime directory, memory-backed, mode 0700 (§6).
+- The same `gitbox` binary provides the supervisor and, via the hidden `__init` subcommand, the in-sandbox init. It is bound read-only into the sandbox, so no second artefact is shipped.
+- Session ends when the shell exits, the host terminal hangs up, or the supervisor receives SIGHUP/SIGINT/SIGTERM. SIGINT from the keyboard reaches the sandbox through the pty, not the supervisor, while a shell is attached.
+
+## 2. Package layout
+
+| Package | Responsibility (SRS ref) |
+|---------|--------------------------|
+| `cmd/gitbox` | entry point; dispatch to CLI or `__init` |
+| `internal/cli` | argument parsing, commands, output (4.2 A, 9) |
+| `internal/config` | config file load/validate; refuses credential-like keys (9.3) |
+| `internal/hostcheck` | host capability probes (3.2) |
+| `internal/profile` | security profiles and requirement evaluation (6.1, 6.7) |
+| `internal/backend` | `Backend` interface, capabilities, registry, selection (5.1, 5.5) |
+| `internal/backend/bwrap` | Bubblewrap backend (5.2) |
+| `internal/backend/container` | Docker and Podman backends (5.3, 5.4) |
+| `internal/session` | state machine, supervisor, cleanup (4.2 B, 8) |
+| `internal/term` | pty allocation, raw mode, window size |
+| `internal/sandboxinit` | in-sandbox init: verifier, shims, shell launch |
+| `internal/verify` | mountinfo / status / namespace checks (4.2 G, 6.2) |
+| `internal/egress` | allowlisting CONNECT proxy (6.4) |
+| `internal/cgroup` | cgroup v2 delegation, limits, kill (6.7, 8.3) |
+| `internal/runtimedir` | memory-backed session directory (8.4) |
+| `internal/workspace` | repo ids, workspace paths, persistence (7) |
+| `internal/auth` | device flow, in-memory token, broker (4.2 C/D, 6.5, 6.6) |
+| `internal/logx` | redacting, ephemeral logger (11) |
+
+Dependencies: Go standard library only (D-002).
+
+## 3. Backend interface
+
+Adapted from SRS §5.1. Backends receive a fully resolved `SessionConfig` and never read CLI flags or global config.
+
+```go
+type Backend interface {
+    Name() string
+    Detect(ctx) error                                  // binary present, runtime usable
+    Capabilities(ctx) (Capabilities, error)            // what it can actually enforce on this host
+    Prepare(ctx, *SessionConfig) error                 // build args, generated files
+    Start(ctx, *SessionConfig, IO) (Sandbox, error)    // launch, return handle
+    Cleanup(ctx) error                                 // backend-specific teardown
+}
+type Sandbox interface {
+    Verify(ctx) error        // host-side checks of the running sandbox
+    Proceed() error          // release gitbox-init to start the shell
+    Wait() (ExitStatus, error)
+    Terminate(ctx) error     // kill tree, verify gone
+}
+```
+
+`Verify`/`Terminate` live on the running handle because they need its PIDs; the SRS notes the API may evolve.
+
+**Selection** (`backend.Select`): explicit name → that backend or error; `auto` → first of bwrap, podman, docker whose `Capabilities` satisfy every requirement of the active profile. Unsatisfied requirements are listed in the error.
+
+## 4. Security profiles
+
+| Requirement | `strict` (default) | `standard` |
+|-------------|--------------------|-----------|
+| user, mount, pid, net, ipc, uts namespaces | required | required |
+| no_new_privs, empty capability sets | required | required |
+| nested userns disabled | required | required |
+| controlled egress (proxy) | required | required |
+| cgroup v2 memory, pids, cpu limits | **required** | applied if available; missing ones are printed as `NOT ENFORCED` at start |
+| tmpfs size limits, RLIMIT_NOFILE | required | required |
+| non-setuid bwrap | required | required |
+
+`standard` exists because SRS §3.2 ties cgroups to "the strict resource-controlled profile". It must be selected explicitly (flag or config); it never activates by fallback.
+
+## 5. Sandbox filesystem (Bubblewrap)
+
+Root is a fresh tmpfs. Mounts, in order:
+
+| Target | Source | Mode |
+|--------|--------|------|
+| `/usr` | host `/usr` | ro, nosuid, nodev |
+| `/bin`, `/lib`, `/lib64`, `/sbin` | symlink into `/usr` on merged-usr hosts; ro-bind otherwise | ro |
+| `/etc/passwd`, `/etc/group`, `/etc/hosts`, `/etc/resolv.conf`, `/etc/nsswitch.conf` | generated in `<rt>/etc` | ro |
+| `/etc/ssl`, `/etc/ca-certificates`, `/etc/alternatives`, `/etc/ld.so.cache`, `/etc/localtime` | host, if present | ro |
+| `/proc` | new procfs (inside PID ns) | rw by kernel rules |
+| `/dev` | bwrap minimal devtmpfs: null zero full random urandom tty, new devpts, shm | — |
+| `/tmp`, `/run`, `/home/gitbox` | tmpfs, size-limited | rw |
+| `/run/gitbox/egress.sock`, `/run/gitbox/git.sock` | `<rt>` sockets | rw (socket) |
+| `/usr/lib/gitbox/gitbox` | the running gitbox executable | ro |
+| `/workspace` | validated workspace dir | rw |
+
+No other host path is reachable. `/etc/shadow`, host `$HOME`, `/run/user`, `/var` do not exist in the sandbox.
+
+Environment is built from scratch: `PATH`, `HOME=/home/gitbox`, `USER=gitbox`, `LOGNAME`, `SHELL`, `TERM` (copied if it matches `^[a-zA-Z0-9._+-]+$`), `LANG=C.UTF-8`, `HTTPS_PROXY`/`https_proxy`/`HTTP_PROXY`/`http_proxy=http://127.0.0.1:3128`, `NO_PROXY=127.0.0.1,localhost`, `GIT_CONFIG_NOSYSTEM=1`, `GITBOX_SESSION=<id>`.
+
+The sandbox user keeps the caller's UID/GID (bwrap default) and is named `gitbox` in the generated passwd file.
+
+## 6. Session runtime directory
+
+`$XDG_RUNTIME_DIR/gitbox/<session-id>` if `$XDG_RUNTIME_DIR` is owned by the caller, mode 0700, and on tmpfs; else a `os.MkdirTemp` 0700 directory under `/dev/shm` (tmpfs check). If neither is memory-backed, startup fails. Contents: `etc/` (generated files), `egress.sock`, `git.sock`, `session.json` (pid, start time, backend, cgroup path — no secrets). Removed and verified gone during cleanup.
+
+## 7. Lifecycle (SRS §8)
+
+States: `INITIALIZING → PREFLIGHT → AUTHENTICATING → PREPARING → VERIFYING → RUNNING → TERMINATING → CLEANING → DESTROYED`, plus `FAILED`. Transitions are validated by `session.Machine`; any error before `RUNNING` jumps to `TERMINATING`.
+
+Cleanup steps, each recorded with a result; the final report lists failures and the process exits non-zero if any step failed:
+
+1. stop accepting broker/proxy connections (close listeners);
+2. terminate sandbox: SIGKILL bwrap → kernel kills PID namespace; with cgroups also `cgroup.kill`;
+3. verify: bwrap reaped; cgroup `cgroup.procs` empty (or, without cgroups, no process whose `/proc/<pid>/ns/pid` equals the sandbox PID namespace inode remains);
+4. stop broker; 5. revocation attempt (D-012); 6. wipe token bytes;
+7–9. remove sockets, generated files, `session.json`, runtime dir; `rmdir` session cgroup;
+10. re-verify nothing remains.
+
+**Abrupt termination**: `--die-with-parent` (PDEATHSIG) kills bwrap if the supervisor dies; PID-namespace teardown kills everything inside. Stale runtime dirs and cgroups from a crashed supervisor are swept on the next start and by `gitbox --cleanup`, after confirming the recorded supervisor PID/start-time no longer exists.
+
+## 8. Network (SRS §6.4)
+
+- `--unshare-net`: only `lo`, no routes. This is the enforcement; the proxy is the only exit.
+- Egress proxy (host): HTTP `CONNECT host:port` only; allowlist of exact hostnames or `*.suffix` with port (default port 443). Resolves via the host resolver, rejects any address in loopback, RFC 1918, link-local, CGNAT, ULA, multicast, unspecified, documentation and the host's own interface addresses, then dials the vetted IP. IP-literal targets are rejected. Default allowlist is **empty**: GitHub traffic goes through the broker (D-009).
+- DNS: generated `resolv.conf` has no nameserver; there is no route to any resolver.
+- Verified before the shell starts: only `lo` present; direct TCP to a public address fails.
+
+## 9. Resources (SRS §6.7)
+
+cgroup v2 only. Gitbox needs a delegated, caller-writable cgroup with `memory`, `pids`, `cpu` in `cgroup.controllers`. Discovery: `/proc/self/cgroup` `0::` path; if that cgroup is not writable, re-exec once under `systemd-run --user --scope -p Delegate=yes` (transient, removed on exit; never enables units). The supervisor moves itself into `<scope>/supervisor`, creates `<scope>/sandbox` with `memory.max`, `memory.swap.max=0`, `pids.max`, `cpu.max`, and starts bwrap directly inside it with `CLONE_INTO_CGROUP` (Go `SysProcAttr.UseCgroupFD`), so no sandbox process ever runs outside the limits. Teardown uses `cgroup.kill` (Linux ≥ 5.14).
+
+tmpfs sizes use bwrap `--size`. `RLIMIT_NOFILE` is set on the bwrap process.
+
+Planned hardening (post v0.1): seccomp denylist (`ptrace` outside the sandbox is already impossible; deny `keyctl`, `bpf`, `perf_event_open`, `userfaultfd`, `kexec_*`, `add_key`, `request_key`, `mount`-family).
+
+## 10. Authentication (SRS §6.5, §6.6) — Phase 5
+
+- Device flow against `https://github.com/login/device/code` and `/login/oauth/access_token`, with a configurable `client_id` (no default secret exists; D-011). Display `verification_uri` and `user_code` only. Honour `interval`, `slow_down`, `expired_token`, `access_denied`; Ctrl-C cancels.
+- Token held in a `[]byte` inside the supervisor, wiped on cleanup. Supervisor sets `PR_SET_DUMPABLE=0`.
+- Broker: git smart-HTTP reverse proxy (THREAT_MODEL S12). In the sandbox the remote is `http://127.0.0.1:3129/<owner>/<repo>.git`; the shim forwards to `git.sock`; the broker validates method, path, service, content type and size, then forwards to `https://github.com/<owner>/<repo>.git/...` with `Authorization: Basic x-access-token:<token>` added host-side. Responses are streamed back without credential headers. Public repositories work without a token (clone/fetch only).
+- Initial clone runs inside the sandbox through the broker, so no repository code or config is ever processed by host git.
+
+## 11. Workspace (SRS §7)
+
+Root default `~/gitbox/workspaces`; workspace `<root>/<repo>` (D-007). Identity `<owner>/<repo>` stored host-side in `~/gitbox/state/workspaces.json` (not mounted); a different owner for an existing name is a conflict. Validation: owner `^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`, repo `^[A-Za-z0-9._-]{1,100}$`, not `.`/`..`. Path resolved with `EvalSymlinks`, must stay under the root, be a directory owned by the caller and not group/world writable. `gitbox --destroy OWNER/REPO` requires typing the repository name to confirm.
+
+## 12. Logging (SRS §11)
+
+`logx` writes to stderr at `--verbose`; a session log file exists only with `--log-file` (explicit consent). Every message passes a redactor that masks GitHub token patterns (`gh[pousr]_…`, `github_pat_…`), `Authorization:` values, and userinfo in URLs. Auth response bodies are never handed to the logger.
+
+## 13. Kernel and host requirements
+
+Linux ≥ 5.14 recommended (cgroup.kill, CLONE_INTO_CGROUP ≥ 5.7); actual support is probed, not inferred from version: unprivileged user namespaces (`unshare -U` probe via bwrap), Ubuntu AppArmor userns restriction (`kernel.apparmor_restrict_unprivileged_userns`), bwrap ≥ 0.8 for `--disable-userns`, not setuid; cgroup2 mounted with delegated controllers for `strict`.
