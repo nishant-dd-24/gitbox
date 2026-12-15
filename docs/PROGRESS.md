@@ -145,6 +145,8 @@ Open, with defaults built: D-040 (private repositories sign in without the repos
 ## Phase 8 — in progress
 `--backend auto` now says, when it succeeds after skipping a backend, which one it chose and why each earlier one was not used, at session start and in `--check` (unit test). Failure already listed every rejection.
 
+When `$XDG_RUNTIME_DIR` is unset or unsafe, the runtime directory falls back to `/dev/shm/gitbox-<uid>`; a link or a directory others can reach there is refused, and the failure message now lists why each place was turned down (unit tests with a fake `/dev/shm`).
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

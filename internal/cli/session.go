@@ -24,6 +24,11 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 	}
 	if f.RuntimeErr != nil {
 		sayf(env.Stderr, "gitbox: no private memory-backed runtime directory: %v\n", f.RuntimeErr)
+		for _, c := range f.RuntimeCandidates {
+			if c.Reason != "" {
+				sayf(env.Stderr, "  %s: %s\n", c.Path, c.Reason)
+			}
+		}
 		return ExitFailure
 	}
 	p, err := profile.Get(profile.Name(cfg.Profile))

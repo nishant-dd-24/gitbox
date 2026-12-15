@@ -104,7 +104,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 |----|------|--------|
 | 8.1 | `--backend auto` explains each rejected backend | done (on failure as before; on success, `Selected.Explain` at session start and in `--check`) |
 | 8.2 | cgroup delegation fallbacks: current cgroup → systemd-run scope → refuse (strict) | todo |
-| 8.3 | Runtime dir fallbacks: XDG_RUNTIME_DIR → /dev/shm → refuse | todo |
+| 8.3 | Runtime dir fallbacks: XDG_RUNTIME_DIR → /dev/shm → refuse | done |
 | 8.4 | Upstream HTTP proxy support for egress and broker (corporate/lab networks) | todo |
 
 ## Phase 9 — Failure handling (recovery core included, D-045)

@@ -3,6 +3,7 @@ package runtimedir
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -97,5 +98,60 @@ func TestCreateRejectsSymlinkBase(t *testing.T) {
 	}
 	if _, err := Create(link, "0123456789abcdef"); err == nil {
 		t.Fatal("symlinked base accepted")
+	}
+}
+
+// fakeShm points the /dev/shm fallback at a test directory that counts
+// as memory-backed, and unsets XDG_RUNTIME_DIR.
+func fakeShm(t *testing.T) string {
+	t.Helper()
+	d := t.TempDir()
+	oldDir, oldMem := shmParent, memoryBacked
+	shmParent, memoryBacked = d, func(string) (bool, error) { return true, nil }
+	t.Cleanup(func() { shmParent, memoryBacked = oldDir, oldMem })
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	return d
+}
+
+// PLAN 8.3: without $XDG_RUNTIME_DIR the base falls back to
+// /dev/shm/gitbox-<uid>, and says why.
+func TestBaseFallsBackToShm(t *testing.T) {
+	d := fakeShm(t)
+	b, cands, err := Base()
+	want := filepath.Join(d, "gitbox-"+strconv.Itoa(os.Getuid()))
+	if err != nil || b != want {
+		t.Fatalf("Base = %q, %v; want %q (%+v)", b, err, want, cands)
+	}
+	if len(cands) < 2 || cands[0].Path != "$XDG_RUNTIME_DIR" || cands[0].Reason != "not set" {
+		t.Fatalf("fallback not explained: %+v", cands)
+	}
+}
+
+// Someone else can create /dev/shm/gitbox-<uid> first (the directory is
+// shared). A link or a directory others can read is refused, never used.
+func TestBaseRefusesSquattedShm(t *testing.T) {
+	for _, plant := range []func(t *testing.T, p string){
+		func(t *testing.T, p string) {
+			if err := os.Symlink(t.TempDir(), p); err != nil {
+				t.Fatal(err)
+			}
+		},
+		func(t *testing.T, p string) {
+			if err := os.Mkdir(p, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			os.Chmod(p, 0o755)
+		},
+	} {
+		d := fakeShm(t)
+		p := filepath.Join(d, "gitbox-"+strconv.Itoa(os.Getuid()))
+		plant(t, p)
+		b, cands, err := Base()
+		if err == nil {
+			t.Fatalf("squatted %s accepted as %q", p, b)
+		}
+		if last := cands[len(cands)-1]; last.Path != p || last.Reason == "" {
+			t.Fatalf("refusal not explained: %+v", cands)
+		}
 	}
 }

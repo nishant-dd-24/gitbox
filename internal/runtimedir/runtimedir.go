@@ -19,6 +19,12 @@ const (
 	ramfsMagic = 0x858458f6
 )
 
+// shmParent and memoryBacked are replaced in tests.
+var (
+	shmParent    = "/dev/shm"
+	memoryBacked = IsMemoryBacked
+)
+
 // IsMemoryBacked reports whether path lives on tmpfs or ramfs.
 func IsMemoryBacked(path string) (bool, error) {
 	var st syscall.Statfs_t
@@ -78,7 +84,7 @@ func Base() (string, []Candidate, error) {
 				return "", false
 			}
 		}
-		mem, err := IsMemoryBacked(parent)
+		mem, err := memoryBacked(parent)
 		if err != nil {
 			cands = append(cands, Candidate{parent, err.Error()})
 			return "", false
@@ -102,7 +108,7 @@ func Base() (string, []Candidate, error) {
 	} else {
 		cands = append(cands, Candidate{"$XDG_RUNTIME_DIR", "not set"})
 	}
-	if p, ok := try("/dev/shm", "gitbox-"+strconv.Itoa(os.Getuid()), false); ok {
+	if p, ok := try(shmParent, "gitbox-"+strconv.Itoa(os.Getuid()), false); ok {
 		return p, cands, nil
 	}
 	return "", cands, errors.New("no private memory-backed directory available for session state")
