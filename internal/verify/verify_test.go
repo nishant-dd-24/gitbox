@@ -1,0 +1,121 @@
+package verify
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func goodReport() *Report {
+	return &Report{
+		UID: 1000,
+		Status: map[string]string{
+			"CapInh": "0000000000000000", "CapPrm": "0000000000000000", "CapEff": "0000000000000000",
+			"CapBnd": "0000000000000000", "CapAmb": "0000000000000000", "NoNewPrivs": "1",
+		},
+		Namespaces: map[string]string{"user": "user:[2]", "mnt": "mnt:[2]", "pid": "pid:[2]", "net": "net:[2]", "ipc": "ipc:[2]", "uts": "uts:[2]", "cgroup": "cgroup:[2]"},
+		Interfaces: []string{"lo"},
+		Pids:       []int{1, 2},
+		NestedUser: "blocked: no space left on device",
+		TmpfsSizes: map[string]uint64{"/tmp": 1 << 20},
+	}
+}
+
+func hostNS() map[string]string {
+	return map[string]string{"user": "user:[1]", "mnt": "mnt:[1]", "pid": "pid:[1]", "net": "net:[1]", "ipc": "ipc:[1]", "uts": "uts:[1]", "cgroup": "cgroup:[1]"}
+}
+
+func TestGoodReportPasses(t *testing.T) {
+	r := goodReport()
+	var fs Findings
+	fs = append(fs, CheckNamespaces(r, hostNS(), NamespaceKinds)...)
+	fs = append(fs, CheckPrivileges(r)...)
+	fs = append(fs, CheckNestedUserNS(r), CheckNetwork(r), CheckPids(r, 4), CheckCollectErrors(r))
+	fs = append(fs, CheckTmpfsSize(r, map[string]uint64{"/tmp": 1 << 20})...)
+	if err := fs.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEachViolationIsCaught(t *testing.T) {
+	cases := map[string]func(*Report) Findings{
+		"shared net ns": func(r *Report) Findings {
+			r.Namespaces["net"] = "net:[1]"
+			return CheckNamespaces(r, hostNS(), NamespaceKinds)
+		},
+		"missing ns": func(r *Report) Findings {
+			delete(r.Namespaces, "pid")
+			return CheckNamespaces(r, hostNS(), NamespaceKinds)
+		},
+		"effective caps": func(r *Report) Findings { r.Status["CapEff"] = "0000000000000400"; return CheckPrivileges(r) },
+		"bounding caps":  func(r *Report) Findings { r.Status["CapBnd"] = "000001ffffffffff"; return CheckPrivileges(r) },
+		"no nnp":         func(r *Report) Findings { r.Status["NoNewPrivs"] = "0"; return CheckPrivileges(r) },
+		"root uid":       func(r *Report) Findings { r.UID = 0; return CheckPrivileges(r) },
+		"nested userns":  func(r *Report) Findings { r.NestedUser = "allowed"; return Findings{CheckNestedUserNS(r)} },
+		"eth0":           func(r *Report) Findings { r.Interfaces = []string{"eth0", "lo"}; return Findings{CheckNetwork(r)} },
+		"host pids":      func(r *Report) Findings { r.Pids = make([]int, 300); return Findings{CheckPids(r, 4)} },
+		"no proc":        func(r *Report) Findings { r.Pids = nil; return Findings{CheckPids(r, 4)} },
+		"big tmpfs": func(r *Report) Findings {
+			r.TmpfsSizes["/tmp"] = 8 << 30
+			return CheckTmpfsSize(r, map[string]uint64{"/tmp": 1 << 20})
+		},
+		"unmeasured tmpfs": func(r *Report) Findings { return CheckTmpfsSize(r, map[string]uint64{"/home": 1}) },
+		"collect error":    func(r *Report) Findings { r.Errors = []string{"x"}; return Findings{CheckCollectErrors(r)} },
+	}
+	for name, f := range cases {
+		if f(goodReport()).Err() == nil {
+			t.Errorf("%s: violation not detected", name)
+		}
+	}
+}
+
+func TestReadMountInfo(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "mi")
+	os.WriteFile(p, []byte(`90 59 0:44 /newroot / rw,nosuid,nodev,relatime - tmpfs tmpfs rw,uid=1000
+91 90 254:0 /usr /usr ro,nosuid,nodev,relatime - ext4 /dev/vda rw
+102 90 0:49 / /home/gitbox rw,nosuid - tmpfs tmpfs rw,size=1024k
+103 90 254:0 /home/me/gitbox/workspaces/my\040repo /workspace rw,nosuid shared:1 - ext4 /dev/vda rw
+`), 0o644)
+	ms, err := ReadMountInfo(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != 4 || ms[1].Point != "/usr" || !ms[1].ReadOnly() || ms[0].ReadOnly() {
+		t.Fatalf("%+v", ms)
+	}
+	if ms[3].Root != "/home/me/gitbox/workspaces/my repo" || ms[3].FSType != "ext4" {
+		t.Fatalf("%+v", ms[3])
+	}
+	os.WriteFile(p, []byte("garbage\n"), 0o644)
+	if _, err := ReadMountInfo(p); err == nil {
+		t.Fatal("malformed mountinfo accepted")
+	}
+}
+
+func TestReadInterfaces(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "dev")
+	os.WriteFile(p, []byte("Inter-|   Receive\n face |bytes\n    lo: 0 0\n  eth0: 1 2\n"), 0o644)
+	ifs, err := ReadInterfaces(p)
+	if err != nil || strings.Join(ifs, ",") != "eth0,lo" {
+		t.Fatalf("%v %v", ifs, err)
+	}
+}
+
+func TestCollectOnHost(t *testing.T) {
+	r := Collect([]string{os.TempDir()}, "")
+	if len(r.Namespaces) != len(NamespaceKinds) || r.Status["CapBnd"] == "" || len(r.Mounts) == 0 {
+		t.Fatalf("collect incomplete: %+v", r)
+	}
+	if r.NestedUser != "untested" {
+		t.Fatal("no helper given, must be untested")
+	}
+	// On the host itself the namespace check must fail.
+	host, err := HostNamespaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if CheckNamespaces(r, host, NamespaceKinds).Err() == nil {
+		t.Fatal("host process passed the namespace check")
+	}
+}
