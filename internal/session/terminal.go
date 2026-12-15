@@ -107,6 +107,7 @@ type terminal struct {
 	outDone chan struct{}
 	stopRun func()
 	act     activity // terminal input/output, for the idle limit
+	hints   *scriptHints
 }
 
 // activity returns the terminal's activity record, or nil when the session
@@ -118,8 +119,10 @@ func (t *terminal) activity() *activity {
 	return &t.act
 }
 
-func newTerminal(stdin, stdout *os.File, stderr io.Writer) (*terminal, error) {
-	t := &terminal{stdin: stdin, stdout: stdout, stderr: stderr}
+// newTerminal sets up the session's terminal; hints, when not nil, gets
+// a copy of the output that passes through the supervisor.
+func newTerminal(stdin, stdout *os.File, stderr io.Writer, hints *scriptHints) (*terminal, error) {
+	t := &terminal{stdin: stdin, stdout: stdout, stderr: stderr, hints: hints}
 	t.inTTY = pty.IsTerminal(stdin.Fd())
 	outTTY := pty.IsTerminal(stdout.Fd())
 	t.interactive = t.inTTY || outTTY
@@ -144,8 +147,9 @@ func newTerminal(stdin, stdout *os.File, stderr io.Writer) (*terminal, error) {
 		return nil, err
 	}
 	t.msgDone = make(chan struct{})
+	msgHints := hints.watch()
 	go func() {
-		io.Copy(crlfWriter{w: stderr, on: &t.raw}, t.msgR)
+		io.Copy(io.MultiWriter(crlfWriter{w: stderr, on: &t.raw}, msgHints), t.msgR)
 		close(t.msgDone)
 	}()
 	return t, nil
@@ -231,6 +235,7 @@ func (t *terminal) attach(sb ptySource, end func(*Terminated)) error {
 	t.stopRun = func() { signal.Stop(winch); close(stop) }
 
 	t.outDone = make(chan struct{})
+	outHints := t.hints.watch()
 	go func() {
 		defer close(t.outDone)
 		buf := make([]byte, 32*1024)
@@ -242,6 +247,7 @@ func (t *terminal) attach(sb ptySource, end func(*Terminated)) error {
 					end(terminalClosed)
 					return
 				}
+				outHints.Write(buf[:n])
 			}
 			if rerr != nil { // EIO once every slave descriptor is closed
 				return

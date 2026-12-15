@@ -387,7 +387,22 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		cleanup.add("close git operation pipes", op.close)
 		stdin, stdout = op.inR, op.outW
 	}
-	term, err := newTerminal(stdin, stdout, p.Stderr)
+	// PLAN 13.10: with install scripts off, watch the output for a package
+	// that needed one, and explain after the session. Added before the
+	// terminal's own step, so it runs after the output has drained.
+	var hints *scriptHints
+	if !p.InstallScripts && p.GitOp == nil && p.Upload == nil {
+		hints = &scriptHints{}
+		cleanup.add("explain skipped install scripts", func() error {
+			if sign := hints.seen(); sign != "" {
+				log.Infof("a package looked like it needed its install script (%q)", sign)
+				hints.explain(p.Stderr, p.Repo, p.InstallScriptsByFlag)
+				return nil
+			}
+			return skip("no package needed one")
+		})
+	}
+	term, err := newTerminal(stdin, stdout, p.Stderr, hints)
 	if err != nil {
 		return -1, err
 	}

@@ -5,15 +5,18 @@ package test
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
+	"github.com/nishant-dd-24/gitbox/internal/pty"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/session"
 	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
@@ -184,6 +187,48 @@ func TestSessionInstallScripts(t *testing.T) {
 		if !strings.Contains(msgs.String(), c.notice) {
 			t.Errorf("on=%v: missing %q in\n%s", c.on, c.notice, msgs)
 		}
+	}
+}
+
+// PLAN 13.10: with install scripts off, a package's message that its
+// install step never ran is explained after the session; with them on,
+// nothing is added.
+func TestSessionInstallScriptsExplained(t *testing.T) {
+	script := "echo 'Error: Could not locate the bindings file. Tried:' >&2; exit 1"
+	for _, on := range []bool{false, true} {
+		p, msgs, _ := sessionParams(t, "", "/bin/sh", "-c", script)
+		p.InstallScripts = on
+		if code, err := session.Run(context.Background(), p); err != nil || code != 1 {
+			t.Fatalf("code %d err %v\n%s", code, err, msgs)
+		}
+		got := strings.Contains(msgs.String(), "looked like it needed its install script")
+		if got == on {
+			t.Errorf("scripts on=%v: explained %v\n%s", on, got, msgs)
+		}
+	}
+
+	// In a terminal the message comes through the session's pty, which
+	// the supervisor relays: it is seen there too.
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Skipf("no pty: %v", err)
+	}
+	defer master.Close()
+	var term syncBuffer
+	done := make(chan struct{})
+	go func() { io.Copy(&term, master); close(done) }()
+	p, msgs, _ := sessionParams(t, "", "/bin/sh", "-c", "printf '\\033[31mError: Cannot find module ../build/Release/addon\\033[0m\\n'")
+	p.Stdin, p.Stdout = slave, slave
+	if code, err := session.Run(context.Background(), p); err != nil || code != 0 {
+		t.Fatalf("in a terminal: code %d err %v\n%s", code, err, msgs)
+	}
+	slave.Close()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
+	if !strings.Contains(term.String(), "Cannot find module") || !strings.Contains(msgs.String(), "looked like it needed its install script") {
+		t.Errorf("not explained in a terminal\nterminal: %q\nmessages: %s", term.String(), msgs)
 	}
 }
 

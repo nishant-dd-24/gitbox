@@ -45,7 +45,7 @@ func TestTerminalNeverPassesHostTerminal(t *testing.T) {
 	r, w, _ := os.Pipe()
 	defer r.Close()
 	defer w.Close()
-	tm, err := newTerminal(r, w, &bytes.Buffer{})
+	tm, err := newTerminal(r, w, &bytes.Buffer{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestTerminalNeverPassesHostTerminal(t *testing.T) {
 	defer m.Close()
 	defer s.Close()
 	for _, io := range [][2]*os.File{{s, w}, {r, s}, {s, s}} {
-		tm, err := newTerminal(io[0], io[1], &bytes.Buffer{})
+		tm, err := newTerminal(io[0], io[1], &bytes.Buffer{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
