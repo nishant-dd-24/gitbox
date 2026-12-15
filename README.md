@@ -1,5 +1,6 @@
 # Gitbox
 
+[![CI](https://github.com/nishant-dd-24/gitbox/actions/workflows/ci.yml/badge.svg)](https://github.com/nishant-dd-24/gitbox/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Go 1.22+](https://img.shields.io/badge/go-1.22%2B-00ADD8.svg)](go.mod)
 ![Platform: Linux x86_64](https://img.shields.io/badge/platform-linux%20x86__64-lightgrey.svg)
