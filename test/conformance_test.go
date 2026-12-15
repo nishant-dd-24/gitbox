@@ -1,0 +1,137 @@
+//go:build integration
+
+package test
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/logx"
+	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
+	"github.com/nishant-dd-24/gitbox/internal/session"
+	"github.com/nishant-dd-24/gitbox/internal/workspace"
+)
+
+// TestMain lets the test binary act as a session supervisor in a child
+// process, so a test can SIGKILL a real supervisor (SRS §8.4).
+func TestMain(m *testing.M) {
+	if os.Getenv("GBT_SUPERVISOR") == "1" {
+		os.Exit(runChildSupervisor())
+	}
+	os.Exit(m.Run())
+}
+
+func runChildSupervisor() int {
+	cfg := config.Default()
+	cfg.WorkspaceRoot = os.Getenv("GBT_ROOT")
+	cfg.Limits.TmpfsMiB = 16
+	out, err := os.OpenFile(os.Getenv("GBT_OUT"), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return 99
+	}
+	devnull, _ := os.Open(os.DevNull)
+	code, err := session.Run(context.Background(), session.Params{
+		Bwrap: os.Getenv("GBT_BWRAP"), Self: os.Getenv("GBT_SELF"), Config: cfg, Repo: "octo/crash",
+		Command: []string{"/bin/sh", "-c", os.Getenv("GBT_SCRIPT")}, RuntimeBase: os.Getenv("GBT_BASE"),
+		Stdin: devnull, Stdout: out, Stderr: io.Discard, Log: logx.New(io.Discard, logx.LevelError),
+	})
+	if err != nil {
+		return 98
+	}
+	return code
+}
+
+// SIGKILL of the supervisor must take the whole sandbox with it (bwrap's
+// PDEATHSIG, then the PID namespace), release the workspace lock, and
+// leave only runtime state that the next start or --cleanup removes.
+func TestSupervisorSIGKILLTakesSandboxDown(t *testing.T) {
+	e := setup(t)
+	base, _, err := runtimedir.Base()
+	if err != nil {
+		t.Skip("no memory-backed runtime directory: ", err)
+	}
+	root := filepath.Join(filepath.Dir(e.ws), "gitbox", "workspaces")
+	outPath := filepath.Join(t.TempDir(), "out")
+	os.WriteFile(outPath, nil, 0o600)
+	mark := strconv.Itoa(os.Getpid())
+	script := fmt.Sprintf("sleep 3007.%s & setsid sleep 3008.%s & echo ready; sleep 3009.%s", mark, mark, mark)
+	before, _ := runtimedir.List(base)
+
+	sup := exec.Command(os.Args[0])
+	sup.Env = append(os.Environ(), "GBT_SUPERVISOR=1", "GBT_ROOT="+root, "GBT_OUT="+outPath,
+		"GBT_BWRAP="+setupBwrap(t), "GBT_SELF="+e.self, "GBT_BASE="+base,
+		"GBT_SCRIPT="+script)
+	if err := sup.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer sup.Process.Kill()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if b, _ := os.ReadFile(outPath); strings.Contains(string(b), "ready") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sandboxed command never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	pattern := "^sleep 300[789]\\." + mark // the sleeps themselves, not shells or bwrap carrying the script
+	if out, _ := exec.Command("pgrep", "-f", pattern).Output(); len(strings.Fields(string(out))) != 3 {
+		t.Fatalf("expected 3 sandbox processes, found %q", out)
+	}
+	sup.Process.Signal(syscall.SIGKILL)
+	sup.Wait()
+
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		out, _ := exec.Command("pgrep", "-f", pattern).Output()
+		if len(strings.TrimSpace(string(out))) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sandbox processes survived the supervisor: %s", out)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	m, _ := workspace.NewManager(root)
+	wid, _ := workspace.ParseID("octo/crash")
+	rel, err := m.Lock(wid)
+	if err != nil {
+		t.Fatal("workspace lock not released:", err)
+	}
+	rel()
+
+	after, _ := runtimedir.List(base)
+	var left []string
+	for _, id := range after {
+		if !contains(before, id) {
+			left = append(left, id)
+		}
+	}
+	if len(left) != 1 {
+		t.Fatalf("expected the dead session's runtime directory, found %v", left)
+	}
+	out, err := exec.Command(e.self, "--cleanup").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "removed stale session "+left[0]) {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
