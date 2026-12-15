@@ -48,6 +48,7 @@ type Spec struct {
 	ExtraRO    []string          // toolchain paths, bound ro at the same path
 	Sockets    map[string]string // container path -> host socket
 	EnvFile    string            // host file bound ro at EnvFile ("" for none)
+	Control    string            // host directory bound rw at ControlDir ("" for none)
 	TmpfsBytes int64
 	UID, GID   int // the invoking user
 	MemoryMiB  int // 0: no limit (only when the profile allows it)
@@ -132,6 +133,11 @@ func (s *Spec) validate() error {
 			return err
 		}
 	}
+	if s.Control != "" {
+		if err := cleanAbs("control directory", s.Control); err != nil {
+			return err
+		}
+	}
 	if s.TmpfsBytes <= 0 {
 		return errors.New("tmpfs size must be positive")
 	}
@@ -163,6 +169,9 @@ func Args(s Spec) ([]string, error) {
 		"--hostname", sandboxfs.Hostname,
 		"--init",
 		"--log-driver", "none",
+		// Without a terminal the command reads the host's stdin (a pipe:
+		// Gitbox never passes the host terminal, and never asks for -t).
+		"--interactive",
 	}
 	// User mapping (D-034 g). Podman maps the invoking user onto itself;
 	// rootless Docker's uid 0 is the invoking user.
@@ -198,6 +207,9 @@ func Args(s Spec) ([]string, error) {
 	}
 	if s.EnvFile != "" {
 		ro(s.EnvFile, EnvFile)
+	}
+	if s.Control != "" {
+		args = append(args, "--volume", s.Control+":"+ControlDir)
 	}
 	ins := make([]string, 0, len(s.Sockets))
 	for in := range s.Sockets {

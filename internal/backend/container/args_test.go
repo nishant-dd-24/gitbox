@@ -17,6 +17,7 @@ func goodSpec(kind string) Spec {
 		ExtraRO:    []string{"/opt/go"},
 		Sockets:    map[string]string{"/run/gitbox/egress.sock": "/dev/shm/gitbox-1000/s/egress.sock"},
 		EnvFile:    "/dev/shm/gitbox-1000/s/env",
+		Control:    "/dev/shm/gitbox-1000/s/ctl",
 		TmpfsBytes: 512 << 20, UID: 1000, GID: 1000,
 		MemoryMiB: 2048, CPUs: 1.5, Pids: 256,
 		Command: []string{InsideBinary, "__init", "--", "bash"},
@@ -48,7 +49,8 @@ func TestArgsHardening(t *testing.T) {
 		for _, seq := range [][]string{
 			{"run", "--rm"}, {"--pull=never"}, {"--read-only"}, {"--cap-drop", "ALL"},
 			{"--security-opt", "no-new-privileges"}, {"--network", "none"}, {"--ipc", "none"},
-			{"--init"}, {"--log-driver", "none"}, {"--pids-limit", "256"},
+			{"--init"}, {"--log-driver", "none"}, {"--interactive"},
+			{"--volume", "/dev/shm/gitbox-1000/s/ctl:" + ControlDir}, {"--pids-limit", "256"},
 			{"--memory", "2048m", "--memory-swap", "2048m"}, {"--cpus", "1.5"},
 			{"--volume", "/usr/local/bin/gitbox:" + InsideBinary + ":ro"},
 			{"--volume", "/opt/go:/opt/go:ro"},
@@ -63,7 +65,7 @@ func TestArgsHardening(t *testing.T) {
 		for _, a := range args {
 			switch a {
 			case "--privileged", "-v", "--pid", "--uts", "--userns=host", "host", "--publish", "-p", "-P",
-				"--cap-add", "--device", "--volumes-from", "--mount", "-e", "--env", "-it", "-t", "-i":
+				"--cap-add", "--device", "--volumes-from", "--mount", "-e", "--env", "-it", "-t", "--tty", "-i":
 				t.Errorf("%s: forbidden argument %q", kind, a)
 			}
 			for _, bad := range []string{"docker.sock", "podman.sock", "unconfined", "SSH_AUTH_SOCK", ".ssh", ":/home/u"} {
