@@ -1,0 +1,309 @@
+// Package config loads and validates Gitbox's persistent configuration
+// (SRS §9.3). Configuration never holds credentials: unknown keys are
+// rejected and credential-looking keys get a specific error.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+// Limits are resource limits for one session (SRS §6.7).
+type Limits struct {
+	MemoryMiB          int     `json:"memory_mib"`
+	CPUs               float64 `json:"cpus"`
+	Pids               int     `json:"pids"`
+	TmpfsMiB           int     `json:"tmpfs_mib"`
+	OpenFiles          int     `json:"open_files"`
+	TimeoutMinutes     int     `json:"timeout_minutes"`
+	IdleTimeoutMinutes int     `json:"idle_timeout_minutes"`
+}
+
+// Network is the egress policy (SRS §6.4).
+type Network struct {
+	// Allow lists "host", "host:port" or "*.suffix[:port]"; port defaults to 443.
+	Allow []string `json:"allow"`
+	// UpstreamProxy is an optional http://host:port proxy the host side must use.
+	UpstreamProxy string `json:"upstream_proxy"`
+}
+
+// Auth configures GitHub device authorization.
+type Auth struct {
+	ClientID string   `json:"client_id"`
+	Scopes   []string `json:"scopes"`
+}
+
+// Toolchain lists extra read-only host paths to expose (e.g. /opt/go).
+type Toolchain struct {
+	ExtraROPaths []string `json:"extra_ro_paths"`
+}
+
+// Container configures the Docker/Podman backends.
+type Container struct {
+	Image string `json:"image"` // must be pinned by digest
+}
+
+// Config is the whole configuration file.
+type Config struct {
+	Backend       string    `json:"backend"`
+	Profile       string    `json:"profile"`
+	WorkspaceRoot string    `json:"workspace_root"`
+	Limits        Limits    `json:"limits"`
+	Network       Network   `json:"network"`
+	Auth          Auth      `json:"auth"`
+	Toolchain     Toolchain `json:"toolchain"`
+	Container     Container `json:"container"`
+}
+
+// Default returns the built-in defaults.
+func Default() *Config {
+	return &Config{
+		Backend:       "bwrap",
+		Profile:       "strict",
+		WorkspaceRoot: "~/gitbox/workspaces",
+		Limits: Limits{
+			MemoryMiB: 2048,
+			CPUs:      2,
+			Pids:      256,
+			TmpfsMiB:  512,
+			OpenFiles: 1024,
+		},
+		Auth: Auth{Scopes: []string{"repo"}},
+	}
+}
+
+// DefaultPath returns $XDG_CONFIG_HOME/gitbox/config.json or ~/.config/....
+func DefaultPath() (string, error) {
+	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" && filepath.IsAbs(x) {
+		return filepath.Join(x, "gitbox", "config.json"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config", "gitbox", "config.json"), nil
+}
+
+var credentialKey = regexp.MustCompile(`(?i)token|secret|passw|credential|private_?key|otp`)
+
+// Load reads path. A missing file at the default path yields defaults; a
+// missing explicitly requested file is an error.
+func Load(path string, explicit bool) (*Config, error) {
+	cfg := Default()
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) && !explicit {
+		return cfg, cfg.Validate()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	if err := checkFileSafety(path); err != nil {
+		return nil, err
+	}
+	if err := rejectCredentialKeys(data); err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(cfg); err != nil {
+		return nil, fmt.Errorf("config %s: %w", path, err)
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("config %s: trailing data after JSON object", path)
+	}
+	return cfg, cfg.Validate()
+}
+
+// checkFileSafety refuses a config another user could have written: it
+// controls the egress allowlist and mounted paths.
+func checkFileSafety(path string) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("config: cannot read owner of %s", path)
+	}
+	if int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("config: %s is owned by uid %d, not you (uid %d)", path, st.Uid, os.Getuid())
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("config: %s is group- or world-writable (mode %o); run chmod go-w", path, fi.Mode().Perm())
+	}
+	return nil
+}
+
+func rejectCredentialKeys(data []byte) error {
+	var v any
+	if err := json.Unmarshal(data, &v); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	var walk func(any, string) error
+	walk = func(v any, at string) error {
+		switch t := v.(type) {
+		case map[string]any:
+			for k, val := range t {
+				if credentialKey.MatchString(k) {
+					return fmt.Errorf("config: key %q at %s looks like a credential; Gitbox never stores credentials in configuration", k, at)
+				}
+				if err := walk(val, at+"."+k); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for i, val := range t {
+				if err := walk(val, fmt.Sprintf("%s[%d]", at, i)); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return walk(v, "$")
+}
+
+// Validate checks every field.
+func (c *Config) Validate() error {
+	var errs []error
+	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
+	switch c.Backend {
+	case "bwrap", "docker", "podman", "auto":
+	default:
+		add("backend %q: want bwrap, docker, podman or auto", c.Backend)
+	}
+	switch c.Profile {
+	case "strict", "standard":
+	default:
+		add("profile %q: want strict or standard", c.Profile)
+	}
+	if c.WorkspaceRoot == "" {
+		add("workspace_root is empty")
+	} else if !strings.HasPrefix(c.WorkspaceRoot, "~/") && !filepath.IsAbs(c.WorkspaceRoot) {
+		add("workspace_root %q must be absolute or start with ~/", c.WorkspaceRoot)
+	}
+	l := c.Limits
+	if l.MemoryMiB < 64 || l.MemoryMiB > 1<<20 {
+		add("limits.memory_mib %d out of range 64..1048576", l.MemoryMiB)
+	}
+	if l.CPUs <= 0 || l.CPUs > 1024 {
+		add("limits.cpus %v out of range (0, 1024]", l.CPUs)
+	}
+	if l.Pids < 16 || l.Pids > 1<<22 {
+		add("limits.pids %d out of range 16..4194304", l.Pids)
+	}
+	if l.TmpfsMiB < 1 || l.TmpfsMiB > 1<<20 {
+		add("limits.tmpfs_mib %d out of range 1..1048576", l.TmpfsMiB)
+	}
+	if l.OpenFiles < 64 || l.OpenFiles > 1<<20 {
+		add("limits.open_files %d out of range 64..1048576", l.OpenFiles)
+	}
+	if l.TimeoutMinutes < 0 || l.IdleTimeoutMinutes < 0 {
+		add("limits timeouts must not be negative")
+	}
+	for _, a := range c.Network.Allow {
+		if _, _, err := ParseAllow(a); err != nil {
+			add("network.allow %q: %v", a, err)
+		}
+	}
+	if p := c.Network.UpstreamProxy; p != "" {
+		if err := validateUpstream(p); err != nil {
+			add("network.upstream_proxy: %v", err)
+		}
+	}
+	if id := c.Auth.ClientID; id != "" && !regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`).MatchString(id) {
+		add("auth.client_id %q has unexpected characters", id)
+	}
+	for _, s := range c.Auth.Scopes {
+		if !regexp.MustCompile(`^[a-z:_]{1,40}$`).MatchString(s) {
+			add("auth.scopes entry %q is not a valid scope name", s)
+		}
+	}
+	for _, p := range c.Toolchain.ExtraROPaths {
+		if err := validateROPath(p); err != nil {
+			add("toolchain.extra_ro_paths %q: %v", p, err)
+		}
+	}
+	if img := c.Container.Image; img != "" && !strings.Contains(img, "@sha256:") {
+		add("container.image %q must be pinned by digest (name@sha256:...)", img)
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("invalid configuration: %w", errors.Join(errs...))
+	}
+	return nil
+}
+
+var hostLabel = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+
+// ParseAllow parses an egress allowlist entry. It returns the host pattern
+// (lowercase, possibly "*.suffix") and port.
+func ParseAllow(s string) (string, int, error) {
+	host, port := s, 443
+	if h, p, err := net.SplitHostPort(s); err == nil {
+		n, perr := strconv.Atoi(p)
+		if perr != nil || n < 1 || n > 65535 {
+			return "", 0, fmt.Errorf("bad port %q", p)
+		}
+		host, port = h, n
+	}
+	host = strings.ToLower(host)
+	if net.ParseIP(strings.Trim(host, "[]")) != nil {
+		return "", 0, errors.New("IP literals are not allowed; use a hostname")
+	}
+	name := strings.TrimPrefix(host, "*.")
+	if strings.Contains(name, "*") {
+		return "", 0, errors.New("only a leading *. wildcard is allowed")
+	}
+	labels := strings.Split(name, ".")
+	if len(labels) < 2 {
+		return "", 0, errors.New("hostname needs at least two labels")
+	}
+	for _, lb := range labels {
+		if !hostLabel.MatchString(lb) {
+			return "", 0, fmt.Errorf("invalid hostname label %q", lb)
+		}
+	}
+	return host, port, nil
+}
+
+func validateUpstream(p string) error {
+	if !strings.HasPrefix(p, "http://") {
+		return errors.New("must be http://host:port")
+	}
+	hp := strings.TrimPrefix(p, "http://")
+	if strings.ContainsAny(hp, "@/") {
+		return errors.New("must not contain credentials or a path")
+	}
+	if _, _, err := net.SplitHostPort(hp); err != nil {
+		return err
+	}
+	return nil
+}
+
+// forbiddenRO are host trees that must never be exposed, even read-only.
+var forbiddenRO = []string{"/", "/etc", "/home", "/root", "/run", "/var", "/proc", "/sys", "/dev", "/tmp", "/boot", "/mnt", "/media", "/srv"}
+
+func validateROPath(p string) error {
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+		return errors.New("must be an absolute, clean path")
+	}
+	for _, f := range forbiddenRO {
+		if p == f || (f != "/" && strings.HasPrefix(p, f+"/")) {
+			return fmt.Errorf("paths under %s are not allowed", f)
+		}
+	}
+	if p == "/usr" || strings.HasPrefix(p, "/usr/") {
+		return errors.New("/usr is already mounted")
+	}
+	return nil
+}
