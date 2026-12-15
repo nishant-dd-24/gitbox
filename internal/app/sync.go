@@ -31,8 +31,15 @@ const syncLimit = 50
 // changes Gitbox's record of GitHub's branches, but it is a write: a
 // recovery snapshot comes first.
 func (a *App) sync(ctx context.Context, fetch bool) (st *gitop.Status, onGitHub bool, err error) {
+	st, gh, _, err := a.syncBranches(ctx, fetch)
+	return st, gh != nil, err
+}
+
+// syncBranches is sync that also returns GitHub's copy of the branch
+// (nil when it has none) and GitHub's main branch ("" when unknown).
+func (a *App) syncBranches(ctx context.Context, fetch bool) (st *gitop.Status, onGitHub *gitop.Branch, def string, err error) {
 	if a.Repo == "" {
-		return nil, false, &Problem{Kind: ProblemInput, What: "The default workspace has no project on GitHub to upload to or get from."}
+		return nil, nil, "", &Problem{Kind: ProblemInput, What: "The default workspace has no project on GitHub to upload to or get from."}
 	}
 	var r *gitop.Result
 	if fetch {
@@ -41,21 +48,21 @@ func (a *App) sync(ctx context.Context, fetch bool) (st *gitop.Status, onGitHub 
 		r, err = a.call(ctx, gitop.Request{Op: gitop.OpBranches}, false)
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, nil, "", err
 	}
 	if st, err = a.Status(ctx); err != nil {
-		return nil, false, err
+		return nil, nil, "", err
 	}
 	if st.Branch == "" {
-		return nil, false, &Problem{Kind: ProblemInput, What: "You are looking at an old checkpoint, not a branch.",
+		return nil, nil, "", &Problem{Kind: ProblemInput, What: "You are looking at an old checkpoint, not a branch.",
 			Next: "Switch to a branch first."}
 	}
-	for _, b := range r.Branches.Branches {
+	for i, b := range r.Branches.Branches {
 		if b.Remote && b.Name == "origin/"+st.Branch {
-			onGitHub = true
+			onGitHub = &r.Branches.Branches[i]
 		}
 	}
-	return st, onGitHub, nil
+	return st, onGitHub, r.Branches.Default, nil
 }
 
 // between lists the commits on rev that since does not have.
@@ -118,7 +125,8 @@ func (a *App) PlanUpload(ctx context.Context, fetch bool) (*SyncPlan, error) {
 	return p, nil
 }
 
-// Upload sends the plan's branch to GitHub. It is never forced.
+// Upload sends the plan's branch to GitHub. It is never forced; Replace
+// is the separate, explicit way to replace GitHub's branch.
 func (a *App) Upload(ctx context.Context, p *SyncPlan) (*gitop.Moved, error) {
 	r, err := a.callNet(ctx, gitop.Request{Op: gitop.OpPush, Branch: p.Branch}, true, true)
 	if err != nil {

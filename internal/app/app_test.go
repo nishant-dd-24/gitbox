@@ -634,3 +634,88 @@ func TestJourneyUndo(t *testing.T) {
 		t.Fatalf("kept %s, want %s", got, before)
 	}
 }
+
+// Journey "Replace GitHub's copy" (a force push, addendum §5.3, §10):
+// shown in full first, kept on this computer, refused if GitHub moved
+// since the review, and refused where GitHub protects the branch.
+func TestJourneyReplace(t *testing.T) {
+	a, l := project(t)
+	ctx := context.Background()
+	other := shared(t, l)
+
+	if _, err := a.PlanReplace(ctx); problemKind(t, err) != ProblemInput {
+		t.Fatalf("replace with nothing to replace: %v", err)
+	}
+	commitFile(t, other, "b.txt", "b\n", "Add b")
+	git(t, other, "push", "-q", "origin", "main")
+	commitFile(t, l.dir, "d.txt", "d\n", "Add d")
+	if _, err := a.PlanUpload(ctx, true); problemKind(t, err) != ProblemBehind {
+		t.Fatalf("upload diverged: %v", err)
+	}
+	git(t, l.dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	p, err := a.PlanReplace(ctx)
+	if err != nil || p.Branch != "main" || !p.Main || len(p.Leaving) != 1 || p.Leaving[0].Subject != "Add b" ||
+		len(p.Uploading) != 1 || p.Uploading[0].Subject != "Add d" || p.OnGitHub != p.Leaving[0].ID || p.Yours != p.Uploading[0].ID {
+		t.Fatalf("replace plan: %+v %v", p, err)
+	}
+
+	// GitHub moves after the review: nothing is replaced.
+	commitFile(t, other, "c.txt", "c\n", "Add c")
+	git(t, other, "push", "-q", "origin", "main")
+	_, err = a.Replace(ctx, p)
+	var pr *Problem
+	if problemKind(t, err) != ProblemBehind || !errors.As(err, &pr) || !strings.Contains(pr.What, "changed since") {
+		t.Fatalf("replace after GitHub moved: %v", err)
+	}
+	theirs := strings.TrimSpace(gitOut(t, other, "rev-parse", "HEAD"))
+	if strings.TrimSpace(gitOut(t, l.remote, "rev-parse", "main")) != theirs {
+		t.Fatal("newer work on GitHub was replaced")
+	}
+
+	// Reviewed again, it goes, and what left GitHub is kept here.
+	if p, err = a.PlanReplace(ctx); err != nil || len(p.Leaving) != 2 || p.OnGitHub != theirs {
+		t.Fatalf("second plan: %+v %v", p, err)
+	}
+	m, err := a.Replace(ctx, p)
+	if err != nil || m.Old != theirs || m.New != p.Yours {
+		t.Fatalf("replace: %+v %v", m, err)
+	}
+	if strings.TrimSpace(gitOut(t, l.remote, "rev-parse", "main")) != p.Yours {
+		t.Fatal("GitHub's copy was not replaced")
+	}
+	if strings.TrimSpace(gitOut(t, l.dir, "rev-parse", p.Kept)) != theirs {
+		t.Fatal("the replaced work was not kept")
+	}
+	if _, err := a.PlanReplace(ctx); problemKind(t, err) != ProblemInput {
+		t.Fatalf("replace when up to date: %v", err)
+	}
+
+	// GitHub's branch protection is respected, not worked around.
+	git(t, other, "fetch", "-q", "origin")
+	git(t, other, "reset", "-q", "--hard", "origin/main")
+	commitFile(t, other, "e.txt", "e\n", "Add e")
+	git(t, other, "push", "-q", "origin", "main")
+	hook := filepath.Join(l.remote, "hooks", "pre-receive")
+	os.WriteFile(hook, []byte("#!/bin/sh\necho 'error: GH006: Protected branch update failed for refs/heads/main.' >&2\nexit 1\n"), 0o755)
+	commitFile(t, l.dir, "f.txt", "f\n", "Add f")
+	if p, err = a.PlanReplace(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Replace(ctx, p); problemKind(t, err) != ProblemProtected {
+		t.Fatalf("replace a protected branch: %v", err)
+	}
+	if _, err := a.Replace(ctx, &ReplacePlan{Branch: "main"}); problemKind(t, err) != ProblemInput {
+		t.Fatalf("replace without a plan: %v", err)
+	}
+
+	// A branch only here has nothing to replace.
+	git(t, l.dir, "checkout", "-q", "-b", "idea")
+	if _, err := a.PlanReplace(ctx); problemKind(t, err) != ProblemInput {
+		t.Fatalf("replace a local branch: %v", err)
+	}
+	for _, w := range l.writes {
+		if w != gitop.OpFetch && w != gitop.OpPush {
+			t.Fatalf("unexpected write %s", w)
+		}
+	}
+}

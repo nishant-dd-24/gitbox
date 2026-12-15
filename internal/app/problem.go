@@ -29,6 +29,7 @@ const (
 	ProblemExists        = "exists"         // a branch with that name exists
 	ProblemCurrent       = "current-branch" // the current branch cannot be deleted
 	ProblemUnmerged      = "unmerged"       // the branch has work no other branch has
+	ProblemProtected     = "protected"      // GitHub protects the branch
 )
 
 // Problem is a failure in plain language (addendum §9): what happened,
@@ -113,7 +114,12 @@ func (a *App) translate(req gitop.Request, err error) error {
 			p.Safe = "Nothing has been lost."
 			p.Next = "Choose which changes to keep in them first."
 		case gitop.ErrRejected:
+			if req.Lease != "" {
+				return changedSinceProblem(req.Branch).with(err, ge.Detail)
+			}
 			return behindProblem(req.Branch, 0, false).with(err, ge.Detail)
+		case gitop.ErrProtected:
+			return protectedProblem(req.Branch).with(err, ge.Detail)
 		case gitop.ErrDiverged:
 			return divergedProblem(req.Branch).with(err, ge.Detail)
 		case gitop.ErrLocalChanges:
