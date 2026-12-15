@@ -41,7 +41,14 @@ func containerBackend(t *testing.T) *container.Backend {
 
 func containerSession(t *testing.T, repo string, cmd ...string) (session.Params, *container.Backend, string) {
 	b := containerBackend(t)
-	p, _, out := sessionParams(t, repo, cmd...)
+	p, msgs, out := sessionParams(t, repo, cmd...)
+	// The engine's own errors reach the session's messages; show them when
+	// a test fails, since they are the only account of a refused container.
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("session messages:\n%s", msgs.String())
+		}
+	})
 	p.Container = &session.Container{
 		Kind: b.Kind, Engine: b.Path(), Image: b.Image, RootAs: b.RootAs(), Run: b.Run,
 		Limits: p.Config.Limits,
