@@ -35,6 +35,13 @@ warnings about what an operation throws away or sets aside are still
 shown. `gitbox explain WORD` explains a Git word (`gitbox explain rebase`)
 or a Gitbox operation, with the technical detail.
 
+`gitbox activity OWNER/REPO` (or `default`) lists what Gitbox changed in a
+workspace, newest first. Each entry says whether the change stayed on
+this computer or reached GitHub, and whether it can be undone, partly
+undone or not, with how. Something uploaded to GitHub is never called
+undoable, because others may already have it. The list is kept on this
+computer only.
+
 ## Signing in
 
 Public repositories need no sign-in to clone and fetch. To push, or to

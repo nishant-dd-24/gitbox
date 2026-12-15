@@ -217,6 +217,8 @@ decides what Gitbox shows and how it explains it, never what the sandbox
 allows or what needs your yes.
 `gitbox explain WORD` explains a Git word or a Gitbox operation in plain
 words, with the technical detail after it.
+`gitbox activity OWNER/REPO` lists what Gitbox changed in a workspace,
+whether it reached GitHub, and how far each change can be undone.
 
 Behind a company or lab proxy, set `network.upstream_proxy` to
 `http://host:port`. Gitbox ignores `HTTPS_PROXY` and the other proxy

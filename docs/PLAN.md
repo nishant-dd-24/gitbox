@@ -170,7 +170,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 14.1 | `ui`, `git`, `recovery` config sections with validation; setup-time level choice, changeable later (D-060) | done |
 | 14.2 | Operation availability matrix (addendum 7.1); disclosure per screen ("More options", remembered) and a command palette; levels set defaults only (D-048). Data, memory and search done (D-061); drawn in 15 and 16 | done |
 | 14.3 | Plain-language explanations with optional technical details (D-062) | done |
-| 14.4 | Activity history (persistent, local; reversible flag never overstated) | todo |
+| 14.4 | Activity history (persistent, local; reversible flag never overstated) | done (D-063) |
 | 14.5 | Test: experience level never changes security requirements | todo |
 
 ## Phase 15 — TUI, Bubbletea (addendum §4.1, §4.3; D-031; UI rules D-028)
