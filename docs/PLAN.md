@@ -68,7 +68,7 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 | 5.2 | In-memory token store, wipe, non-dumpable supervisor | done |
 | 5.3 | Git smart-HTTP broker with strict request filter | done |
 | 5.4 | Clone/reopen through broker, remote rewrite | done |
-| 5.5 | Conformance: cred-*, git-hooks; fake-GitHub integration test | todo |
+| 5.5 | Conformance: cred-*, git-hooks; fake-GitHub integration test | done |
 | 5.R | Phase 5 review | todo |
 
 v0.1.0 = Phases 0–5 (SRS §13, §17).
