@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,9 @@ import (
 // directory and only from a snapshot whose every blob matches its hash;
 // discard asks first.
 func runRecover(opts *Options, cfg *config.Config, env Env) int {
+	if opts.Recover.Action == "upload" {
+		return runRecoverUpload(context.Background(), opts, cfg, env)
+	}
 	mgr, err := workspace.NewManager(cfg.WorkspaceRoot)
 	if err == nil {
 		err = recoverAction(opts.Recover, mgr, env)

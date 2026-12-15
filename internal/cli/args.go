@@ -72,7 +72,7 @@ type Options struct {
 
 // RecoverArgs are the arguments of `gitbox recover` (PLAN 9.12).
 type RecoverArgs struct {
-	Action    string // "list", "show", "diff", "restore" or "discard"
+	Action    string // "list", "show", "diff", "restore", "discard" or "upload"
 	Repo      string // list: OWNER/REPO, "default", or "" for every workspace
 	ID        string // show, diff, restore, discard: the snapshot
 	With      string // diff: another snapshot instead of the workspace
@@ -293,6 +293,12 @@ func parseRecover(args []string) (*Options, error) {
 			r.Sensitive = true
 		case a == "--yes":
 			r.Yes = true
+		case name == "--profile":
+			if o.Profile, err = value(); err == nil && o.Profile != "strict" && o.Profile != "standard" {
+				err = usageErr("unknown profile %q (want strict or standard)", o.Profile)
+			}
+		case name == "--log-file":
+			o.LogFile, err = value()
 		case a == "-v" || a == "--verbose":
 			o.Verbose = true
 		case strings.HasPrefix(a, "-"):
@@ -316,13 +322,13 @@ func parseRecover(args []string) (*Options, error) {
 		if len(pos) == 1 {
 			r.Repo = pos[0]
 		}
-	case "show", "diff", "restore", "discard":
+	case "show", "diff", "restore", "discard", "upload":
 		if len(pos) != 1 {
 			return nil, usageErr("recover %s needs one snapshot id", r.Action)
 		}
 		r.ID = pos[0]
 	default:
-		return nil, usageErr("unknown recover action %q (want list, show, diff, restore or discard)", r.Action)
+		return nil, usageErr("unknown recover action %q (want list, show, diff, restore, discard or upload)", r.Action)
 	}
 	if r.To != "" && r.Action != "restore" {
 		return nil, usageErr("--to only applies to recover restore")
@@ -332,6 +338,9 @@ func parseRecover(args []string) (*Options, error) {
 	}
 	if (r.With != "" || r.Files || r.Sensitive) && r.Action != "diff" {
 		return nil, usageErr("--with, --files and --sensitive only apply to recover diff")
+	}
+	if (o.Profile != "" || o.LogFile != "") && r.Action != "upload" {
+		return nil, usageErr("--profile and --log-file only apply to recover upload")
 	}
 	return o, nil
 }
@@ -380,6 +389,9 @@ Commands:
                         overwritten
   recover discard ID [--yes]
                         delete a snapshot (asks for confirmation)
+  recover upload ID [--profile P] [--log-file F]
+                        after review, push a snapshot to a new branch
+                        gitbox/recovery/SESSION/ID (sensitive files stay out)
   --version             print version
   -h, --help            this help
 
