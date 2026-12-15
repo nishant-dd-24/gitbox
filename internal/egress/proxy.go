@@ -123,6 +123,7 @@ func (p *Proxy) Serve(l net.Listener) error {
 	p.mu.Unlock()
 
 	sem := make(chan struct{}, p.MaxConns)
+	refusing := make(chan struct{}, refusers)
 	for {
 		c, err := l.Accept()
 		if err != nil {
@@ -136,16 +137,14 @@ func (p *Proxy) Serve(l net.Listener) error {
 		}
 		if !rate.Allow() {
 			p.Log.Infof("egress: refused connection: more than %d new connections in a short time", p.Burst)
-			reply(c, 429, "too many new connections in a short time")
-			c.Close()
+			refuseConn(c, 429, "too many new connections in a short time", refusing)
 			continue
 		}
 		select {
 		case sem <- struct{}{}:
 		default:
 			p.Log.Infof("egress: refused connection: %d tunnels already open", p.MaxConns)
-			reply(c, 503, "too many connections")
-			c.Close()
+			refuseConn(c, 503, "too many connections", refusing)
 			continue
 		}
 		if !p.track(c) {
@@ -385,6 +384,36 @@ func (p *Proxy) viaUpstream(ctx context.Context, host string, port int) (net.Con
 	}
 	c.SetDeadline(time.Time{})
 	return c, nil
+}
+
+// refusers bounds the connections being refused at once; past it a
+// connection is closed with no answer.
+const refusers = 8
+
+// refuseConn answers a connection that will not be served. Closing a
+// socket whose request was never read makes the kernel reset it, and the
+// client may then see the reset instead of the answer; so the request is
+// read (up to the header limit, for at most a second) before the reply,
+// in a goroutine bounded by slots.
+func refuseConn(c net.Conn, status int, reason string, slots chan struct{}) {
+	select {
+	case slots <- struct{}{}:
+	default:
+		c.Close()
+		return
+	}
+	go func() {
+		defer func() { c.Close(); <-slots }()
+		c.SetReadDeadline(time.Now().Add(time.Second))
+		br := bufio.NewReaderSize(io.LimitReader(c, maxHeaderBytes), 512)
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil || line == "\r\n" || line == "\n" {
+				break
+			}
+		}
+		reply(c, status, reason)
+	}()
 }
 
 func defaultResolve(ctx context.Context, host string) ([]netip.Addr, error) {
