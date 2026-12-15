@@ -153,6 +153,9 @@ Before re-executing inside a systemd user scope, Gitbox now starts a throwaway s
 
 Phase 8 is done.
 
+## Phase 9 — in progress
+Exit status is now stable and documented (D-050): Gitbox's own refusals and failures exit 125 instead of 1, 2 or 3, a missing command 127 and an unrunnable one 126 (from inside the sandbox, as a shell does), and `--check` keeps 1 for "cannot run here". Integration test for 126/127; unit test fixing the values.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

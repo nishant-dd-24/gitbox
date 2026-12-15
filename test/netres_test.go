@@ -144,7 +144,7 @@ func TestMemoryLimitEnforced(t *testing.T) {
 	if strings.Contains(string(out), "survived") || code == 0 {
 		t.Fatalf("allocation of 400 MB succeeded under a 64 MiB limit (exit %d): %s", code, out)
 	}
-	// Only a kill counts: a command that could not start (122, 126, 127)
+	// Only a kill counts: a command that could not start (126, 127)
 	// or failed on its own would pass the check above and prove nothing.
 	if code <= 128 {
 		t.Fatalf("command ended with status %d, not killed by a signal: %s", code, out)

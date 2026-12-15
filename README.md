@@ -130,6 +130,11 @@ gitbox [options] [OWNER/REPO] [-- COMMAND [ARGS...]]
   Podman, then rootless Docker, and only picks one that satisfies the whole
   profile, and says why it skipped any before it. Rootful Docker or Podman
   is never used.
+- **Exit status.** A session exits with its command's status. Gitbox's
+  own outcomes use the shell's codes: 124 a time limit ended the session,
+  125 Gitbox refused or failed (it says why), 126 the command could not
+  be run, 127 it was not found, 128+n it ended on signal n. `--check`
+  exits 0 when the profile can run here and 1 when it cannot.
 - **Workspaces** live under `~/gitbox/workspaces/` (configurable as
   `workspace_root`) and survive sessions; nothing else does.
 - **Sign-in.** Private repositories and push need a GitHub App or OAuth

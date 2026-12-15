@@ -80,13 +80,13 @@ func TestCheckVerdicts(t *testing.T) {
 	registryFunc = func(*hostcheck.Facts, *config.Config) backend.Registry {
 		return backend.Registry{"bwrap": stub{"bwrap", partial}}
 	}
-	if c, out, _ := run(t, "--check", "--config", cfg); c != ExitFailure || !strings.Contains(out, "cgroup-memory") {
+	if c, out, _ := run(t, "--check", "--config", cfg); c != ExitCheckFailed || !strings.Contains(out, "cgroup-memory") {
 		t.Fatalf("strict without memory limit must fail: %d\n%s", c, out)
 	}
 	if c, out, _ := run(t, "--check", "--config", cfg, "--profile", "standard"); c != ExitOK || !strings.Contains(out, "NOT ENFORCED") {
 		t.Fatalf("standard must pass and announce: %d\n%s", c, out)
 	}
-	if c, _, _ := run(t, "--check", "--config", cfg, "--docker"); c != ExitFailure {
+	if c, _, _ := run(t, "--check", "--config", cfg, "--docker"); c != ExitCheckFailed {
 		t.Fatalf("docker not in build must fail, not fall back: %d", c)
 	}
 }
@@ -115,5 +115,14 @@ func TestRunRefusesUnsatisfiedProfile(t *testing.T) {
 	}
 	if c, _, errOut := run(t, "--config", emptyConfig(t)); c != ExitNotBuiltYet {
 		t.Fatalf("stub backend: %d\n%s", c, errOut)
+	}
+}
+
+// D-050: these numbers are a promise to scripts; changing one is a
+// breaking change that needs a decision entry.
+func TestExitCodesStable(t *testing.T) {
+	if ExitOK != 0 || ExitCheckFailed != 1 || ExitGitbox != 125 ||
+		ExitFailure != 125 || ExitUsage != 125 || ExitNotBuiltYet != 125 {
+		t.Fatal("exit codes changed")
 	}
 }

@@ -107,15 +107,18 @@ func Prepare(dir, remote string, stderr io.Writer) error {
 }
 
 // Main is `__gitprep REMOTE -- COMMAND...`. A failed preparation ends the
-// session with status 1 before the command runs.
+// session with Gitbox's own status, 125, before the command runs (D-050).
+// exitGitbox is cli.ExitGitbox; this package cannot import cli.
+const exitGitbox = 125
+
 func Main(args []string) int {
 	if len(args) < 3 || args[1] != "--" {
 		fmt.Fprintln(os.Stderr, "gitbox: __gitprep: bad arguments")
-		return 2
+		return exitGitbox
 	}
 	if err := Prepare(".", args[0], os.Stderr); err != nil {
 		fmt.Fprintf(os.Stderr, "gitbox: %v\n", err)
-		return 1
+		return exitGitbox
 	}
 	cmd := args[2:]
 	path, err := exec.LookPath(cmd[0])

@@ -90,13 +90,13 @@ func runCheck(ctx context.Context, opts *Options, cfg *config.Config, env Env) i
 	}
 	if f.IsRoot {
 		sayf(out, "\nResult: Gitbox must not run as root.\n")
-		return ExitFailure
+		return ExitCheckFailed
 	}
 	s, err := backend.Select(ctx, reg, cfg.Backend, p)
 	if err != nil {
 		sayf(out, "\nResult: configured backend %q with profile %s cannot start:\n  %s\n",
 			cfg.Backend, cfg.Profile, strings.ReplaceAll(err.Error(), "\n", "\n  "))
-		return ExitFailure
+		return ExitCheckFailed
 	}
 	sayf(out, "\nResult: a session would use backend %s, %s\n", s.Backend.Name(), s.Verdict)
 	if e := s.Explain(); e != "" {

@@ -16,12 +16,20 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/version"
 )
 
-// Exit codes.
+// Exit codes (D-050, DESIGN "Exit status"). A session otherwise exits
+// with its command's own status.
 const (
-	ExitOK          = 0
-	ExitFailure     = 1 // runtime failure, failed security requirement
-	ExitUsage       = 2 // invalid arguments or configuration
-	ExitNotBuiltYet = 3 // command exists in the CLI but not in this build
+	ExitOK = 0
+	// ExitCheckFailed is a result of --check, not a failure: the
+	// configured profile cannot run on this host.
+	ExitCheckFailed = 1
+	// ExitGitbox means Gitbox refused or failed; the first line it printed
+	// says why. The three names below mark where; the code is the same so
+	// that a script can tell Gitbox's failures from its command's.
+	ExitGitbox      = 125
+	ExitFailure     = ExitGitbox // runtime failure, failed security requirement
+	ExitUsage       = ExitGitbox // invalid arguments or configuration
+	ExitNotBuiltYet = ExitGitbox // command exists in the CLI but not in this build
 )
 
 // Env carries process-level dependencies so tests can substitute them.

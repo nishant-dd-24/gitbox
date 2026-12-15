@@ -105,10 +105,18 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 			sayf(env.Stderr, "gitbox: %v before the command started\n", err)
 			return t.Code
 		}
-		if !errors.Is(err, session.ErrCleanup) && !errors.Is(err, backend.ErrVerification) {
+		switch {
+		case errors.Is(err, session.ErrCleanup):
+			// Reported by session.Run; the command's own result is still
+			// worth knowing, but the run as a whole failed.
+			if code >= 0 {
+				sayf(env.Stderr, "gitbox: the command exited with status %d; exiting %d because cleanup was incomplete\n", code, ExitGitbox)
+			}
+		case errors.Is(err, backend.ErrVerification):
+		default:
 			sayf(env.Stderr, "gitbox: %v\n", err)
 		}
-		return ExitFailure
+		return ExitGitbox
 	}
 	return code
 }

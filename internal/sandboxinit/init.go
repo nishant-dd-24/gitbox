@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -35,11 +36,14 @@ const (
 // Anything else, including EOF, aborts.
 const Proceed = 'G'
 
-// Exit codes used before the command starts.
+// Exit codes used before the command starts. 126 and 127 follow the
+// shell (D-050); 120 and 121 mean Gitbox's own start inside the sandbox
+// failed after verification, which a command could also return.
 const (
-	ExitUsage   = 120
-	ExitAborted = 121
-	ExitExec    = 122
+	ExitUsage    = 120
+	ExitAborted  = 121
+	ExitExec     = 126 // found but could not be run
+	ExitNotFound = 127
 )
 
 // Options are the parsed `__init` arguments.
@@ -187,6 +191,9 @@ func Main(args []string) int {
 	path, err := exec.LookPath(o.Command[0])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gitbox:", err)
+		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+			return ExitNotFound
+		}
 		return ExitExec
 	}
 	// The command inherits exactly stdin, stdout and stderr.

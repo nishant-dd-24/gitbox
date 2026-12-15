@@ -197,3 +197,23 @@ func syncLimits(p *session.Params) {
 	l := p.Config.Limits
 	p.Limits = backend.Limits{MemoryMiB: l.MemoryMiB, CPUs: l.CPUs, Pids: l.Pids}
 }
+
+// D-050: a command that is not there exits 127 and one that cannot be
+// run exits 126, as in a shell, so a script can tell them from Gitbox's
+// own failures (125).
+func TestSessionCommandNotRunnable(t *testing.T) {
+	for _, c := range []struct {
+		cmd  string
+		want int
+	}{
+		{"/no/such/command", 127},
+		{"no-such-command-gitbox", 127},
+		{"/etc/hostname", 126},
+	} {
+		p, msgs, _ := sessionParams(t, "", c.cmd)
+		code, err := session.Run(context.Background(), p)
+		if err != nil || code != c.want {
+			t.Errorf("%s: code %d err %v, want %d\n%s", c.cmd, code, err, c.want, msgs)
+		}
+	}
+}
