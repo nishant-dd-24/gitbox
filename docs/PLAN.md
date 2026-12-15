@@ -113,8 +113,8 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 9.1 | Error taxonomy with stable exit codes | done (D-050; 125 for Gitbox, 126/127 for the command, values fixed by a unit test) |
 | 9.2 | Broker/proxy crash detection ends the session | done (a stopped listener or a panicking handler ends the session with 125 and the reason; unit tests for both, integration test for the proxy) |
 | 9.3 | Cleanup retries with bounded time; partial-cleanup report | done (3 tries 200 ms apart, 20 s per step, 60 s for retries in all; report lists every step) |
-| 9.4 | Recovery store: content-addressed blobs, manifests, permissions, atomic snapshot write (D-021, D-046; was 12.1) | todo |
-| 9.5 | Integrity check: incomplete or corrupt snapshots detected and never used to overwrite (was 12.2) | todo |
+| 9.4 | Recovery store: content-addressed blobs, manifests, permissions, atomic snapshot write (D-021, D-046; was 12.1) | done (`internal/recovery`; per-workspace blobs, GC under the workspace lock) |
+| 9.5 | Integrity check: incomplete or corrupt snapshots detected and never used to overwrite (was 12.2) | done (strict manifest parsing and limits, blobs verified on every read; restore uses only verified snapshots, 9.12) |
 | 9.6 | Snapshot content: file list from `git ls-files -z` in a sandbox, host-side validation, no symlink following, size limits, sensitive-file filter (was 12.3) | todo |
 | 9.7 | Snapshots at session end, normal and unexpected, after the sandbox is terminated (was 12.4) | todo |
 | 9.8 | Periodic snapshots, skipped when unchanged, crash and power-loss safe (was 12.5) | todo |

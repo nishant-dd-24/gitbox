@@ -160,6 +160,8 @@ If the egress proxy or the Git broker stops serving, or one of their handlers pa
 
 Cleanup now retries a failed step (3 tries, 200 ms apart), abandons a step that hangs for 20 s so the others still run, stops retrying after 60 s, and, when anything is left, prints every step with its result and tries and points to `gitbox --cleanup`. Unit tests cover a step that succeeds on the third try, one that always fails, one that hangs, a skipped one and the overall budget. Not tried against a real stuck kernel resource.
 
+The recovery store exists (`internal/recovery`, D-021/D-046): content-addressed blobs, atomically committed manifests, private permissions, strict manifest checks, blobs verified on read, incomplete and corrupt snapshots listed as such, discard and garbage collection. Unit tests, also as the non-root user; nothing writes snapshots yet (9.6–9.8).
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|
