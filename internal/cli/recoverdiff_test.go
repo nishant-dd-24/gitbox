@@ -69,3 +69,30 @@ func TestRecoverDiff(t *testing.T) {
 		}
 	}
 }
+
+// A file name or branch from the sandbox cannot act on the terminal or
+// forge a line of the listing: sayf already escapes control characters,
+// and textsafe.Line also escapes newlines.
+func TestRecoverShowEscapesNames(t *testing.T) {
+	cfg, base, _ := recoverFixture(t)
+	ws := filepath.Join(base, "evil")
+	os.MkdirAll(ws, 0o700)
+	name := "a\x1b]0;pwned\x07.txt\nfiles        0"
+	os.WriteFile(filepath.Join(ws, name), []byte("x"), 0o644)
+	os.Symlink("\x1b[2Jt", filepath.Join(ws, "l"))
+	st, _ := recovery.Open(filepath.Join(base, "state"), "hello")
+	m, err := recovery.Capture(st, ws, []string{name, "l"}, recovery.CaptureOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Repo, m.Session, m.Reason, m.Consistency, m.Branch = "octo/hello", "1a2b3c4d5e6f7089", recovery.ReasonSessionEnd, recovery.Complete, "main\x1b[31m\nfake"
+	if err := st.Commit(m); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"recover", "show", m.ID}, {"recover"}} {
+		_, out, _ := runIn(t, "", append(args, "--config", cfg)...)
+		if strings.ContainsAny(out, "\x1b\x07") || strings.Contains(out, "\nfiles        0") || strings.Contains(out, "\nfake") {
+			t.Fatalf("%v printed a raw control character:\n%q", args, out)
+		}
+	}
+}

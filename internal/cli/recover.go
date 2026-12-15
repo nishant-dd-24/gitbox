@@ -12,6 +12,7 @@ import (
 
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
@@ -174,7 +175,7 @@ func snapshotLine(in recovery.Info) string {
 			sensitive++
 		}
 	}
-	at := m.Branch
+	at := textsafe.Line(m.Branch, 0)
 	if m.BaseCommit != "" {
 		if at == "" {
 			at = "detached"
@@ -210,7 +211,7 @@ func recoverShow(key string, in *recovery.Info, w io.Writer) error {
 		sayf(w, "base commit  %s\n", m.BaseCommit)
 	}
 	if m.Branch != "" {
-		sayf(w, "branch       %s\n", m.Branch)
+		sayf(w, "branch       %s\n", textsafe.Line(m.Branch, 0))
 	}
 	sayf(w, "files        %d\n", len(m.Files))
 	for _, e := range m.Files {
@@ -219,15 +220,15 @@ func recoverShow(key string, in *recovery.Info, w io.Writer) error {
 			flag = "  [sensitive]"
 		}
 		if e.Type == "symlink" {
-			sayf(w, "  link  %s -> %s\n", e.Path, e.Link)
+			sayf(w, "  link  %s -> %s\n", textsafe.Line(e.Path, 0), textsafe.Line(e.Link, 0))
 			continue
 		}
-		sayf(w, "  %04o  %8s  %s%s\n", e.Mode, humanBytes(e.Size), e.Path, flag)
+		sayf(w, "  %04o  %8s  %s%s\n", e.Mode, humanBytes(e.Size), textsafe.Line(e.Path, 0), flag)
 	}
 	if len(m.Skipped) > 0 {
 		sayf(w, "left out      %d\n", len(m.Skipped))
 		for _, s := range m.Skipped {
-			sayf(w, "  %s: %s\n", s.Path, s.Reason)
+			sayf(w, "  %s: %s\n", textsafe.Line(s.Path, 0), textsafe.Line(s.Reason, 0))
 		}
 	}
 	return nil
