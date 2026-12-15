@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 
 	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
@@ -56,22 +54,18 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 		fmt.Fprintln(env.Stderr, "gitbox: a session needs real standard input and output")
 		return ExitFailure
 	}
-	// The supervisor must survive terminal signals so cleanup always runs.
-	// They are caught (not ignored: SIG_IGN would be inherited by bwrap)
-	// and dropped; Phase 3 forwards them through the sandbox pty.
-	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTSTP)
-	defer signal.Stop(sigs)
-	go func() {
-		for range sigs {
-		}
-	}()
+	// session.Run owns signal handling (SRS §8.2).
 	code, err := session.Run(ctx, session.Params{
 		Bwrap: bw.Path(), Self: bw.Self(), Config: cfg, Repo: opts.Repo, Command: opts.ExecArgs,
 		RuntimeBase: f.RuntimeBase, Stdin: stdin, Stdout: stdout, Stderr: env.Stderr,
 		Log: logx.New(env.Stderr, level),
 	})
 	if err != nil {
+		var t *session.Terminated
+		if errors.As(err, &t) {
+			fmt.Fprintf(env.Stderr, "gitbox: %v before the command started\n", err)
+			return t.Code
+		}
 		if !errors.Is(err, session.ErrCleanup) && !errors.Is(err, bwrap.ErrVerification) {
 			fmt.Fprintf(env.Stderr, "gitbox: %v\n", err)
 		}

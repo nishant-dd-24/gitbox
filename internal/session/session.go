@@ -50,7 +50,14 @@ var ErrCleanup = errors.New("cleanup incomplete")
 
 // Run executes a session and returns the command's exit status. A non-nil
 // error means the command did not run to completion or cleanup failed.
+// A session ended by a termination trigger (signal, terminal closure)
+// while the command ran returns 128+signal and no error.
 func Run(ctx context.Context, p Params) (code int, err error) {
+	// Signals are watched from the start until after cleanup, so no
+	// trigger can interrupt cleanup itself.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	defer watchSignals(cancel)()
 	id, err := NewID()
 	if err != nil {
 		return -1, err
@@ -120,6 +127,14 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	if len(cmd) == 0 {
 		cmd = []string{shell}
 	}
+	term, err := newTerminal(p.Stdin, p.Stdout, p.Stderr)
+	if err != nil {
+		return -1, err
+	}
+	cleanup.add("restore host terminal", term.close)
+	if err := interrupted(ctx); err != nil {
+		return -1, err
+	}
 	lim := p.Config.Limits
 	spec := bwrap.Spec{
 		Self:       p.Self,
@@ -130,19 +145,22 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		Env:        bwrap.SandboxEnv(id, shell, os.Getenv("TERM"), nil),
 		Command:    cmd,
 	}
-	sb, err := bwrap.Start(ctx, bwrap.StartConfig{
-		Bwrap: p.Bwrap, Spec: spec, NoFile: uint64(lim.OpenFiles),
-		Stdin: p.Stdin, Stdout: p.Stdout, Stderr: stderrFile(p),
-	})
+	sc := bwrap.StartConfig{Bwrap: p.Bwrap, Spec: spec, NoFile: uint64(lim.OpenFiles)}
+	term.configure(&sc)
+	sb, err := bwrap.Start(ctx, sc)
 	if err != nil {
 		return -1, err
 	}
+	term.started()
 	cleanup.add("terminate sandbox", func() error {
 		sb.Kill()
 		return sb.VerifyGone(5 * time.Second)
 	})
 	_ = m.To(Verifying, "")
 	findings, err := sb.Verify()
+	if ierr := interrupted(ctx); ierr != nil {
+		return -1, ierr
+	}
 	if err != nil {
 		fmt.Fprintf(p.Stderr, "gitbox: the sandbox did not pass verification; nothing was run.\n%s", bwrap.Describe(findings))
 		return -1, err
@@ -152,18 +170,28 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, err
 	}
 	_ = m.To(Running, "")
+	if err := term.attach(sb, func(t *Terminated) { cancel(t) }); err != nil {
+		return -1, err
+	}
 	code, err = sb.Wait()
+	term.detach()
+	var t *Terminated
+	if errors.As(context.Cause(ctx), &t) {
+		log.Infof("session terminated: %s", t.Reason)
+		fmt.Fprintf(p.Stderr, "gitbox: session terminated (%s)\n", t.Reason)
+		return t.Code, nil
+	}
 	log.Infof("command exited with status %d", code)
 	return code, err
 }
 
-// stderrFile returns the stderr for bwrap: the caller's stderr when it is
-// a file, else /dev/null (bwrap needs a real descriptor).
-func stderrFile(p Params) *os.File {
-	if f, ok := p.Stderr.(*os.File); ok {
-		return f
+// interrupted returns the termination cause once the session's context
+// has been cancelled.
+func interrupted(ctx context.Context) error {
+	if ctx.Err() == nil {
+		return nil
 	}
-	return p.Stdout
+	return context.Cause(ctx)
 }
 
 // steps is a LIFO list of cleanup actions. Every step runs even when an
