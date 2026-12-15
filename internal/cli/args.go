@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/config"
 )
@@ -118,6 +119,30 @@ type GitArgs struct {
 	// listed (1 is the oldest): "N" or "keep:N", "drop:N", "fold:N",
 	// "join:N". Empty lists the checkpoints.
 	Steps []string
+	// Forget-kept: the numbers from the kept list, or every one older
+	// than OlderThan, or All.
+	Which     []int
+	OlderThan time.Duration
+	All       bool
+}
+
+// parseAge reads an age such as 30d, 12h or 90m: at least a minute, at
+// most ten years.
+func parseAge(v string) (time.Duration, error) {
+	var d time.Duration
+	var err error
+	if n, found := strings.CutSuffix(v, "d"); found {
+		var days int
+		if days, err = strconv.Atoi(n); err == nil {
+			d = time.Duration(days) * 24 * time.Hour
+		}
+	} else {
+		d, err = time.ParseDuration(v)
+	}
+	if err != nil || d < time.Minute || d > 3650*24*time.Hour {
+		return 0, usageErr("--older-than takes an age such as 30d, 12h or 90m")
+	}
+	return d, nil
 }
 
 // stepRE is one rearrange step.
@@ -616,6 +641,13 @@ Commands:
                         before (fold:N, join:N) (rebase); without steps,
                         lists them numbered; asks first, keeps the branch
                         as it was; conflicts as combine
+  git OWNER/REPO|default kept
+                        list the old checkpoints Gitbox kept when a reset,
+                        delete, amend, rearrange or replace moved past them
+  git OWNER/REPO|default forget-kept N...|--older-than AGE|--all
+                        stop keeping the kept checkpoints chosen by their
+                        number in that list, by age (30d, 12h) or all;
+                        lists them and needs their count typed
   git OWNER/REPO upload  review and upload the current branch's checkpoints
                         to GitHub; asks first, never overwrites newer work
   git OWNER/REPO upload --replace
@@ -704,6 +736,13 @@ func parseGit(args []string) (*Options, error) {
 			}
 		case a == "--staged":
 			g.Staged = true
+		case a == "--all":
+			g.All = true
+		case name == "--older-than":
+			var v string
+			if v, err = value(); err == nil {
+				g.OlderThan, err = parseAge(v)
+			}
 		case a == "--replace":
 			g.Replace = true
 		case a == "-v" || a == "--verbose":
@@ -718,14 +757,14 @@ func parseGit(args []string) (*Options, error) {
 		}
 	}
 	if len(pos) < 2 {
-		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset, amend, copy or rearrange)")
+		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset, amend, copy, rearrange, kept or forget-kept)")
 	}
 	o.Repo, g.Action, pos = pos[0], pos[1], pos[2:]
 	if o.Repo == "default" {
 		o.Repo = ""
 	}
 	switch g.Action {
-	case "status", "branches", "upload", "get", "finish", "abort":
+	case "status", "branches", "upload", "get", "finish", "abort", "kept":
 		if len(pos) > 0 {
 			return nil, usageErr("git %s takes no arguments", g.Action)
 		}
@@ -766,6 +805,23 @@ func parseGit(args []string) (*Options, error) {
 		if g.Action == "resolve" && (len(g.Paths) == 0 || g.Keep == "") {
 			return nil, usageErr("git resolve needs --keep mine|theirs|edited and the files: git %s resolve --keep mine -- PATH...", workspaceName(o.Repo))
 		}
+	case "forget-kept":
+		for _, p := range pos {
+			n, cerr := strconv.Atoi(p)
+			if cerr != nil || n < 1 || n > 500 {
+				return nil, usageErr("git forget-kept takes numbers from the kept list (git %s kept)", workspaceName(o.Repo))
+			}
+			g.Which = append(g.Which, n)
+		}
+		modes := 0
+		for _, m := range []bool{len(g.Which) > 0, g.OlderThan > 0, g.All} {
+			if m {
+				modes++
+			}
+		}
+		if modes != 1 {
+			return nil, usageErr("git forget-kept takes numbers from the kept list, --older-than AGE or --all (one of them)")
+		}
 	case "diff", "save", "discard", "amend":
 		if g.Action == "amend" && g.Message == "" && len(g.Paths) == 0 {
 			return nil, usageErr("git amend needs -m TEXT, files after --, or both")
@@ -774,7 +830,7 @@ func parseGit(args []string) (*Options, error) {
 			return nil, usageErr("put the files after --: git %s %s -- PATH...", o.Repo, g.Action)
 		}
 	default:
-		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset, amend, copy or rearrange)", g.Action)
+		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset, amend, copy, rearrange, kept or forget-kept)", g.Action)
 	}
 	if g.Message != "" && g.Action != "save" && g.Action != "amend" {
 		return nil, usageErr("-m only applies to git save and git amend")
@@ -796,6 +852,9 @@ func parseGit(args []string) (*Options, error) {
 	}
 	if g.Limit != 0 && g.Action != "log" {
 		return nil, usageErr("--limit only applies to git log")
+	}
+	if (g.All || g.OlderThan != 0) && g.Action != "forget-kept" {
+		return nil, usageErr("--all and --older-than only apply to git forget-kept")
 	}
 	if g.Staged && g.Action != "diff" {
 		return nil, usageErr("--staged only applies to git diff")

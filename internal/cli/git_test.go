@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
@@ -41,6 +42,11 @@ func TestParseGit(t *testing.T) {
 		"git octo/x resolve a --keep edited -- -c": {Action: "resolve", Keep: "edited", Paths: []string{"a", "-c"}},
 		"git default finish":                       {Action: "finish"},
 		"git default abort":                        {Action: "abort"},
+		"git octo/x kept":                          {Action: "kept"},
+		"git octo/x forget-kept 3 1":               {Action: "forget-kept", Which: []int{3, 1}},
+		"git octo/x forget-kept --older-than 30d":  {Action: "forget-kept", OlderThan: 30 * 24 * time.Hour},
+		"git octo/x forget-kept --older-than 90m":  {Action: "forget-kept", OlderThan: 90 * time.Minute},
+		"git octo/x forget-kept --all":             {Action: "forget-kept", All: true},
 	}
 	for line, want := range good {
 		o, err := Parse(strings.Fields(line))
@@ -67,6 +73,10 @@ func TestParseGit(t *testing.T) {
 		"git octo/x log --hard", "git octo/x get --replace", "git octo/x reset a --replace",
 		"git octo/x amend", "git octo/x amend a.txt -m x", "git octo/x amend --replace -m x",
 		"git octo/x rearrange", "git octo/x rearrange a bogus:1", "git octo/x rearrange a 0", "git octo/x rearrange a fold:x", "git octo/x copy", "git octo/x copy a b", "git octo/x copy a -m x", "git octo/x amend -m x --parent 1",
+		"git octo/x kept 1", "git octo/x forget-kept", "git octo/x forget-kept 0", "git octo/x forget-kept x",
+		"git octo/x forget-kept 501", "git octo/x forget-kept 1 --all", "git octo/x forget-kept --all --older-than 1d",
+		"git octo/x forget-kept --older-than 30s", "git octo/x forget-kept --older-than 4000d", "git octo/x forget-kept --older-than soon",
+		"git octo/x status --all", "git octo/x kept --older-than 1d",
 	} {
 		if _, err := Parse(strings.Fields(line)); !errors.Is(err, ErrUsage) {
 			t.Errorf("%s: %v", line, err)

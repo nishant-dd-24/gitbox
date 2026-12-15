@@ -112,6 +112,10 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 		return runRevert(ctx, a, opts.Repo, g, env)
 	case "reset":
 		return runReset(ctx, a, opts.Repo, g, env)
+	case "kept":
+		return runKept(ctx, a, opts.Repo, env)
+	case "forget-kept":
+		return runForgetKept(ctx, a, opts.Repo, g, env)
 	case "diff":
 		var d *gitop.Diff
 		if d, err = a.Changes(ctx, g.Staged, g.Paths); err == nil {
