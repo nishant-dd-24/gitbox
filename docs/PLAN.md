@@ -121,7 +121,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 9.9 | Tests: each failure case (normal exit, terminal closure, sandbox crash, supervisor killed, power loss, failed upload) (was 12.8) | todo |
 | 9.10 | Append-only session journal | done (flock liveness, CRC-checked records, fsync per append; SIGKILL of the supervisor leaves an interrupted journal, integration-tested) |
 | 9.11 | Reconciliation of interrupted sessions on the next start | todo |
-| 9.12 | `gitbox recover` with list, show, restore and discard | todo |
+| 9.12 | `gitbox recover` with list, show, restore and discard | done (restore only from a verified snapshot, into a new directory; discard asks for the id; unit-tested, also as the non-root user) |
 
 ## Phase 10 — Emergency protocols (reading in D-016)
 | ID | Task | Status |

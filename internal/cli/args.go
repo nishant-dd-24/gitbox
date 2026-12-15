@@ -19,6 +19,7 @@ const (
 	CmdCleanup
 	CmdPanic
 	CmdAppArmorProfile
+	CmdRecover
 )
 
 func (c Command) String() string {
@@ -39,6 +40,8 @@ func (c Command) String() string {
 		return "panic"
 	case CmdAppArmorProfile:
 		return "apparmor-profile"
+	case CmdRecover:
+		return "recover"
 	}
 	return "unknown"
 }
@@ -60,6 +63,17 @@ type Options struct {
 	InstallScripts string
 	ExecArgs       []string // command to run instead of the interactive shell
 	Raw            []string // the arguments as given, for re-execution
+	// Recover holds `gitbox recover`'s arguments.
+	Recover RecoverArgs
+}
+
+// RecoverArgs are the arguments of `gitbox recover` (PLAN 9.12).
+type RecoverArgs struct {
+	Action string // "list", "show", "restore" or "discard"
+	Repo   string // list: OWNER/REPO, "default", or "" for every workspace
+	ID     string // show, restore, discard: the snapshot
+	To     string // restore: the new directory
+	Yes    bool   // discard: do not ask
 }
 
 // ErrUsage marks errors caused by invalid arguments.
@@ -71,6 +85,9 @@ func usageErr(format string, args ...any) error {
 
 // Parse parses args (without the program name).
 func Parse(args []string) (*Options, error) {
+	if len(args) > 0 && args[0] == "recover" {
+		return parseRecover(args[1:])
+	}
 	o := &Options{Command: CmdRun}
 	cmdSet := ""
 	setCmd := func(flag string, c Command) error {
@@ -231,6 +248,75 @@ func Parse(args []string) (*Options, error) {
 	return o, nil
 }
 
+// parseRecover parses `gitbox recover [ACTION] [ARGS] [OPTIONS]`.
+func parseRecover(args []string) (*Options, error) {
+	o := &Options{Command: CmdRecover}
+	r := &o.Recover
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, val, hasVal := strings.Cut(a, "=")
+		value := func() (string, error) {
+			if hasVal {
+				if val == "" {
+					return "", usageErr("%s needs a value", name)
+				}
+				return val, nil
+			}
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return "", usageErr("%s needs a value", name)
+			}
+			i++
+			return args[i], nil
+		}
+		var err error
+		switch {
+		case name == "--config":
+			o.ConfigPath, err = value()
+		case name == "--to":
+			r.To, err = value()
+		case a == "--yes":
+			r.Yes = true
+		case a == "-v" || a == "--verbose":
+			o.Verbose = true
+		case strings.HasPrefix(a, "-"):
+			err = usageErr("unknown option %q for recover", a)
+		default:
+			pos = append(pos, a)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(pos) == 0 {
+		pos = []string{"list"}
+	}
+	r.Action, pos = pos[0], pos[1:]
+	switch r.Action {
+	case "list":
+		if len(pos) > 1 {
+			return nil, usageErr("recover list takes at most one workspace")
+		}
+		if len(pos) == 1 {
+			r.Repo = pos[0]
+		}
+	case "show", "restore", "discard":
+		if len(pos) != 1 {
+			return nil, usageErr("recover %s needs one snapshot id", r.Action)
+		}
+		r.ID = pos[0]
+	default:
+		return nil, usageErr("unknown recover action %q (want list, show, restore or discard)", r.Action)
+	}
+	if r.To != "" && r.Action != "restore" {
+		return nil, usageErr("--to only applies to recover restore")
+	}
+	if r.Yes && r.Action != "discard" {
+		return nil, usageErr("--yes only applies to recover discard")
+	}
+	return o, nil
+}
+
 // Usage is the --help text.
 const Usage = `gitbox - disposable, isolated development environment
 
@@ -260,6 +346,15 @@ Commands:
                         (workspaces are kept)
   --apparmor-profile    print an AppArmor profile that lets this host's bwrap
                         use user namespaces (for an administrator to load)
+  recover [list [OWNER/REPO|default]]
+                        list recovery snapshots and interrupted sessions
+  recover show ID       what a snapshot holds
+  recover restore ID [--to DIR]
+                        write a verified snapshot into a new directory
+                        (default ~/gitbox/restored/REPO-ID); nothing is
+                        overwritten
+  recover discard ID [--yes]
+                        delete a snapshot (asks for confirmation)
   --version             print version
   -h, --help            this help
 

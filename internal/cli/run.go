@@ -70,6 +70,8 @@ func Main(args []string, env Env) int {
 		return runSession(context.Background(), opts, cfg, env)
 	case CmdCleanup:
 		return runCleanup(env)
+	case CmdRecover:
+		return runRecover(opts, cfg, env)
 	}
 	sayf(env.Stderr, "gitbox: %s is not implemented in this build yet\n", opts.Command)
 	return ExitNotBuiltYet

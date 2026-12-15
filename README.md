@@ -120,7 +120,17 @@ gitbox [options] [OWNER/REPO] [-- COMMAND [ARGS...]]
   --check            inspect host capabilities; no session is created
   --cleanup          remove state left by crashed sessions
   --version, --help
+
+gitbox recover [list [OWNER/REPO|default]]
+gitbox recover show ID
+gitbox recover restore ID [--to DIR]
+gitbox recover discard ID [--yes]
 ```
+
+- **Recovery.** Each session keeps a snapshot of the workspace's files
+  when it ends, and every 5 minutes while it runs, on the host and outside
+  every sandbox. `gitbox recover restore` writes a verified snapshot into a
+  new directory; it never changes the workspace.
 
 - **Profiles.** `strict` requires every control, including resource
   limits. `standard` runs when limits are unavailable and prints exactly
