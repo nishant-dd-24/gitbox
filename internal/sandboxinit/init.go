@@ -148,6 +148,12 @@ func Main(args []string) int {
 		fmt.Fprintln(os.Stderr, "gitbox __init: RLIMIT_NOFILE:", err)
 		return ExitAborted
 	}
+	// No core dumps from the sandbox (D-036); a container does not inherit
+	// the supervisor's limit, so __init sets it in both backends.
+	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}); err != nil {
+		fmt.Fprintln(os.Stderr, "gitbox __init: RLIMIT_CORE:", err)
+		return ExitAborted
+	}
 	rep := verify.Collect(o.Tmpfs, o.Helper)
 	err = json.NewEncoder(report).Encode(rep)
 	report.Close()

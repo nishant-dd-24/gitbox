@@ -36,7 +36,7 @@ func TestGoodReportPasses(t *testing.T) {
 	fs = append(fs, CheckNamespaces(r, hostNS(), NamespaceKinds)...)
 	fs = append(fs, CheckPrivileges(r)...)
 	fs = append(fs, CheckUID(r, -1))
-	fs = append(fs, CheckNestedUserNS(r), CheckSyscallFilter(r), CheckNetwork(r), CheckRoutes(r), CheckDirectEgress(r), CheckPids(r, 4), CheckCollectErrors(r))
+	fs = append(fs, CheckNestedUserNS(r), CheckSyscallFilter(r), CheckCoreLimit(r), CheckNetwork(r), CheckRoutes(r), CheckDirectEgress(r), CheckPids(r, 4), CheckCollectErrors(r))
 	fs = append(fs, CheckTmpfsSize(r, map[string]uint64{"/tmp": 1 << 20})...)
 	if err := fs.Err(); err != nil {
 		t.Fatal(err)
@@ -59,6 +59,7 @@ func TestEachViolationIsCaught(t *testing.T) {
 		"root uid":       func(r *Report) Findings { r.UID = 0; return Findings{CheckUID(r, -1)} },
 		"nested userns":  func(r *Report) Findings { r.NestedUser = "allowed"; return Findings{CheckNestedUserNS(r)} },
 		"no seccomp":     func(r *Report) Findings { r.Status["Seccomp"] = "0"; return Findings{CheckSyscallFilter(r)} },
+		"core dumps":     func(r *Report) Findings { r.Core = [2]uint64{0, 1 << 30}; return Findings{CheckCoreLimit(r)} },
 		"keyctl allowed": func(r *Report) Findings { r.Syscalls["keyctl"] = "allowed"; return Findings{CheckSyscallFilter(r)} },
 		"probe missing":  func(r *Report) Findings { delete(r.Syscalls, "setns"); return Findings{CheckSyscallFilter(r)} },
 		"eth0":           func(r *Report) Findings { r.Interfaces = []string{"eth0", "lo"}; return Findings{CheckNetwork(r)} },

@@ -247,6 +247,16 @@ func CheckCollectErrors(r *Report) Finding {
 	return ok("collect", "all state readable")
 }
 
+// CheckCoreLimit requires RLIMIT_CORE to be 0, soft and hard: nothing in
+// the sandbox writes a core dump, to the workspace or to a host-side core
+// handler (D-036).
+func CheckCoreLimit(r *Report) Finding {
+	if r.Core != [2]uint64{0, 0} {
+		return bad("rlimit-core", fmt.Sprintf("soft %d hard %d, want 0", r.Core[0], r.Core[1]))
+	}
+	return ok("rlimit-core", "0")
+}
+
 // CheckFileLimit requires both RLIMIT_NOFILE values to be at most max, so
 // the sandbox cannot raise its own limit.
 func CheckFileLimit(r *Report, max uint64) Finding {

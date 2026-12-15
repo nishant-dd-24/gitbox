@@ -40,6 +40,7 @@ type Report struct {
 	Env        []string          `json:"env"` // variable names only
 	TmpfsSizes map[string]uint64 `json:"tmpfs_sizes"`
 	NoFile     [2]uint64         `json:"nofile"` // RLIMIT_NOFILE soft, hard
+	Core       [2]uint64         `json:"core"`   // RLIMIT_CORE soft, hard
 	Errors     []string          `json:"errors,omitempty"`
 }
 
@@ -104,6 +105,11 @@ func Collect(tmpfsPaths []string, helper string) *Report {
 		r.NoFile = [2]uint64{rl.Cur, rl.Max}
 	} else {
 		fail("rlimit nofile", err)
+	}
+	if err := syscall.Getrlimit(syscall.RLIMIT_CORE, &rl); err == nil {
+		r.Core = [2]uint64{rl.Cur, rl.Max}
+	} else {
+		fail("rlimit core", err)
 	}
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
