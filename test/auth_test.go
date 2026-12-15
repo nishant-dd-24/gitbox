@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/session"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
@@ -118,6 +119,18 @@ git push origin HEAD:main 2>&1 | tail -2
 		if a != "" {
 			t.Fatalf("anonymous session sent credentials %q", a)
 		}
+	}
+	// PLAN 9.9: a push that failed leaves the work kept, at the commit
+	// that was not pushed.
+	all, err := recoveryStore(t, p, "public").List()
+	if err != nil || len(all) != 1 || all[0].Status != recovery.StatusOK {
+		t.Fatalf("%+v %v", all, err)
+	}
+	m := all[0].Manifest
+	readme := snapshotFile(m, "README")
+	upstream := gh.git(filepath.Join(gh.projects, "octo/public.git"), "rev-parse", "main")
+	if readme == nil || len(m.BaseCommit) != 40 || m.BaseCommit == upstream {
+		t.Fatalf("unpushed work not kept: %+v", m)
 	}
 }
 

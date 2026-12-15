@@ -118,7 +118,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 9.6 | Snapshot content: file list from `git ls-files -z` in a sandbox, host-side validation, no symlink following, size limits, sensitive-file filter (was 12.3) | done |
 | 9.7 | Snapshots at session end, normal and unexpected, after the sandbox is terminated (was 12.4) | done for every end the supervisor survives; a killed supervisor is 9.10–9.11 |
 | 9.8 | Periodic snapshots, skipped when unchanged, crash and power-loss safe (was 12.5) | done |
-| 9.9 | Tests: each failure case (normal exit, terminal closure, sandbox crash, supervisor killed, power loss, failed upload) (was 12.8) | todo |
+| 9.9 | Tests: each failure case (normal exit, terminal closure, sandbox crash, supervisor killed, power loss, failed upload) (was 12.8) | done, except power loss (UNVERIFIED: unit tests cover a snapshot or journal record cut short, not a real power cut); "failed upload" is tested as a failed push, since uploading snapshots is not built (auto-upload stays off, UX addendum) |
 | 9.10 | Append-only session journal | done (flock liveness, CRC-checked records, fsync per append; SIGKILL of the supervisor leaves an interrupted journal, integration-tested) |
 | 9.11 | Reconciliation of interrupted sessions on the next start | done (snapshot before the new sandbox starts, user told, journal resolved only when the work is kept; integration-tested after SIGKILL of a real supervisor) |
 | 9.12 | `gitbox recover` with list, show, restore and discard | done (restore only from a verified snapshot, into a new directory; discard asks for the id; unit-tested, also as the non-root user) |

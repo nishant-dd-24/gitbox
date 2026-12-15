@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/pty"
+	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/session"
 )
 
@@ -134,9 +137,63 @@ func TestSessionTerminalRelayResizeAndRestore(t *testing.T) {
 	}
 }
 
+// PLAN 9.9: when the sandbox itself dies (its init killed from outside),
+// the session ends, cleanup completes and the work is kept.
+func TestSessionEndSnapshotAfterSandboxCrash(t *testing.T) {
+	mark := "3011." + strconv.Itoa(os.Getpid())
+	p, msgs, outPath := sessionParams(t, "octo/crashed", "/bin/sh", "-c", "echo draft > /workspace/draft.txt; echo ready; sleep "+mark)
+	ch := runAsync(p)
+	deadline := time.Now().Add(10 * time.Second)
+	var init int
+	for init == 0 {
+		if b, _ := os.ReadFile(outPath); strings.Contains(string(b), "ready") {
+			out, _ := exec.Command("pgrep", "-f", "^sleep "+mark).Output()
+			if f := strings.Fields(string(out)); len(f) == 1 {
+				pid, _ := strconv.Atoi(f[0])
+				init = sandboxInit(pid)
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sandbox never started, or its init not found\n%s", msgs)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	syscall.Kill(init, syscall.SIGKILL)
+	r := waitRun(t, ch)
+	t.Logf("exit status %d", r.code)
+	if r.code == 0 {
+		t.Fatalf("a crashed sandbox reported success: %d %v\n%s", r.code, r.err, msgs)
+	}
+	if !strings.Contains(msgs.String(), "CLEANING -> DESTROYED (cleanup verified)") {
+		t.Errorf("cleanup not verified:\n%s", msgs)
+	}
+	endSnapshotHolds(t, p, "crashed", "draft.txt")
+}
+
+// sandboxInit walks up from pid to Gitbox's init inside the sandbox.
+func sandboxInit(pid int) int {
+	for i := 0; i < 10 && pid > 1; i++ {
+		cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+		if strings.Contains(string(cmd), "__init") {
+			return pid
+		}
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			return 0
+		}
+		s := string(stat)
+		f := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
+		if len(f) < 2 {
+			return 0
+		}
+		pid, _ = strconv.Atoi(f[1])
+	}
+	return 0
+}
+
 func TestSessionEndsWhenTerminalCloses(t *testing.T) {
 	h := newHostTerminal(t)
-	p, msgs, _ := sessionParams(t, "octo/hangup", "/bin/sh", "-c", "echo ready; sleep 300")
+	p, msgs, _ := sessionParams(t, "octo/hangup", "/bin/sh", "-c", "echo draft > /workspace/draft.txt; echo ready; sleep 300")
 	p.Stdin, p.Stdout = h.slave, h.slave
 	logOnFailure(t, msgs)
 	ch := runAsync(p)
@@ -155,10 +212,23 @@ func TestSessionEndsWhenTerminalCloses(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, msgs)
 		}
 	}
+	// PLAN 9.9: the work is kept when the terminal goes away.
+	endSnapshotHolds(t, p, "hangup", "draft.txt")
+}
+
+// endSnapshotHolds checks that the workspace's only snapshot is a
+// session-end snapshot holding path.
+func endSnapshotHolds(t *testing.T, p session.Params, repo, path string) {
+	t.Helper()
+	all, err := recoveryStore(t, p, repo).List()
+	if err != nil || len(all) != 1 || all[0].Status != recovery.StatusOK ||
+		all[0].Manifest.Reason != recovery.ReasonSessionEnd || snapshotFile(all[0].Manifest, path) == nil {
+		t.Fatalf("no session-end snapshot holding %s: %+v %v", path, all, err)
+	}
 }
 
 func TestSessionEndsOnSIGTERM(t *testing.T) {
-	p, msgs, outPath := sessionParams(t, "octo/sigterm", "/bin/sh", "-c", "echo ready; sleep 300")
+	p, msgs, outPath := sessionParams(t, "octo/sigterm", "/bin/sh", "-c", "echo draft > /workspace/draft.txt; echo ready; sleep 300")
 	ch := runAsync(p)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -178,4 +248,5 @@ func TestSessionEndsOnSIGTERM(t *testing.T) {
 	if !strings.Contains(msgs.String(), "CLEANING -> DESTROYED (cleanup verified)") {
 		t.Errorf("cleanup not verified:\n%s", msgs)
 	}
+	endSnapshotHolds(t, p, "sigterm", "draft.txt")
 }

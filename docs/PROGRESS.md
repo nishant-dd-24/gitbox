@@ -172,6 +172,8 @@ The next start of a workspace now keeps an interrupted session's work (9.11): be
 
 The container gap D-034 k is closed: every start and `gitbox --cleanup` remove a dead session's containers, matched by name and Gitbox's label on the local engine, before its runtime directory, and keep the directory to try again when the engine cannot remove them. Unit tests use a fake engine (names that only start the same are left alone, a remote engine is never called, a failed removal is an error). The SIGKILL conformance test now also runs on container backends, where it checks that `--cleanup` removes the surviving container and its processes; it runs in CI on rootless Podman and is UNVERIFIED on this machine (no engine) and on Docker.
 
+Failure cases (9.9), each an integration test that checks the work is kept: a normal exit; the terminal closing; SIGTERM; the sandbox's init killed from outside (the session exits 137, cleanup is verified and the end snapshot holds the file written before); the supervisor killed (the next start keeps the work, and a surviving container is removed); a push that GitHub refuses (the snapshot holds the unpushed change, and its base commit is not the one on GitHub). Power loss is UNVERIFIED: only records and snapshots cut short are tested.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|
