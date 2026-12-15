@@ -2,12 +2,19 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/app"
+	"github.com/nishant-dd-24/gitbox/internal/backend"
+	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/hostcheck"
+	"github.com/nishant-dd-24/gitbox/internal/pty"
 	"github.com/nishant-dd-24/gitbox/internal/tui"
 )
 
@@ -97,4 +104,68 @@ func TestTUICommandsParse(t *testing.T) {
 			t.Errorf("%s: %q is not a command", id, line)
 		}
 	}
+}
+
+// When no sandbox can start, gitbox ui shows the preflight gate, starts
+// nothing, and prints the cause again once the terminal is given back.
+func TestUIPreflightGate(t *testing.T) {
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Skip("no pty:", err)
+	}
+	defer master.Close()
+	defer slave.Close()
+	pty.SetSize(slave.Fd(), pty.Size{Rows: 24, Cols: 80})
+	old := registryFunc
+	registryFunc = func(*hostcheck.Facts, *config.Config) backend.Registry { return backend.Registry{} }
+	defer func() { registryFunc = old }()
+	path := filepath.Join(t.TempDir(), "c.json")
+	os.WriteFile(path, []byte(`{"profile":"standard","ui":{"experience":"beginner","interface":"tui","explanations":true}}`), 0o600)
+
+	var screen syncBuf
+	go io.Copy(&screen, master)
+	var errb bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Main([]string{"ui", "octo/hello", "--config", path}, Env{Stdin: slave, Stdout: slave, Stderr: &errb})
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(screen.String(), "does not fall back to a weaker profile") {
+		if time.Now().After(deadline) {
+			t.Fatalf("no gate:\n%q", screen.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(screen.String(), "cannot start a sandbox on this computer") {
+		t.Errorf("gate lacks its heading:\n%q", screen.String())
+	}
+	master.Write([]byte("q"))
+	select {
+	case code := <-done:
+		if code == ExitOK {
+			t.Error("a blocked start exited 0")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("gitbox ui did not quit")
+	}
+	if !strings.Contains(errb.String(), "gitbox: ") {
+		t.Errorf("the cause was not printed again: %q", errb.String())
+	}
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

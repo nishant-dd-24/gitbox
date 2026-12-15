@@ -95,22 +95,13 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 	defer replayNotes(notes, env)
 	senv := env
 	senv.Stderr = notes
-	p, done, code := prepareSession(ctx, opts, cfg, senv)
-	if p == nil {
-		return code
-	}
-	defer done()
-	a := &app.App{Repo: opts.Repo, Runner: &sessionRunner{p: p}, Identity: hostIdentity()}
-	if l := openActivity(cfg, opts.Repo, senv); l != nil {
-		a.Activity, a.RecordFailed = l, activityFailed(senv)
-	}
 	name := opts.Repo
 	if name == "" {
 		name = "default"
 	}
 	envv := os.Environ()
-	err := tui.Run(ctx, tui.Options{
-		Repo: name, App: a,
+	o := tui.Options{
+		Repo:  name,
 		Level: cfg.UI.Level(), LevelChosen: cfg.UI.Experience != "",
 		SaveLevel: func(level string) error { return config.SetExperience(path, level) },
 		Explain:   cfg.UI.Explanations,
@@ -118,8 +109,24 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 		Version:   version.String(),
 		Notes:     notes,
 		In:        in, Out: out, Env: envv,
-	})
-	if err != nil {
+	}
+	p, done, code := prepareSession(ctx, opts, cfg, senv)
+	if p == nil {
+		// The preflight gate: the TUI shows why, and starts nothing.
+		o.Blocked = notes.All()
+		if err := tui.Run(ctx, o); err != nil {
+			sayf(notes, "gitbox: the terminal interface stopped: %v\n", err)
+		}
+		return code
+	}
+	defer done()
+	a := &app.App{Repo: opts.Repo, Runner: &sessionRunner{p: p}, Identity: hostIdentity()}
+	if l := openActivity(cfg, opts.Repo, senv); l != nil {
+		a.Activity, a.RecordFailed = l, activityFailed(senv)
+	}
+	o.App = a
+	o.Sandbox = p.Backend.Name() + ", " + cfg.Profile + " profile"
+	if err := tui.Run(ctx, o); err != nil {
 		sayf(notes, "gitbox: the terminal interface stopped: %v\n", err)
 		return ExitFailure
 	}
