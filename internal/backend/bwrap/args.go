@@ -183,6 +183,7 @@ func SandboxEnv(sessionID, shell, term string, extra map[string]string) map[stri
 		"SHELL":               shell,
 		"LANG":                "C.UTF-8",
 		"GIT_CONFIG_NOSYSTEM": "1",
+		"PWD":                 WorkspaceDir, // bwrap --chdir sets it too
 		"GITBOX_SESSION":      sessionID,
 	}
 	if termRe.MatchString(term) {

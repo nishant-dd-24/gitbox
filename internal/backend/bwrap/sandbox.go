@@ -1,0 +1,351 @@
+package bwrap
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/sandboxinit"
+	"github.com/nishant-dd-24/gitbox/internal/verify"
+)
+
+// StartConfig describes a sandbox to start. Spec.Command is the command
+// to run once verification passes; Start wraps it in `__init`.
+type StartConfig struct {
+	Bwrap  string
+	Spec   Spec
+	NoFile uint64
+	Stdin  *os.File
+	Stdout *os.File
+	Stderr *os.File
+	// ReportTimeout bounds how long the supervisor waits for the
+	// in-sandbox report.
+	ReportTimeout time.Duration
+}
+
+// Info is bwrap's --info-fd output.
+type Info struct {
+	ChildPID int    `json:"child-pid"`
+	Cgroup   uint64 `json:"cgroup-namespace"`
+	IPC      uint64 `json:"ipc-namespace"`
+	Mnt      uint64 `json:"mnt-namespace"`
+	Net      uint64 `json:"net-namespace"`
+	PID      uint64 `json:"pid-namespace"`
+	UTS      uint64 `json:"uts-namespace"`
+}
+
+// Sandbox is a started, not yet verified, Bubblewrap sandbox.
+type Sandbox struct {
+	cmd      *exec.Cmd
+	cfg      StartConfig
+	info     io.ReadCloser
+	report   *os.File
+	proceed  *os.File
+	waitErr  chan error
+	verified bool
+}
+
+// Descriptor numbers inside bwrap: ExtraFiles start at 3.
+const infoFDNum = 5
+
+// Start launches bwrap. The command inside does not run until Proceed is
+// called after a successful Verify.
+func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
+	if cfg.ReportTimeout == 0 {
+		cfg.ReportTimeout = 30 * time.Second
+	}
+	spec := cfg.Spec
+	spec.InfoFD = infoFDNum
+	spec.Command = sandboxinit.Args(InsideBinary, cfg.NoFile, writableTmpfs, cfg.Spec.Command)
+	args, err := Args(spec)
+	if err != nil {
+		return nil, err
+	}
+	reportR, reportW, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	proceedR, proceedW, err := os.Pipe()
+	if err != nil {
+		reportR.Close()
+		reportW.Close()
+		return nil, err
+	}
+	infoR, infoW, err := os.Pipe()
+	if err != nil {
+		reportR.Close()
+		reportW.Close()
+		proceedR.Close()
+		proceedW.Close()
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, cfg.Bwrap, args...)
+	cmd.Env = []string{} // bwrap itself needs nothing; --clearenv/--setenv build the sandbox env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = cfg.Stdin, cfg.Stdout, cfg.Stderr
+	cmd.ExtraFiles = []*os.File{reportW, proceedR, infoW} // 3, 4, 5
+	// If the supervisor dies, the kernel kills bwrap, which kills the
+	// whole sandbox (--die-with-parent inside).
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	err = cmd.Start()
+	reportW.Close()
+	proceedR.Close()
+	infoW.Close()
+	if err != nil {
+		reportR.Close()
+		proceedW.Close()
+		infoR.Close()
+		return nil, fmt.Errorf("start bwrap: %w", err)
+	}
+	s := &Sandbox{cmd: cmd, cfg: cfg, info: infoR, report: reportR, proceed: proceedW, waitErr: make(chan error, 1)}
+	go func() { s.waitErr <- cmd.Wait() }()
+	return s, nil
+}
+
+// PID is the bwrap process id on the host.
+func (s *Sandbox) PID() int { return s.cmd.Process.Pid }
+
+func readAllTimeout(f *os.File, limit int64, d time.Duration) ([]byte, error) {
+	_ = f.SetReadDeadline(time.Now().Add(d))
+	return io.ReadAll(io.LimitReader(f, limit))
+}
+
+// Expectation is what the sandbox must look like, derived from the Spec.
+type Expectation struct {
+	Policy     verify.MountPolicy
+	Tmpfs      map[string]uint64
+	Env        map[string]bool
+	FDs        []int
+	NoFile     uint64
+	MaxPids    int
+	Namespaces []string
+}
+
+// Expect derives the expectation for a spec. It stats the host paths that
+// are bound so the mount check can confirm their identity.
+func Expect(spec Spec, nofile uint64) (*Expectation, error) {
+	if spec.HostRoot == "" {
+		spec.HostRoot = "/"
+	}
+	e := &Expectation{
+		Tmpfs:  map[string]uint64{},
+		Env:    map[string]bool{},
+		FDs:    []int{0, 1, 2, sandboxinit.ReportFD, sandboxinit.ProceedFD},
+		NoFile: nofile,
+		// bwrap's init (pid 1) and __init (pid 2).
+		MaxPids:    2,
+		Namespaces: []string{"user", "mnt", "pid", "net", "ipc", "uts", "cgroup"},
+	}
+	for k := range spec.Env {
+		e.Env[k] = true
+	}
+	p := verify.MountPolicy{
+		Writable: map[string]string{"/proc": "proc", "/dev/pts": "devpts", WorkspaceDir: ""},
+		ReadOnly: []string{"/", "/usr", "/dev", "/etc/", InsideBinary},
+		Binds:    map[string]verify.BindExpect{},
+		Required: []string{"/", "/usr", "/proc", "/dev", WorkspaceDir, InsideBinary},
+	}
+	for _, t := range writableTmpfs {
+		p.Writable[t] = "tmpfs"
+		p.Required = append(p.Required, t)
+		e.Tmpfs[t] = uint64(spec.TmpfsBytes)
+	}
+	for _, d := range []string{"null", "zero", "full", "random", "urandom", "tty"} {
+		p.Writable["/dev/"+d] = "devtmpfs"
+	}
+	for in := range spec.Sockets {
+		p.Writable[in] = ""
+	}
+	bind := func(point, host string, writable bool) error {
+		dev, err := devOf(host)
+		if err != nil {
+			return err
+		}
+		p.Binds[point] = verify.BindExpect{Dev: dev, HostPath: host, Writable: writable}
+		return nil
+	}
+	links := RuntimeLinks(spec.HostRoot) // triples: op, source, target
+	for i := 0; i+2 < len(links); i += 3 {
+		if links[i] == "--ro-bind" {
+			p.ReadOnly = append(p.ReadOnly, links[i+2])
+		}
+	}
+	for _, x := range spec.ExtraRO {
+		p.ReadOnly = append(p.ReadOnly, x)
+		if err := bind(x, x, false); err != nil {
+			return nil, err
+		}
+	}
+	if err := bind("/usr", filepath.Join(spec.HostRoot, "usr"), false); err != nil {
+		return nil, err
+	}
+	if err := bind(InsideBinary, spec.Self, false); err != nil {
+		return nil, err
+	}
+	if err := bind(WorkspaceDir, spec.Workspace, true); err != nil {
+		return nil, err
+	}
+	for _, f := range spec.Etc {
+		if err := bind(f.Target, f.Source, false); err != nil {
+			return nil, err
+		}
+	}
+	e.Policy = p
+	return e, nil
+}
+
+// devOf returns "major:minor" of the filesystem holding path.
+func devOf(path string) (string, error) {
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		return "", err
+	}
+	d := uint64(st.Dev)
+	major := (d>>8)&0xfff | (d>>32)&^uint64(0xfff)
+	minor := d&0xff | (d>>12)&^uint64(0xff)
+	return fmt.Sprintf("%d:%d", major, minor), nil
+}
+
+// Evaluate checks a report against the expectation and bwrap's info.
+func Evaluate(r *verify.Report, info *Info, host map[string]string, e *Expectation) verify.Findings {
+	var f verify.Findings
+	f = append(f, verify.CheckCollectErrors(r))
+	f = append(f, verify.CheckNamespaces(r, host, e.Namespaces)...)
+	f = append(f, checkInfo(r, info))
+	f = append(f, verify.CheckPrivileges(r)...)
+	f = append(f, verify.CheckNestedUserNS(r))
+	f = append(f, verify.CheckNetwork(r))
+	f = append(f, verify.CheckPids(r, e.MaxPids))
+	f = append(f, verify.CheckTmpfsSize(r, e.Tmpfs)...)
+	f = append(f, verify.CheckFileLimit(r, e.NoFile))
+	f = append(f, verify.CheckMounts(r, e.Policy)...)
+	f = append(f, verify.CheckFDs(r, e.FDs))
+	f = append(f, verify.CheckEnv(r, e.Env))
+	return f
+}
+
+// checkInfo ties the report to the sandbox bwrap created: every namespace
+// bwrap reports must be the one the reporting process lives in.
+func checkInfo(r *verify.Report, info *Info) verify.Finding {
+	if info == nil || info.ChildPID <= 0 {
+		return verify.Finding{Check: "bwrap-info", Detail: "no namespace information from bwrap"}
+	}
+	want := map[string]uint64{"cgroup": info.Cgroup, "ipc": info.IPC, "mnt": info.Mnt, "net": info.Net, "pid": info.PID, "uts": info.UTS}
+	for ns, ino := range want {
+		if r.Namespaces[ns] != fmt.Sprintf("%s:[%d]", ns, ino) {
+			return verify.Finding{Check: "bwrap-info", Detail: fmt.Sprintf("report %s namespace %q is not bwrap's %d", ns, r.Namespaces[ns], ino)}
+		}
+	}
+	return verify.Finding{Check: "bwrap-info", OK: true, Detail: fmt.Sprintf("report comes from bwrap child %d's namespaces", info.ChildPID)}
+}
+
+// ErrVerification is returned when the sandbox does not match the contract.
+var ErrVerification = errors.New("sandbox verification failed")
+
+// Verify reads bwrap's info and the in-sandbox report and evaluates them.
+// On any failure the sandbox is killed; the command never starts.
+func (s *Sandbox) Verify() (verify.Findings, error) {
+	fail := func(err error) (verify.Findings, error) {
+		s.Abort()
+		return nil, err
+	}
+	infoB, err := readAllTimeout(s.info.(*os.File), 1<<16, s.cfg.ReportTimeout)
+	s.info.Close()
+	if err != nil {
+		return fail(fmt.Errorf("reading bwrap info: %w", err))
+	}
+	var info Info
+	if err := json.Unmarshal(bytes.TrimSpace(infoB), &info); err != nil {
+		return fail(fmt.Errorf("bwrap did not start the sandbox (no namespace info): %w", err))
+	}
+	repB, err := readAllTimeout(s.report, 1<<20, s.cfg.ReportTimeout)
+	s.report.Close()
+	if err != nil {
+		return fail(fmt.Errorf("reading sandbox report: %w", err))
+	}
+	var rep verify.Report
+	if err := json.Unmarshal(repB, &rep); err != nil {
+		return fail(fmt.Errorf("sandbox report unreadable: %w", err))
+	}
+	host, err := verify.HostNamespaces()
+	if err != nil {
+		return fail(err)
+	}
+	exp, err := Expect(s.cfg.Spec, s.cfg.NoFile)
+	if err != nil {
+		return fail(err)
+	}
+	findings := Evaluate(&rep, &info, host, exp)
+	if err := findings.Err(); err != nil {
+		s.Abort()
+		return findings, fmt.Errorf("%w: %v", ErrVerification, err)
+	}
+	s.verified = true
+	return findings, nil
+}
+
+// Proceed lets the verified sandbox start its command.
+func (s *Sandbox) Proceed() error {
+	if !s.verified {
+		s.Abort()
+		return errors.New("refusing to start an unverified sandbox")
+	}
+	_, err := s.proceed.Write([]byte{sandboxinit.Proceed})
+	s.proceed.Close()
+	return err
+}
+
+// Abort closes the go-ahead channel (so __init exits) and kills bwrap.
+func (s *Sandbox) Abort() {
+	s.proceed.Close()
+	s.Kill()
+}
+
+// Kill sends SIGKILL to bwrap; with --unshare-pid the kernel then kills
+// every process in the sandbox.
+func (s *Sandbox) Kill() {
+	if s.cmd.Process != nil {
+		_ = s.cmd.Process.Kill()
+	}
+}
+
+// Wait waits for bwrap to exit and returns the sandboxed command's status.
+func (s *Sandbox) Wait() (int, error) {
+	err := <-s.waitErr
+	s.waitErr <- err // allow repeated Wait
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return 128 + int(ws.Signal()), nil
+		}
+		return ee.ExitCode(), nil
+	}
+	if err != nil {
+		return -1, err
+	}
+	return 0, nil
+}
+
+// Describe formats findings for the user, failures first.
+func Describe(f verify.Findings) string {
+	var b strings.Builder
+	for _, x := range f {
+		if !x.OK {
+			fmt.Fprintf(&b, "  FAIL %s: %s\n", x.Check, x.Detail)
+		}
+	}
+	for _, x := range f {
+		if x.OK {
+			fmt.Fprintf(&b, "  ok   %s: %s\n", x.Check, x.Detail)
+		}
+	}
+	return b.String()
+}

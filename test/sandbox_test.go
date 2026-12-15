@@ -1,0 +1,117 @@
+//go:build integration
+
+// Integration tests run real sandboxes. They need bubblewrap, a static
+// gitbox binary in $GITBOX_BIN (make integration builds it) and must run
+// as an unprivileged user.
+package test
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
+	"github.com/nishant-dd-24/gitbox/internal/sandboxfs"
+)
+
+type env struct {
+	bwrap, self, rt, ws string
+}
+
+func setup(t *testing.T) env {
+	t.Helper()
+	if os.Getuid() == 0 {
+		t.Skip("integration tests must run as an unprivileged user")
+	}
+	self := os.Getenv("GITBOX_BIN")
+	if self == "" {
+		t.Skip("GITBOX_BIN not set (use make integration)")
+	}
+	bw, err := exec.LookPath("bwrap")
+	if err != nil {
+		t.Skip("bubblewrap not installed")
+	}
+	base := t.TempDir()
+	os.Chmod(base, 0o700)
+	e := env{bwrap: bw, self: self, rt: filepath.Join(base, "rt"), ws: filepath.Join(base, "ws")}
+	os.Mkdir(e.rt, 0o700)
+	os.Mkdir(e.ws, 0o700)
+	return e
+}
+
+func spec(t *testing.T, e env, cmd ...string) bwrap.Spec {
+	t.Helper()
+	etc, err := sandboxfs.WriteEtc(filepath.Join(e.rt, "etc"), os.Getuid(), os.Getgid(), sandboxfs.ShellFor("/usr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bwrap.Spec{
+		Self: e.self, Workspace: e.ws, Etc: etc, TmpfsBytes: 16 << 20,
+		Env:     bwrap.SandboxEnv("0123456789abcdef", "/bin/sh", "xterm", nil),
+		Command: cmd,
+	}
+}
+
+// run starts, verifies and runs a sandbox, returning combined output.
+func run(t *testing.T, s bwrap.Spec) (string, int) {
+	t.Helper()
+	out, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	devnull, _ := os.Open(os.DevNull)
+	defer devnull.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	sb, err := bwrap.Start(ctx, bwrap.StartConfig{Bwrap: setupBwrap(t), Spec: s, NoFile: 256, Stdin: devnull, Stdout: out, Stderr: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := sb.Verify()
+	if err != nil {
+		b, _ := os.ReadFile(out.Name())
+		t.Fatalf("verify: %v\n%s\nbwrap output: %s", err, bwrap.Describe(f), b)
+	}
+	if err := sb.Proceed(); err != nil {
+		t.Fatal(err)
+	}
+	code, err := sb.Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(out.Name())
+	return string(b), code
+}
+
+func setupBwrap(t *testing.T) string {
+	p, err := exec.LookPath("bwrap")
+	if err != nil {
+		t.Skip("bubblewrap not installed")
+	}
+	return p
+}
+
+func TestSandboxRunsCommandAfterVerification(t *testing.T) {
+	e := setup(t)
+	out, code := run(t, spec(t, e, "/bin/sh", "-c", "echo hello >/workspace/proof; id -un; pwd; ulimit -n; ulimit -Hn"))
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if got := strings.Fields(out); strings.Join(got, " ") != "gitbox /workspace 256 256" {
+		t.Fatalf("output %q", out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.ws, "proof")); string(b) != "hello\n" {
+		t.Fatal("workspace write did not persist")
+	}
+}
+
+func TestSandboxExitCodePropagates(t *testing.T) {
+	e := setup(t)
+	if _, code := run(t, spec(t, e, "/bin/sh", "-c", "exit 7")); code != 7 {
+		t.Fatalf("exit code %d", code)
+	}
+}
