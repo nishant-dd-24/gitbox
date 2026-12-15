@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -66,5 +68,62 @@ func TestExperienceRejects(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c[1]) {
 			t.Errorf("%s: got %v, want an error with %q", name, err, c[1])
 		}
+	}
+}
+
+func TestSetExperience(t *testing.T) {
+	// A missing file is created, private, in a private directory.
+	p := filepath.Join(t.TempDir(), "gitbox", "config.json")
+	if err := SetExperience(p, Advanced); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p, true)
+	if err != nil || c.UI.Experience != Advanced {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %o", fi.Mode().Perm())
+	}
+	if fi, _ := os.Stat(filepath.Dir(p)); fi.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %o", fi.Mode().Perm())
+	}
+
+	// Other keys keep their values; the mode is kept.
+	p = write(t, `{"profile":"standard","network":{"allow":["proxy.golang.org"]},"ui":{"interface":"tui","experience":"beginner"}}`, 0o640)
+	if err := SetExperience(p, Expert); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = Load(p, true); err != nil {
+		t.Fatal(err)
+	}
+	if c.UI.Experience != Expert || c.UI.Interface != "tui" || c.Profile != "standard" || len(c.Network.Allow) != 1 {
+		t.Fatalf("%+v", c)
+	}
+	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o640 {
+		t.Fatalf("mode %o", fi.Mode().Perm())
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(p), ".config-*")); len(left) != 0 {
+		t.Fatalf("temporary files left: %v", left)
+	}
+
+	// A file Load refuses is left as it is.
+	for name, c := range map[string]struct {
+		body string
+		mode os.FileMode
+	}{
+		"invalid":  {`{"profile":"loose"}`, 0o600},
+		"writable": {`{}`, 0o666},
+		"broken":   {`{"ui":`, 0o600},
+	} {
+		p := write(t, c.body, c.mode)
+		if err := SetExperience(p, Expert); err == nil {
+			t.Errorf("%s: changed", name)
+		}
+		if b, _ := os.ReadFile(p); string(b) != c.body {
+			t.Errorf("%s: file now %q", name, b)
+		}
+	}
+	if err := SetExperience(filepath.Join(t.TempDir(), "c.json"), "guru"); err == nil {
+		t.Fatal("unknown level accepted")
 	}
 }

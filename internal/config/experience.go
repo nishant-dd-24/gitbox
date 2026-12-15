@@ -1,7 +1,11 @@
 package config
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -156,4 +160,97 @@ func (u UI) String() string {
 		return fmt.Sprintf("%s (not chosen yet)", Beginner)
 	}
 	return u.Experience
+}
+
+// SetExperience chooses the experience level in the configuration file
+// at path (PLAN 14.1). The file is checked as Load checks it, only
+// ui.experience changes (other keys keep their values; JSON keeps no
+// comments or order to lose beyond key order), the result must load,
+// and it replaces the file in one rename, so a crash leaves the old file
+// or the new one. A missing file is created, 0600, in a 0700 directory.
+func SetExperience(path, level string) error {
+	if !ValidLevel(level) {
+		return fmt.Errorf("experience level %q: want beginner, advanced or expert", level)
+	}
+	doc := map[string]json.RawMessage{}
+	mode := os.FileMode(0o600)
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
+	case err != nil:
+		return fmt.Errorf("config: %w", err)
+	default:
+		if err := checkFileSafety(path); err != nil {
+			return err
+		}
+		if _, err := parse(data, path); err != nil {
+			return fmt.Errorf("%w (fix it before changing the level)", err)
+		}
+		if err := json.Unmarshal(data, &doc); err != nil {
+			return fmt.Errorf("config %s: %w", path, err)
+		}
+		if fi, err := os.Stat(path); err == nil {
+			mode = fi.Mode().Perm()
+		}
+	}
+	ui := map[string]json.RawMessage{}
+	if raw, ok := doc["ui"]; ok {
+		if err := json.Unmarshal(raw, &ui); err != nil {
+			return fmt.Errorf("config %s: ui: %w", path, err)
+		}
+	}
+	ui["experience"], _ = json.Marshal(level)
+	if doc["ui"], err = json.Marshal(ui); err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	out = append(out, '\n')
+	if _, err := parse(out, path); err != nil {
+		return err
+	}
+	return replaceFile(path, out, mode)
+}
+
+// replaceFile writes data next to path and renames it over path.
+func replaceFile(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".config-*.json")
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	tmp := f.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			f.Close()
+			os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(mode); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	ok = true
+	if d, err := os.Open(dir); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
 }

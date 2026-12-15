@@ -116,6 +116,12 @@ func Load(path string, explicit bool) (*Config, error) {
 	if err := checkFileSafety(path); err != nil {
 		return nil, err
 	}
+	return parse(data, path)
+}
+
+// parse decodes a configuration file's contents over the defaults.
+func parse(data []byte, path string) (*Config, error) {
+	cfg := Default()
 	if err := rejectCredentialKeys(data); err != nil {
 		return nil, err
 	}
