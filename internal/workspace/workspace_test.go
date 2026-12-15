@@ -174,3 +174,24 @@ func TestDestroyRequiresExactConfirmation(t *testing.T) {
 		t.Fatal("destroy of unknown workspace succeeded")
 	}
 }
+
+func TestConcurrentOpensKeepAllRecords(t *testing.T) {
+	m := newMgr(t)
+	done := make(chan error)
+	for i := 0; i < 20; i++ {
+		go func(i int) {
+			id, _ := ParseID("o/r" + string(rune('a'+i)))
+			_, err := m.Open(id)
+			done <- err
+		}(i)
+	}
+	for i := 0; i < 20; i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := m.loadState()
+	if err != nil || len(st) != 20 {
+		t.Fatalf("%d records, %v", len(st), err)
+	}
+}

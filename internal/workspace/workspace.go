@@ -168,6 +168,20 @@ func (m *Manager) saveState(st map[string]record) error {
 	return os.Rename(tmp, m.stateFile())
 }
 
+// withStateLock serialises read-modify-write cycles on workspaces.json
+// between concurrent Gitbox processes.
+func (m *Manager) withStateLock(fn func() error) error {
+	f, err := os.OpenFile(filepath.Join(m.StateDir, ".state.lock"), os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	return fn()
+}
+
 // ErrConflict is returned when a workspace name is bound to another owner.
 var ErrConflict = errors.New("workspace conflict")
 
@@ -180,6 +194,16 @@ func (m *Manager) Open(id ID) (*Workspace, error) {
 	if err := ensureDir(m.StateDir); err != nil {
 		return nil, fmt.Errorf("state dir: %w", err)
 	}
+	var ws *Workspace
+	err := m.withStateLock(func() error {
+		var err error
+		ws, err = m.open(id)
+		return err
+	})
+	return ws, err
+}
+
+func (m *Manager) open(id ID) (*Workspace, error) {
 	st, err := m.loadState()
 	if err != nil {
 		return nil, err
@@ -283,6 +307,12 @@ func (m *Manager) Destroy(id ID, confirm func(prompt string) (string, error)) er
 	if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%s still exists after deletion", p)
 	}
-	delete(st, id.Repo)
-	return m.saveState(st)
+	return m.withStateLock(func() error {
+		st, err := m.loadState()
+		if err != nil {
+			return err
+		}
+		delete(st, id.Repo)
+		return m.saveState(st)
+	})
 }
