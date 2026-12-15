@@ -14,7 +14,7 @@ func runCleanup(env Env) int {
 		sayf(env.Stderr, "gitbox: %v\n", err)
 		return ExitFailure
 	}
-	stale, err := session.SweepStale(base)
+	stale, err := session.SweepStale(base, StaleRemovers())
 	if err != nil {
 		sayf(env.Stderr, "gitbox: %v\n", err)
 		return ExitFailure

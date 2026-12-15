@@ -114,7 +114,7 @@ Verified in CI on a real host (bwrap backend): the memory and process limit test
 UNVERIFIED:
 - Docker: no rootless Docker is available on the build host or in CI (the runner's Docker is rootful and is refused, as it should be). Docker-specific parts (uid 0 mapped to the user, the `/run` copy-up, the init path) are tested against fakes only.
 - Docker and Podman on hosts with a hybrid cgroup layout.
-- Known gap until Phase 9: a container started for a supervisor that is killed keeps running until the next Gitbox start removes it (D-034 k).
+- Known gap until Phase 9 (closed in 9.9): a container started for a supervisor that is killed kept running (D-034 k).
 
 ## Phase 7 — done (2026-12-15)
 Built: the seccomp denylist (D-035), RLIMIT_CORE=0 (D-036), and its extension (D-038): personality changes, `modify_ldt`, `uselib`, `syslog`, the NUMA calls, `TIOCSTI`/`TIOCLINUX`, and socket families other than unix, IPv4, IPv6 and netlink are refused; `ptrace` and `process_vm_*` only with `--allow-debugging`, a per-session flag with no configuration key, announced at start and recorded in `session.json`. Every session calls every refused call with harmless arguments and requires the filter's answer to each, and compares the SHA-256 of the installed program with Gitbox's own.
@@ -169,6 +169,8 @@ Every session whose sandbox started now ends with a recovery snapshot, taken aft
 `gitbox recover` lists, shows, restores and discards snapshots (9.12). Restore uses only a snapshot whose every file matches its hash, writes into a new directory (never the workspace, never over an existing directory) and keeps links as links. Unit tests restore a snapshot with a link to `/etc/passwd` and check it is not followed, refuse a damaged blob and leave nothing behind, refuse an existing or empty destination, and check that discard does nothing without the typed id.
 
 The next start of a workspace now keeps an interrupted session's work (9.11): before the new sandbox starts, it copies the workspace into a snapshot of the dead session, tells the user which snapshot holds it, and only then resolves the journal. The SIGKILL conformance test now starts a second supervisor and checks that a file the killed session wrote is in that snapshot and that the message comes before the command's output. The snapshot is marked best-effort because a container of a killed supervisor can still be running (D-034 k); that gap is open and belongs to the failure-case work.
+
+The container gap D-034 k is closed: every start and `gitbox --cleanup` remove a dead session's containers, matched by name and Gitbox's label on the local engine, before its runtime directory, and keep the directory to try again when the engine cannot remove them. Unit tests use a fake engine (names that only start the same are left alone, a remote engine is never called, a failed removal is an error). The SIGKILL conformance test now also runs on container backends, where it checks that `--cleanup` removes the surviving container and its processes; it runs in CI on rootless Podman and is UNVERIFIED on this machine (no engine) and on Docker.
 
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |

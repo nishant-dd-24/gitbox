@@ -100,6 +100,13 @@ type Sandbox interface {
 	Terminate() error
 }
 
+// StaleRemover is implemented by a backend whose sandbox can outlive a
+// killed supervisor (D-034 k). RemoveStale removes what is left of the
+// dead session and reports an error unless it is gone.
+type StaleRemover interface {
+	RemoveStale(ctx context.Context, session string) error
+}
+
 // SessionBackend is a backend that can run sessions.
 type SessionBackend interface {
 	Backend

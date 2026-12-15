@@ -50,10 +50,13 @@ type Params struct {
 	Repo        string   // OWNER/REPO, or "" for the default workspace
 	Command     []string // inside the sandbox; default: the login shell
 	RuntimeBase string   // from runtimedir.Base
-	Stdin       *os.File
-	Stdout      *os.File
-	Stderr      io.Writer // user-facing messages
-	Log         *logx.Logger
+	// StaleRemovers remove what a dead session of each backend left
+	// running, by backend name, before its runtime directory is swept.
+	StaleRemovers map[string]backend.StaleRemover
+	Stdin         *os.File
+	Stdout        *os.File
+	Stderr        io.Writer // user-facing messages
+	Log           *logx.Logger
 	// Cgroups makes the session run under its own cgroup with the
 	// configured memory, process and CPU limits, for a backend whose
 	// limits are applied by the supervisor. When set, failing to create
@@ -209,7 +212,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	log.Infof("workspace %s at %s (existing: %v)", wid, ws.Path, ws.Existed)
 
-	sweepStale(p.RuntimeBase, log)
+	sweepStale(p.RuntimeBase, p.StaleRemovers, log)
 	rt, err := runtimedir.Create(p.RuntimeBase, id)
 	if err != nil {
 		return -1, fmt.Errorf("runtime directory: %w", err)
@@ -404,8 +407,8 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 
 // sweepStale removes runtime directories left by crashed supervisors
 // (DESIGN §7). Failures are logged; they do not affect this session.
-func sweepStale(base string, log *logx.Logger) {
-	stale, err := SweepStale(base)
+func sweepStale(base string, removers map[string]backend.StaleRemover, log *logx.Logger) {
+	stale, err := SweepStale(base, removers)
 	if err != nil {
 		log.Errorf("stale session sweep: %v", err)
 		return
@@ -421,8 +424,31 @@ func sweepStale(base string, log *logx.Logger) {
 
 // SweepStale removes the runtime directories and cgroups of sessions
 // whose supervisor no longer runs (also `gitbox --cleanup`).
-func SweepStale(base string) ([]runtimedir.Stale, error) {
-	stale, err := runtimedir.Sweep(base, false)
+func SweepStale(base string, removers map[string]backend.StaleRemover) ([]runtimedir.Stale, error) {
+	// A container outlives a killed supervisor (D-034 k): remove it
+	// before the runtime directory it has mounted, and keep the
+	// directory, so the next sweep tries again, if it cannot be removed.
+	found, err := runtimedir.Sweep(base, true)
+	if err != nil {
+		return nil, err
+	}
+	keep := map[string]error{}
+	for _, st := range found {
+		if st.Meta == nil {
+			continue
+		}
+		r, ok := removers[st.Meta.Backend]
+		if !ok {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		rerr := r.RemoveStale(ctx, st.ID)
+		cancel()
+		if rerr != nil {
+			keep[st.ID] = fmt.Errorf("its %s sandbox: %w", st.Meta.Backend, rerr)
+		}
+	}
+	stale, err := runtimedir.SweepUnless(base, false, keep)
 	for i, st := range stale {
 		if st.Meta == nil || st.Meta.Cgroup == "" {
 			continue

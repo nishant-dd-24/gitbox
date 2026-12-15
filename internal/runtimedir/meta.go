@@ -122,6 +122,14 @@ const orphanGrace = time.Minute
 // returns what it found. Directories of live sessions are never touched.
 // With dryRun, nothing is removed.
 func Sweep(base string, dryRun bool) ([]Stale, error) {
+	return SweepUnless(base, dryRun, nil)
+}
+
+// SweepUnless is Sweep, except that a stale directory for which keep
+// returns an error is left in place with that error, so the next sweep
+// tries again (a container of that session that could not be removed
+// still has it mounted).
+func SweepUnless(base string, dryRun bool, keep map[string]error) ([]Stale, error) {
 	if err := checkPrivateDir(base); err != nil {
 		return nil, err
 	}
@@ -150,7 +158,9 @@ func Sweep(base string, dryRun bool) ([]Stale, error) {
 		if err == nil {
 			st.Meta = &m
 		}
-		if !dryRun {
+		if kerr := keep[id]; kerr != nil {
+			st.Err = kerr
+		} else if !dryRun {
 			if err := checkPrivateDir(p); err != nil {
 				st.Err = err
 			} else {

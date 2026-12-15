@@ -94,7 +94,7 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 	code, err := session.Run(ctx, session.Params{
 		Backend: sb, Limits: session.BackendLimits(cfg.Limits, sel.Capabilities.Set),
 		Config: cfg, Repo: opts.Repo, Command: opts.ExecArgs,
-		RuntimeBase: f.RuntimeBase, Stdin: stdin, Stdout: stdout, Stderr: env.Stderr,
+		RuntimeBase: f.RuntimeBase, StaleRemovers: StaleRemovers(), Stdin: stdin, Stdout: stdout, Stderr: env.Stderr,
 		Log: log, Cgroups: plan == cgroupUse, AllowDebugging: opts.AllowDebugging,
 		InstallScripts:       installScripts(opts.InstallScripts, cfg.Profile),
 		InstallScriptsByFlag: opts.InstallScripts != "",

@@ -15,8 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
+	"github.com/nishant-dd-24/gitbox/internal/backend/container"
 	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/hostcheck"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
@@ -42,8 +45,21 @@ func runChildSupervisor() int {
 		return 99
 	}
 	devnull, _ := os.Open(os.DevNull)
+	var limits backend.Limits
+	var be backend.SessionBackend = bwrap.Detected(os.Getenv("GBT_BWRAP"), os.Getenv("GBT_SELF"))
+	if isContainer() {
+		cb := container.New(backendKind(), os.Getenv("GITBOX_TEST_IMAGE"), hostcheck.Gather(), nil)
+		cb.Executable = os.Getenv("GBT_SELF")
+		if err := cb.Detect(context.Background()); err != nil {
+			fmt.Fprintln(out, "detect:", err)
+			return 97
+		}
+		be = cb
+		l := cfg.Limits
+		limits = backend.Limits{MemoryMiB: l.MemoryMiB, CPUs: l.CPUs, Pids: l.Pids}
+	}
 	code, err := session.Run(context.Background(), session.Params{
-		Backend: bwrap.Detected(os.Getenv("GBT_BWRAP"), os.Getenv("GBT_SELF")), Config: cfg, Repo: "octo/crash",
+		Backend: be, Limits: limits, Config: cfg, Repo: "octo/crash",
 		Command: []string{"/bin/sh", "-c", os.Getenv("GBT_SCRIPT")}, RuntimeBase: os.Getenv("GBT_BASE"),
 		Stdin: devnull, Stdout: out, Stderr: out, Log: logx.New(io.Discard, logx.LevelError),
 		GitHubURL: os.Getenv("GBT_GITHUB"),
@@ -56,10 +72,14 @@ func runChildSupervisor() int {
 
 // SIGKILL of the supervisor must take the whole sandbox with it (bwrap's
 // PDEATHSIG, then the PID namespace), release the workspace lock, and
-// leave only runtime state that the next start or --cleanup removes.
+// leave only runtime state that the next start or --cleanup removes. A
+// container outlives its killed supervisor (D-034 k); --cleanup, which
+// every start also runs, must remove it.
 func TestSupervisorSIGKILLTakesSandboxDown(t *testing.T) {
-	onlyBwrap(t, "known gap until Phase 9: a container outlives a killed supervisor and is removed at the next start (D-034 k)")
 	e := setup(t)
+	if isContainer() {
+		containerBackend(t) // skips when no engine is configured
+	}
 	base, _, err := runtimedir.Base()
 	if err != nil {
 		t.Skip("no memory-backed runtime directory: ", err)
@@ -107,16 +127,22 @@ func TestSupervisorSIGKILLTakesSandboxDown(t *testing.T) {
 	sup.Process.Signal(syscall.SIGKILL)
 	sup.Wait()
 
-	deadline = time.Now().Add(5 * time.Second)
-	for {
-		out, _ := exec.Command("pgrep", "-f", pattern).Output()
-		if len(strings.TrimSpace(string(out))) == 0 {
-			break
+	gone := func() {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			out, _ := exec.Command("pgrep", "-f", pattern).Output()
+			if len(strings.TrimSpace(string(out))) == 0 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("sandbox processes survived: %s", out)
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("sandbox processes survived the supervisor: %s", out)
-		}
-		time.Sleep(20 * time.Millisecond)
+	}
+	if !isContainer() {
+		gone()
 	}
 	m, _ := workspace.NewManager(root)
 	wid, _ := workspace.ParseID("octo/crash")
@@ -147,6 +173,12 @@ func TestSupervisorSIGKILLTakesSandboxDown(t *testing.T) {
 	out, err := exec.Command(e.self, "--cleanup").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "removed stale session "+left[0]) {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	if isContainer() {
+		gone()
+		if ps, err := exec.Command(backendKind(), "ps", "--all", "--quiet", "--filter", "name=gitbox-"+left[0]).Output(); err != nil || len(strings.TrimSpace(string(ps))) != 0 {
+			t.Fatalf("container left: %q %v", ps, err)
+		}
 	}
 
 	// PLAN 9.11: the next session of the workspace keeps the dead

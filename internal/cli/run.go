@@ -108,6 +108,16 @@ func Registry(f *hostcheck.Facts, cfg *config.Config) backend.Registry {
 	}
 }
 
+// StaleRemovers are the backends whose sandbox can outlive a killed
+// supervisor, by name (D-034 k). The image plays no part in removal.
+func StaleRemovers() map[string]backend.StaleRemover {
+	out := map[string]backend.StaleRemover{}
+	for _, k := range []string{container.Podman, container.Docker} {
+		out[k] = container.New(k, "", nil, nil)
+	}
+	return out
+}
+
 // registryFunc is replaced in tests.
 var registryFunc = Registry
 

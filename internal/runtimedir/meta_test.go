@@ -1,6 +1,7 @@
 package runtimedir
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,5 +110,29 @@ func TestSweep(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(base, "not-a-session")); err != nil {
 		t.Fatal("unrelated directory touched")
+	}
+}
+
+// A stale directory the caller could not release (its container is still
+// running) is reported with the reason and kept for the next sweep.
+func TestSweepUnless(t *testing.T) {
+	base := t.TempDir()
+	os.Chmod(base, 0o700)
+	for _, id := range []string{"bbbbbbbbbbbbbbbb", "eeeeeeeeeeeeeeee"} {
+		d := mkSession(t, base, id)
+		d.WriteMeta(Meta{SessionID: id, SupervisorPID: deadPID(t), SupervisorStart: 1})
+	}
+	why := errors.New("its podman container: still running")
+	found, err := SweepUnless(base, false, map[string]error{"eeeeeeeeeeeeeeee": why})
+	if err != nil || len(found) != 2 {
+		t.Fatalf("%+v %v", found, err)
+	}
+	for _, st := range found {
+		if (st.ID == "eeeeeeeeeeeeeeee") != errors.Is(st.Err, why) {
+			t.Fatalf("%s: %v", st.ID, st.Err)
+		}
+	}
+	if left, _ := List(base); len(left) != 1 || left[0] != "eeeeeeeeeeeeeeee" {
+		t.Fatalf("left %v", left)
 	}
 }
