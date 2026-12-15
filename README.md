@@ -1,12 +1,187 @@
 # Gitbox
 
-Disposable, isolated development environment for working on GitHub repositories from untrusted Linux machines. No SSH keys or long-lived tokens on the host; repository code runs in a rootless Bubblewrap sandbox; everything except the workspace is destroyed when the terminal closes.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Go 1.22+](https://img.shields.io/badge/go-1.22%2B-00ADD8.svg)](go.mod)
+![Platform: Linux x86_64](https://img.shields.io/badge/platform-linux%20x86__64-lightgrey.svg)
+![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange.svg)
 
-Status: under construction (v0.1 in progress). See `docs/PLAN.md` and `docs/PROGRESS.md`.
+Gitbox opens a disposable, isolated shell for one GitHub repository on a
+Linux machine you do not fully trust, or whose code you do not trust.
+The repository's code runs in a rootless sandbox. There are no SSH keys and
+no long-lived tokens on the host. When the terminal closes, everything
+except the repository checkout is destroyed.
 
-- Requirements: `docs/SRS-v0.1.0.md`
-- Threat model: `docs/THREAT_MODEL.md`
-- Design: `docs/DESIGN.md`
-- Decisions: `docs/DECISIONS.md`
+```sh
+gitbox octocat/Hello-World     # sandboxed shell in a persistent workspace for that repo
+gitbox                         # sandboxed shell in the "default" workspace
+gitbox --check                 # what this host can enforce; starts nothing
+```
 
-Licence: MIT.
+> **Pre-release.** v0.1 (Phases 0 to 5) is built and tested; there is no
+> tagged release or installer yet. Read [Status](#status) before relying
+> on it.
+
+## How it works
+
+- **Sandbox.** Each session runs in [Bubblewrap](https://github.com/containers/bubblewrap)
+  with its own user, mount, PID, network, IPC, UTS and cgroup namespaces, no
+  capabilities, `no_new_privs`, no nested user namespaces, a read-only root
+  and size-limited tmpfs. Only the workspace is writable and persistent.
+- **Verify before run.** A small init inside the sandbox reports what it
+  can see (namespaces, mounts, capabilities, open descriptors, environment,
+  network, processes). The supervisor checks the report against the
+  expected sandbox. Nothing from the repository runs until every check
+  passes; a failed check stops the session.
+- **Network.** The sandbox has only loopback. Outbound traffic goes through
+  a host-side proxy with an allowlist; loopback, private and link-local
+  targets are refused, including names that resolve to them.
+- **GitHub credentials.** Sign-in uses GitHub's device flow, on your phone,
+  not on the untrusted machine. The token stays in the supervisor's memory
+  (locked, excluded from core dumps) and never enters the sandbox: Git
+  inside talks to a local broker that adds the credential and only allows
+  fetch and push for the session's repository.
+- **Lifecycle.** Closing the terminal, exiting the shell, a timeout or a
+  signal ends the session. Cleanup kills every sandbox process, checks
+  that none remains, wipes the token and removes all temporary state.
+- **Fail closed.** If the host cannot enforce what the selected profile
+  requires, Gitbox refuses to start and says why. It never silently uses a
+  weaker backend or skips a control.
+
+Details: [design](docs/DESIGN.md), [threat model](docs/THREAT_MODEL.md),
+[decisions](docs/DECISIONS.md).
+
+## Status
+
+What has been checked, and how. "Verified" means an automated test
+exercised it on a real Linux host (Ubuntu 24.04, kernel 6.18); the full
+list is in [PROGRESS.md](docs/PROGRESS.md).
+
+| Area | Status |
+|------|--------|
+| Bubblewrap sandbox, verification before run | Verified |
+| No host files, credentials or processes visible | Verified (escape probes) |
+| Network allowlist, loopback/private targets refused | Verified |
+| Fresh terminal, signals, terminal close ends session | Verified |
+| Cleanup leaves no processes or temporary state | Verified |
+| Git through the credential broker | Verified against a test GitHub server; anonymous clone, fetch and pull verified against real GitHub |
+| GitHub device sign-in | Verified against a test server. **Unverified** against real GitHub: no OAuth/GitHub App client ID is registered yet |
+| Memory, process and CPU limits (cgroup v2) | Implemented; the strict profile refuses to start without them. **Unverified**: the test host has no delegated cgroup controllers |
+| Remote token revocation | Not available: GitHub requires a client secret, which a public client must not hold. Tokens are wiped locally and expire |
+| Docker and Podman backends | In progress: rootless detection, image pinning and probing are done; sessions on these backends are not started yet |
+| `--destroy`, `--panic` | Not implemented yet (Phases 10 and 11) |
+
+## Requirements
+
+- Linux on x86_64, as an ordinary user (Gitbox refuses to run as root).
+- Bubblewrap 0.8.0 or later (`--disable-userns`).
+- Unprivileged user namespaces enabled. On Ubuntu 23.10 and later, AppArmor
+  may restrict them; `gitbox --check` names the setting.
+- A memory-backed runtime directory (`$XDG_RUNTIME_DIR` or `/dev/shm`).
+- For the strict profile's resource limits: cgroup v2 with the memory, pids
+  and cpu controllers delegated to your user (a systemd user session
+  normally provides this).
+- `git` on the host's `/usr` (it is used inside the sandbox).
+
+## Build
+
+Go 1.22 or later, no cgo, standard library only.
+
+```sh
+git clone https://github.com/nishant-dd-24/gitbox.git
+cd gitbox
+make build          # bin/gitbox, a static binary
+make check          # gofmt, go vet, unit tests, build
+make integration    # sandbox tests; needs bwrap and an unprivileged user
+```
+
+## Usage
+
+```
+gitbox [options] [OWNER/REPO] [-- COMMAND [ARGS...]]
+
+  --profile NAME     strict (default) | standard
+  --backend NAME     bwrap | docker | podman | auto
+  --docker, --podman shorthand for --backend
+  --config PATH      default ~/.config/gitbox/config.json
+  --log-file PATH    also write the session log to PATH (off by default)
+  -v, --verbose      debug output
+
+  --check            inspect host capabilities; no session is created
+  --cleanup          remove state left by crashed sessions
+  --version, --help
+```
+
+- **Profiles.** `strict` requires every control, including resource
+  limits. `standard` runs when limits are unavailable and prints exactly
+  what is `NOT ENFORCED` for that session.
+- **Backends.** `bwrap` is the default. An explicitly chosen backend is
+  used or refused, never replaced. `auto` tries bwrap, then rootless
+  Podman, then rootless Docker, and only picks one that satisfies the whole
+  profile. Rootful Docker or Podman is never used.
+- **Workspaces** live under `~/gitbox/workspaces/` (configurable as
+  `workspace_root`) and survive sessions; nothing else does.
+- **Sign-in.** Private repositories and push need a GitHub App or OAuth
+  App client ID with device flow enabled, set as `auth.client_id`. Without
+  one, sessions can fetch public repositories only.
+
+Configuration (`~/.config/gitbox/config.json`, optional; credentials are
+never accepted here):
+
+```json
+{
+  "profile": "strict",
+  "limits": { "memory_mib": 2048, "cpus": 2, "pids": 256, "tmpfs_mib": 512,
+              "timeout_minutes": 0, "idle_timeout_minutes": 0 },
+  "network": { "allow": ["proxy.golang.org", "*.npmjs.org"], "upstream_proxy": "" },
+  "auth": { "client_id": "" },
+  "toolchain": { "extra_ro_paths": ["/opt/go"] },
+  "container": { "image": "" }
+}
+```
+
+## Security model and limits
+
+Gitbox reduces what code in a repository, and anything that compromises
+it, can reach. It does not make an untrusted machine trustworthy. Read the
+[threat model](docs/THREAT_MODEL.md) before relying on it. In short:
+
+- A compromised host kernel, root on the host, or a keylogger defeats any
+  sandbox, including this one. Device sign-in keeps your GitHub password
+  and second factor off the machine, but the session token is in the
+  supervisor's memory while the session runs.
+- During a session, code in the sandbox can push to the session's
+  repository through the broker (that is the point) and reach allowlisted
+  hosts.
+- The token cannot be revoked remotely; it is wiped locally and expires.
+
+## Roadmap
+
+From [PLAN.md](docs/PLAN.md); the order after v0.1 was set by the project
+owner.
+
+| Phase | Scope | State |
+|-------|-------|-------|
+| 0–5 | Threat model, CLI, Bubblewrap sandbox, lifecycle, network and limits, GitHub sign-in and broker (v0.1) | Done |
+| 6 | Rootless Docker and Podman backends, same conformance suite | In progress |
+| 7 | Hardening: seccomp, input parser review, broker and proxy limits | Planned |
+| 8 | Fallbacks that never weaken a control | Planned |
+| 9 | Failure handling: error taxonomy, crash detection, bounded cleanup | Planned |
+| 10 | Emergency protocols: `--panic` | Planned |
+| 11 | Installer, signed releases, documentation | Planned |
+| 12–14 | Recovery store, guided Git operations, experience levels | Planned |
+| 15–17 | Terminal UI (Bubbletea), local web UI, external editors | Planned |
+
+## Contributing
+
+Issues and pull requests are welcome. Every change must pass `make check`;
+sandbox changes must also pass `make integration` as an unprivileged user.
+Commits are small and self-contained. A security property is only claimed
+when a test demonstrates it; anything that cannot be tested on the
+available hosts is marked UNVERIFIED, never assumed.
+
+Please do not report security problems in a public issue; contact the
+maintainer privately first.
+
+## Licence
+
+[MIT](LICENSE).
