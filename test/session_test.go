@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/nishant-dd-24/gitbox/internal/config"
@@ -111,5 +112,24 @@ func TestSessionRefusesBusyWorkspace(t *testing.T) {
 	defer rel()
 	if _, err := session.Run(context.Background(), p); err == nil || !strings.Contains(err.Error(), "in use") {
 		t.Fatalf("busy workspace not refused: %v", err)
+	}
+}
+
+// A descriptor that Gitbox inherited without close-on-exec (from a shell,
+// terminal or CI runner) must never reach the sandbox; the session starts
+// and the verification sees only its own descriptors.
+func TestInheritedDescriptorNeverReachesSandbox(t *testing.T) {
+	leak, err := os.Open("/etc/hostname")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer leak.Close()
+	if _, _, e := syscall.Syscall(syscall.SYS_FCNTL, leak.Fd(), syscall.F_SETFD, 0); e != 0 {
+		t.Fatal(e)
+	}
+	p, msgs, _ := sessionParams(t, "", "/bin/true")
+	code, err := session.Run(context.Background(), p)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d err %v\n%s", code, err, msgs)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/fdguard"
 	"github.com/nishant-dd-24/gitbox/internal/pty"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxinit"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
@@ -148,6 +149,20 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 		cmd.SysProcAttr.CgroupFD = int(cfg.Cgroup.Fd())
 	}
 	becomeSubreaper()
+	// Nothing the supervisor inherited may reach the sandbox.
+	if err := fdguard.CloseOnExecAbove(2); err != nil {
+		reportR.Close()
+		reportW.Close()
+		proceedR.Close()
+		proceedW.Close()
+		infoR.Close()
+		infoW.Close()
+		ptyChild.Close()
+		if ptyParent != nil {
+			ptyParent.Close()
+		}
+		return nil, fmt.Errorf("descriptors: %w", err)
+	}
 	// PDEATHSIG fires when the *thread* that forked bwrap exits, not only
 	// the process. Fork from a locked OS thread that stays alive (waiting)
 	// until bwrap has exited, so a Go runtime thread exit can never kill

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/backend"
+	"github.com/nishant-dd-24/gitbox/internal/fdguard"
 	"github.com/nishant-dd-24/gitbox/internal/hostcheck"
 	"github.com/nishant-dd-24/gitbox/internal/profile"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
@@ -232,6 +233,9 @@ func (b *Backend) probeCapabilities(ctx context.Context) (backend.Capabilities, 
 func (b *Backend) runProbe(ctx context.Context) (*verify.Report, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	if err := fdguard.CloseOnExecAbove(2); err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, b.path, b.probeArgs()...)
 	cmd.Env = []string{}
 	var stdout, stderr bytes.Buffer
