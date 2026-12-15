@@ -1,0 +1,18 @@
+# Runtime image for Gitbox's Docker and Podman backends (DECISIONS D-034).
+#
+# The image only provides the tools a session uses. Gitbox binds its own
+# executable in read-only, runs the container with a read-only root, no
+# capabilities, no network and its own init, and verifies all of that
+# before anything in this image runs. Nothing here runs as a service.
+#
+# The base image is pinned by digest (debian:trixie-slim, read from
+# Docker Hub on 2026-12-15). Update the digest deliberately, never by tag.
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      bash ca-certificates git less procps \
+ && rm -rf /var/lib/apt/lists/*
+
+# No ENTRYPOINT, USER or ENV: Gitbox sets the user, the command and the
+# complete environment itself.
