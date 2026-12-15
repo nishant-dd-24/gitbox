@@ -149,6 +149,7 @@ gitbox git OWNER/REPO new-branch NAME | switch NAME | delete-branch NAME
 gitbox git OWNER/REPO combine REV | conflicts [PATH] | resolve --keep mine|theirs|edited -- PATH... | finish | abort
 gitbox git OWNER/REPO discard [-- PATH...] | revert REV [--parent N] | reset REV [--soft|--mixed|--hard]
 gitbox git OWNER/REPO amend [-m TEXT] [-- PATH...] | copy REV [--parent N] | rearrange REV [STEP...]
+gitbox git OWNER/REPO kept | forget-kept N...|--older-than AGE|--all
 ```
 
 - **Recovery.** Each session keeps a snapshot of the workspace's files
@@ -219,6 +220,9 @@ allows or what needs your yes.
 words, with the technical detail after it.
 `gitbox activity OWNER/REPO` lists what Gitbox changed in a workspace,
 whether it reached GitHub, and how far each change can be undone.
+`gitbox git OWNER/REPO kept` lists the old checkpoints Gitbox kept when a
+reset, delete, amend, rearrange or replace moved past them;
+`forget-kept` lets go of the ones you choose, after you type how many.
 
 Behind a company or lab proxy, set `network.upstream_proxy` to
 `http://host:port`. Gitbox ignores `HTTPS_PROXY` and the other proxy

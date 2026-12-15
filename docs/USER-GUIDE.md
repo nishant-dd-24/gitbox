@@ -145,6 +145,8 @@ gitbox git OWNER/REPO reset REV [--hard]   # move the branch back
 gitbox git OWNER/REPO amend [-m TEXT] [-- FILE...]  # change the last checkpoint
 gitbox git OWNER/REPO copy REV             # repeat a checkpoint here
 gitbox git OWNER/REPO rearrange REV [STEP...]  # reorder, drop or fold checkpoints
+gitbox git OWNER/REPO kept                 # checkpoints Gitbox kept for you
+gitbox git OWNER/REPO forget-kept 2 5      # stop keeping some (or --older-than 30d, --all)
 ```
 
 `save` shows what the checkpoint will hold and a suggested description,
@@ -222,6 +224,17 @@ or rearranging conflicts, settle the files as for `combine`; while
 rearranging, `mine` is the branch as arranged so far and `theirs` the
 checkpoint being placed, and `finish` may stop again at the next one. A
 checkpoint that ends up changing nothing is left out.
+
+Whenever a branch moves away from a checkpoint (going back, deleting a
+branch, amending, rearranging, replacing GitHub's copy) Gitbox keeps that
+checkpoint, so nothing is lost by accident. `kept` lists them, newest
+first, and says which ones hold work that no branch has; `new-branch
+NAME --from ID` brings one back. They are never uploaded. When the list
+grows long, `forget-kept` stops keeping the ones you name by number, the
+ones older than an age (`--older-than 30d`), or all of them. It lists
+them, says what cannot be brought back afterwards, and needs you to type
+how many. Git may clean a forgotten checkpoint away later; Gitbox never
+does that itself.
 
 `gitbox recover upload ID` puts a snapshot on GitHub as a new branch,
 `gitbox/recovery/SESSION/ID`, so the work is safe even if this computer is

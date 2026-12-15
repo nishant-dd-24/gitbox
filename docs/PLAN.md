@@ -172,6 +172,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 14.3 | Plain-language explanations with optional technical details (D-062) | done |
 | 14.4 | Activity history (persistent, local; reversible flag never overstated) | done (D-063) |
 | 14.5 | Test: experience level never changes security requirements | done |
+| 14.6 | Kept checkpoints: list them, and forget the ones chosen (D-064); the pruning D-055, D-057, D-058 and D-059 left for this phase | done |
 
 ## Phase 15 — TUI, Bubbletea (addendum §4.1, §4.3; D-031; UI rules D-028)
 The design brief is Nishant's `docs/ui/DESIGN.md`. Every UI task follows it and `UI-DESIGN-RULES.md` as adapted for terminals in D-028, including its verification steps.
