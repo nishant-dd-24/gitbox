@@ -216,6 +216,8 @@ func describe(op string) string {
 		return "undo the checkpoint"
 	case gitop.OpReset:
 		return "move the branch"
+	case gitop.OpAmend:
+		return "amend the checkpoint"
 	}
 	return "do that"
 }

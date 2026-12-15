@@ -719,3 +719,52 @@ func TestJourneyReplace(t *testing.T) {
 		}
 	}
 }
+
+// Journey "Fix the last checkpoint" (PLAN 13.9): a new description and a
+// forgotten file, the old checkpoint kept, and a warning when it is
+// already on GitHub.
+func TestJourneyAmend(t *testing.T) {
+	a, l := project(t)
+	ctx := context.Background()
+	a.Identity = &gitop.Identity{Name: "Ada", Email: "ada@example.com"}
+	if _, err := a.PlanAmend(ctx, "", nil); problemKind(t, err) != ProblemInput {
+		t.Fatalf("amend with nothing: %v", err)
+	}
+	commitFile(t, l.dir, "a.txt", "a\n", "Add a, tpyo")
+	old := strings.TrimSpace(gitOut(t, l.dir, "rev-parse", "HEAD"))
+	os.WriteFile(filepath.Join(l.dir, "b.txt"), []byte("b\n"), 0o644)
+	if _, err := a.PlanAmend(ctx, "", []string{"nope.txt"}); problemKind(t, err) != ProblemInput {
+		t.Fatalf("amend an unchanged file: %v", err)
+	}
+	p, err := a.PlanAmend(ctx, "Add a and b", []string{"b.txt"})
+	if err != nil || p.Commit.ID != old || p.Commit.Subject != "Add a, tpyo" || len(p.Files) != 1 || p.OnGitHub {
+		t.Fatalf("amend plan: %+v %v", p, err)
+	}
+	m, err := a.Amend(ctx, p)
+	if err != nil || m.Old != old || m.Branch != "main" {
+		t.Fatalf("amend: %+v %v", m, err)
+	}
+	if got := strings.TrimSpace(gitOut(t, l.dir, "log", "-1", "--format=%s")); got != "Add a and b" {
+		t.Fatalf("message %q", got)
+	}
+	if got := strings.TrimSpace(gitOut(t, l.dir, "show", "--name-only", "--format=", "HEAD")); got != "a.txt\nb.txt" {
+		t.Fatalf("files %q", got)
+	}
+	if got := strings.TrimSpace(gitOut(t, l.dir, "rev-parse", gitop.RewrittenRef("main", old))); got != old {
+		t.Fatal("old checkpoint not kept")
+	}
+
+	// Once uploaded, the plan says so.
+	shared(t, l)
+	git(t, l.dir, "fetch", "-q", l.remote, "+refs/heads/*:refs/remotes/origin/*")
+	git(t, l.dir, "config", "branch.main.remote", "origin")
+	git(t, l.dir, "config", "branch.main.merge", "refs/heads/main")
+	git(t, l.dir, "remote", "add", "origin", l.remote)
+	if p, err = a.PlanAmend(ctx, "Again", nil); err != nil || !p.OnGitHub {
+		t.Fatalf("amend an uploaded checkpoint: %+v %v", p, err)
+	}
+	commitFile(t, l.dir, "c.txt", "c\n", "Add c")
+	if p, err = a.PlanAmend(ctx, "Add c, really", nil); err != nil || p.OnGitHub {
+		t.Fatalf("amend a local checkpoint: %+v %v", p, err)
+	}
+}
