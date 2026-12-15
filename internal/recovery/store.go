@@ -108,6 +108,9 @@ var (
 	repoKeyRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 )
 
+// ErrTooLarge is returned by PutBlob for contents over the limit.
+var ErrTooLarge = errors.New("larger than the limit")
+
 // ErrCorrupt marks a snapshot that must not be used.
 var ErrCorrupt = errors.New("recovery snapshot is corrupt")
 
@@ -177,7 +180,7 @@ func (s *Store) PutBlob(r io.Reader, limit int64) (string, int64, error) {
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(r, limit+1))
 	if err == nil && n > limit {
-		err = fmt.Errorf("larger than %d bytes", limit)
+		err = fmt.Errorf("%w of %d bytes", ErrTooLarge, limit)
 	}
 	if err == nil {
 		err = f.Sync()

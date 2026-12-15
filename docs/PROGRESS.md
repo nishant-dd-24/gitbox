@@ -162,6 +162,8 @@ Cleanup now retries a failed step (3 tries, 200 ms apart), abandons a step that 
 
 The recovery store exists (`internal/recovery`, D-021/D-046): content-addressed blobs, atomically committed manifests, private permissions, strict manifest checks, blobs verified on read, incomplete and corrupt snapshots listed as such, discard and garbage collection. Unit tests, also as the non-root user; nothing writes snapshots yet (9.6–9.8).
 
+Snapshot capture on the host side (9.6, part): given a file list, Gitbox opens the workspace and each path component without following symbolic links, stores a link as a link, skips anything that is not a regular file, a directory or a link, skips files over 10 MiB and stops adding at 200 MiB, and flags likely secrets (`.env`, private keys, credential files) as sensitive. Unit tests plant links to outside files, a FIFO, a linked workspace and an oversized snapshot. The list still has to come from `git ls-files` run inside a sandbox; until then nothing calls it.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|
