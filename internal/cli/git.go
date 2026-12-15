@@ -69,6 +69,8 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 		}
 	case "save":
 		return runSave(ctx, a, g, env)
+	case "amend":
+		return runAmend(ctx, a, g, opts.Repo, env)
 	case "upload":
 		if g.Replace {
 			return runReplace(ctx, a, opts.Repo, env)

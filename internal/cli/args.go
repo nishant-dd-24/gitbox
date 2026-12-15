@@ -466,6 +466,10 @@ Commands:
                         changes); asks first and keeps the checkpoint it
                         leaves; --hard throws unsaved changes away and
                         needs the branch name typed
+  git OWNER/REPO|default amend [-m TEXT] [-- PATH...]
+                        change the last checkpoint's description, add
+                        changed files to it, or both; asks first, keeps
+                        the checkpoint it replaces, says if it is on GitHub
   git OWNER/REPO upload  review and upload the current branch's checkpoints
                         to GitHub; asks first, never overwrites newer work
   git OWNER/REPO upload --replace
@@ -568,7 +572,7 @@ func parseGit(args []string) (*Options, error) {
 		}
 	}
 	if len(pos) < 2 {
-		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert or reset)")
+		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset or amend)")
 	}
 	o.Repo, g.Action, pos = pos[0], pos[1], pos[2:]
 	if o.Repo == "default" {
@@ -606,15 +610,18 @@ func parseGit(args []string) (*Options, error) {
 		if g.Action == "resolve" && (len(g.Paths) == 0 || g.Keep == "") {
 			return nil, usageErr("git resolve needs --keep mine|theirs|edited and the files: git %s resolve --keep mine -- PATH...", workspaceName(o.Repo))
 		}
-	case "diff", "save", "discard":
+	case "diff", "save", "discard", "amend":
+		if g.Action == "amend" && g.Message == "" && len(g.Paths) == 0 {
+			return nil, usageErr("git amend needs -m TEXT, files after --, or both")
+		}
 		if len(pos) > 0 {
 			return nil, usageErr("put the files after --: git %s %s -- PATH...", o.Repo, g.Action)
 		}
 	default:
-		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert or reset)", g.Action)
+		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset or amend)", g.Action)
 	}
-	if g.Message != "" && g.Action != "save" {
-		return nil, usageErr("-m only applies to git save")
+	if g.Message != "" && g.Action != "save" && g.Action != "amend" {
+		return nil, usageErr("-m only applies to git save and git amend")
 	}
 	if g.From != "" && g.Action != "new-branch" {
 		return nil, usageErr("--from only applies to git new-branch")
@@ -637,8 +644,8 @@ func parseGit(args []string) (*Options, error) {
 	if g.Staged && g.Action != "diff" {
 		return nil, usageErr("--staged only applies to git diff")
 	}
-	if len(g.Paths) > 0 && g.Action != "diff" && g.Action != "save" && g.Action != "conflicts" && g.Action != "resolve" && g.Action != "discard" {
-		return nil, usageErr("files only apply to git diff, save, discard, conflicts and resolve")
+	if len(g.Paths) > 0 && g.Action != "diff" && g.Action != "save" && g.Action != "conflicts" && g.Action != "resolve" && g.Action != "discard" && g.Action != "amend" {
+		return nil, usageErr("files only apply to git diff, save, amend, discard, conflicts and resolve")
 	}
 	return o, nil
 }

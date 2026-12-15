@@ -25,6 +25,8 @@ func TestParseGit(t *testing.T) {
 		"git octo/x save -m Fix -- a.txt":          {Action: "save", Message: "Fix", Paths: []string{"a.txt"}},
 		"git octo/x upload":                        {Action: "upload"},
 		"git octo/x upload --replace":              {Action: "upload", Replace: true},
+		"git octo/x amend -m Better":               {Action: "amend", Message: "Better"},
+		"git octo/x amend -- a.txt":                {Action: "amend", Paths: []string{"a.txt"}},
 		"git octo/x get":                           {Action: "get"},
 		"git octo/x new-branch idea --from v1":     {Action: "new-branch", Branch: "idea", From: "v1"},
 		"git default switch main":                  {Action: "switch", Branch: "main"},
@@ -60,6 +62,7 @@ func TestParseGit(t *testing.T) {
 		"git octo/x discard a", "git octo/x revert", "git octo/x revert a --parent 0", "git octo/x revert a --hard",
 		"git octo/x reset", "git octo/x reset a --soft --hard", "git octo/x reset a --parent 1", "git octo/x reset a -- f",
 		"git octo/x log --hard", "git octo/x get --replace", "git octo/x reset a --replace",
+		"git octo/x amend", "git octo/x amend a.txt -m x", "git octo/x amend --replace -m x",
 	} {
 		if _, err := Parse(strings.Fields(line)); !errors.Is(err, ErrUsage) {
 			t.Errorf("%s: %v", line, err)
@@ -457,5 +460,42 @@ func TestReplaceCommand(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "combine "+theirs) {
 		t.Fatalf("no way back shown:\n%s", out.String())
+	}
+}
+
+func TestAmendCommand(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Ada", "-c", "user.email=a@example.com"}, args...)...)
+		c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644)
+	run("add", "a.txt")
+	run("commit", "-q", "-m", "Frist")
+	old := run("rev-parse", "HEAD")
+	a := &app.App{Repo: "octo/x", Runner: inProcess{dir: dir}, Identity: &gitop.Identity{Name: "Ada", Email: "a@example.com"}}
+	ctx := context.Background()
+	var out, errb bytes.Buffer
+	env := Env{Stdout: &out, Stderr: &errb, Stdin: strings.NewReader("n\n")}
+	g := GitArgs{Action: "amend", Message: "First"}
+	if code := runAmend(ctx, a, g, "octo/x", env); code != ExitFailure || run("rev-parse", "HEAD") != old {
+		t.Fatalf("amended without a yes: %d", code)
+	}
+	env.Stdin = strings.NewReader("y\n")
+	if code := runAmend(ctx, a, g, "octo/x", env); code != ExitOK {
+		t.Fatalf("amend: %d %s", code, errb.String())
+	}
+	if run("log", "-1", "--format=%s") != "First" || !strings.Contains(out.String(), "reset "+old) || !strings.Contains(out.String(), "Frist") {
+		t.Fatalf("output:\n%s", out.String())
 	}
 }
