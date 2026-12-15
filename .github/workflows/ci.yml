@@ -72,6 +72,8 @@ jobs:
           make build
           printf '{"backend":"podman","profile":"standard","container":{"image":"%s"}}\n' "$GITBOX_TEST_IMAGE" > /tmp/gitbox.json
           ./bin/gitbox --config /tmp/gitbox.json --check || true
+          # What the engine mounts on its own, for reading a refused session.
+          podman run --rm --pull=never --read-only --read-only-tmpfs=false --userns keep-id "$GITBOX_TEST_IMAGE" cat /proc/self/mountinfo || true
       - name: container conformance tests
         env:
           GITBOX_TEST_ENGINE: podman
