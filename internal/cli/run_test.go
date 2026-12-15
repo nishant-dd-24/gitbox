@@ -1,0 +1,91 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nishant-dd-24/gitbox/internal/backend"
+	"github.com/nishant-dd-24/gitbox/internal/hostcheck"
+	"github.com/nishant-dd-24/gitbox/internal/profile"
+)
+
+func run(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code := Main(args, Env{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb})
+	return code, out.String(), errb.String()
+}
+
+func emptyConfig(t *testing.T) string {
+	p := filepath.Join(t.TempDir(), "c.json")
+	os.WriteFile(p, []byte("{}"), 0o600)
+	return p
+}
+
+func TestHelpVersionUsage(t *testing.T) {
+	if c, out, _ := run(t, "--help"); c != ExitOK || !strings.Contains(out, "Usage:") {
+		t.Fatalf("help: %d %q", c, out)
+	}
+	if c, out, _ := run(t, "--version"); c != ExitOK || !strings.HasPrefix(out, "gitbox ") {
+		t.Fatalf("version: %d %q", c, out)
+	}
+	if c, _, e := run(t, "--bogus"); c != ExitUsage || !strings.Contains(e, "unknown option") {
+		t.Fatalf("usage: %d %q", c, e)
+	}
+	if c, _, _ := run(t, "--config", "/nonexistent/x.json", "--check"); c != ExitUsage {
+		t.Fatalf("missing explicit config: %d", c)
+	}
+}
+
+type stub struct {
+	name string
+	caps profile.Set
+}
+
+func (s stub) Name() string                 { return s.name }
+func (s stub) Detect(context.Context) error { return nil }
+func (s stub) Capabilities(context.Context) (backend.Capabilities, error) {
+	return backend.Capabilities{Set: s.caps}, nil
+}
+
+func TestCheckVerdicts(t *testing.T) {
+	saved := registryFunc
+	defer func() { registryFunc = saved }()
+	if os.Geteuid() == 0 {
+		t.Skip("--check refuses root by design; run as an unprivileged user")
+	}
+	strict, _ := profile.Get(profile.Strict)
+	all := profile.Set{}
+	for c := range strict.Required {
+		all[c] = true
+	}
+	registryFunc = func(*hostcheck.Facts) backend.Registry {
+		return backend.Registry{"bwrap": stub{"bwrap", all}}
+	}
+	cfg := emptyConfig(t)
+	if c, out, _ := run(t, "--check", "--config", cfg); c != ExitOK || !strings.Contains(out, "would use backend bwrap") {
+		t.Fatalf("satisfied check: %d\n%s", c, out)
+	}
+	partial := profile.Set{}
+	for c := range all {
+		if c != profile.MemoryLimit {
+			partial[c] = true
+		}
+	}
+	registryFunc = func(*hostcheck.Facts) backend.Registry {
+		return backend.Registry{"bwrap": stub{"bwrap", partial}}
+	}
+	if c, out, _ := run(t, "--check", "--config", cfg); c != ExitFailure || !strings.Contains(out, "cgroup-memory") {
+		t.Fatalf("strict without memory limit must fail: %d\n%s", c, out)
+	}
+	if c, out, _ := run(t, "--check", "--config", cfg, "--profile", "standard"); c != ExitOK || !strings.Contains(out, "NOT ENFORCED") {
+		t.Fatalf("standard must pass and announce: %d\n%s", c, out)
+	}
+	if c, _, _ := run(t, "--check", "--config", cfg, "--docker"); c != ExitFailure {
+		t.Fatalf("docker not in build must fail, not fall back: %d", c)
+	}
+}

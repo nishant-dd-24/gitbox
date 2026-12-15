@@ -22,8 +22,8 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 | 1.3 | CLI parser: `[flags] [OWNER/REPO] [-- cmd…]`, `--docker`, `--podman`, `--backend`, `--check`, `--version`, `--verbose`, `--help`, `--destroy`, `--profile`, `--cleanup` | done |
 | 1.4 | Config file (JSON), defaults from SRS §6.7, validation, credential-key refusal | done |
 | 1.5 | Security profiles (`strict`, `standard`) and requirement evaluation | done |
-| 1.6 | Host probes: kernel, arch, namespaces (via bwrap probe), AppArmor userns restriction, bwrap version/setuid, cgroup v2 delegation, runtime dir | todo |
-| 1.7 | `gitbox --check` report with per-profile verdict and exit codes | todo |
+| 1.6 | Host probes: kernel, arch, namespaces (via bwrap probe), AppArmor userns restriction, bwrap version/setuid, cgroup v2 delegation, runtime dir | done |
+| 1.7 | `gitbox --check` report with per-profile verdict and exit codes | done |
 | 1.R | Phase 1 review | todo |
 
 ## Phase 2 — Bubblewrap MVP

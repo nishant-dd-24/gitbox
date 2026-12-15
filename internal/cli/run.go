@@ -1,0 +1,89 @@
+package cli
+
+import (
+	"context"
+
+	"fmt"
+	"io"
+
+	"github.com/nishant-dd-24/gitbox/internal/backend"
+	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
+	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/features"
+	"github.com/nishant-dd-24/gitbox/internal/hostcheck"
+	"github.com/nishant-dd-24/gitbox/internal/version"
+)
+
+// Exit codes.
+const (
+	ExitOK          = 0
+	ExitFailure     = 1 // runtime failure, failed security requirement
+	ExitUsage       = 2 // invalid arguments or configuration
+	ExitNotBuiltYet = 3 // command exists in the CLI but not in this build
+)
+
+// Env carries process-level dependencies so tests can substitute them.
+type Env struct {
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
+}
+
+// Main runs the CLI and returns the process exit code.
+func Main(args []string, env Env) int {
+	opts, err := Parse(args)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "gitbox: %v\nRun 'gitbox --help' for usage.\n", err)
+		return ExitUsage
+	}
+	switch opts.Command {
+	case CmdHelp:
+		fmt.Fprint(env.Stdout, Usage)
+		return ExitOK
+	case CmdVersion:
+		fmt.Fprintln(env.Stdout, version.String())
+		return ExitOK
+	}
+	cfg, err := loadConfig(opts)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "gitbox: %v\n", err)
+		return ExitUsage
+	}
+	switch opts.Command {
+	case CmdCheck:
+		return runCheck(context.Background(), opts, cfg, env)
+	}
+	fmt.Fprintf(env.Stderr, "gitbox: %s is not implemented in this build yet\n", opts.Command)
+	return ExitNotBuiltYet
+}
+
+func loadConfig(opts *Options) (*config.Config, error) {
+	path, explicit := opts.ConfigPath, opts.ConfigPath != ""
+	if !explicit {
+		p, err := config.DefaultPath()
+		if err != nil {
+			return nil, err
+		}
+		path = p
+	}
+	cfg, err := config.Load(path, explicit)
+	if err != nil {
+		return nil, err
+	}
+	if opts.Backend != "" {
+		cfg.Backend = opts.Backend
+	}
+	if opts.Profile != "" {
+		cfg.Profile = opts.Profile
+	}
+	return cfg, cfg.Validate()
+}
+
+// Registry builds the backends available in this build.
+func Registry(f *hostcheck.Facts) backend.Registry {
+	return backend.Registry{
+		"bwrap": bwrap.New(f, features.Supervisor),
+	}
+}
+
+// registryFunc is replaced in tests.
+var registryFunc = Registry

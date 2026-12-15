@@ -6,8 +6,8 @@ import (
 	"os"
 
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
+	"github.com/nishant-dd-24/gitbox/internal/cli"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
-	"github.com/nishant-dd-24/gitbox/internal/version"
 )
 
 func main() {
@@ -23,11 +23,7 @@ func main() {
 				os.Exit(1)
 			}
 			return
-		case "--version":
-			os.Stdout.WriteString(version.String() + "\n")
-			return
 		}
 	}
-	os.Stderr.WriteString("gitbox: not implemented yet\n")
-	os.Exit(2)
+	os.Exit(cli.Main(os.Args[1:], cli.Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}))
 }
