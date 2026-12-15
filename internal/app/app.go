@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 )
@@ -40,6 +41,12 @@ type App struct {
 	// Identity is recorded on checkpoints when the repository sets no
 	// name and email of its own; nil leaves it to the repository.
 	Identity *gitop.Identity
+	// Activity, when set, keeps a history of each change (PLAN 14.4).
+	// RecordFailed hears when an entry could not be kept; the change
+	// itself has already happened and stands.
+	Activity     Recorder
+	RecordFailed func(error)
+	Now          func() time.Time // for tests; nil is time.Now
 }
 
 // call runs req and returns the checked result.
@@ -63,6 +70,9 @@ func (a *App) callNet(ctx context.Context, req gitop.Request, write, network boo
 	r, err := gitop.ParseResult(&req, out)
 	if err != nil {
 		return nil, a.translate(req, err)
+	}
+	if write {
+		a.record(req, r)
 	}
 	return r, nil
 }
