@@ -129,7 +129,7 @@ func TestGitOpRearrangeInSandbox(t *testing.T) {
 	}
 	req := gitop.Request{Version: gitop.Version, Op: gitop.OpRebase, Rev: base,
 		Identity: &gitop.Identity{Name: "t", Email: "t@example.com"},
-		Steps: []gitop.Step{{Action: gitop.StepPick, ID: ids[2]}, {Action: gitop.StepPick, ID: ids[0]}, {Action: gitop.StepFixup, ID: ids[1]}}}
+		Steps:    []gitop.Step{{Action: gitop.StepPick, ID: ids[2]}, {Action: gitop.StepPick, ID: ids[0]}, {Action: gitop.StepFixup, ID: ids[1]}}}
 	b, _ := json.Marshal(req)
 	var out []byte
 	p.GitOp = &session.GitOp{Name: "rebase", Request: b, Write: true, Result: &out}
