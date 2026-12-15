@@ -156,6 +156,8 @@ Phase 8 is done.
 ## Phase 9 — in progress
 Exit status is now stable and documented (D-050): Gitbox's own refusals and failures exit 125 instead of 1, 2 or 3, a missing command 127 and an unrunnable one 126 (from inside the sandbox, as a shell does), and `--check` keeps 1 for "cannot run here". Integration test for 126/127; unit test fixing the values.
 
+If the egress proxy or the Git broker stops serving, or one of their handlers panics, the session now ends with 125 and names the component, instead of running on without network or Git access (before, the failure was only logged, and the broker's HTTP server would have kept serving after a panic). Unit tests for both components; an integration test makes the proxy's resolver panic mid-session and checks the command is stopped.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

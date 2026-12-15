@@ -32,7 +32,7 @@ var proxyEnv = map[string]string{
 
 // startEgress starts the egress proxy on a unix socket at path. The
 // allowlist and upstream proxy were validated with the configuration.
-func startEgress(n config.Network, path string, resolve func(context.Context, string) ([]netip.Addr, error), log *logx.Logger) (*egress.Proxy, error) {
+func startEgress(n config.Network, path string, resolve func(context.Context, string) ([]netip.Addr, error), log *logx.Logger, onFailure func(error)) (*egress.Proxy, error) {
 	rules, err := egress.ParseRules(n.Allow)
 	if err != nil {
 		return nil, err
@@ -46,11 +46,12 @@ func startEgress(n config.Network, path string, resolve func(context.Context, st
 		return nil, err
 	}
 	p := &egress.Proxy{
-		Rules:    rules,
-		Upstream: strings.TrimPrefix(n.UpstreamProxy, "http://"),
-		Local:    local,
-		Log:      log,
-		Resolve:  resolve,
+		Rules:     rules,
+		Upstream:  strings.TrimPrefix(n.UpstreamProxy, "http://"),
+		Local:     local,
+		Log:       log,
+		Resolve:   resolve,
+		OnFailure: onFailure,
 	}
 	go func() {
 		if err := p.Serve(l); err != nil {

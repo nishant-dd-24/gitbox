@@ -111,7 +111,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | ID | Task | Status |
 |----|------|--------|
 | 9.1 | Error taxonomy with stable exit codes | done (D-050; 125 for Gitbox, 126/127 for the command, values fixed by a unit test) |
-| 9.2 | Broker/proxy crash detection ends the session | todo |
+| 9.2 | Broker/proxy crash detection ends the session | done (a stopped listener or a panicking handler ends the session with 125 and the reason; unit tests for both, integration test for the proxy) |
 | 9.3 | Cleanup retries with bounded time; partial-cleanup report | todo |
 | 9.4 | Recovery store: content-addressed blobs, manifests, permissions, atomic snapshot write (D-021, D-046; was 12.1) | todo |
 | 9.5 | Integrity check: incomplete or corrupt snapshots detected and never used to overwrite (was 12.2) | todo |

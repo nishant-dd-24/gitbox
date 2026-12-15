@@ -446,3 +446,58 @@ func FuzzReadConnect(f *testing.F) {
 		}
 	})
 }
+
+// PLAN 9.2: a handler that panics, or a listener that breaks, is
+// reported once to OnFailure; Close is not a failure.
+func TestProxyFailureReported(t *testing.T) {
+	got := make(chan error, 4)
+	h := newHarness(t, []string{"github.com"}, nil, func(p *Proxy) {
+		p.Resolve = func(context.Context, string) ([]netip.Addr, error) { panic("resolver blew up") }
+		p.OnFailure = func(err error) { got <- err }
+	})
+	for i := 0; i < 2; i++ {
+		c, err := net.Dial("unix", h.addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(c, "CONNECT github.com:443 HTTP/1.1\r\n\r\n")
+		c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		io.ReadAll(c)
+		c.Close()
+	}
+	select {
+	case err := <-got:
+		if !strings.Contains(err.Error(), "internal error: resolver blew up") {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnFailure not called")
+	}
+	h.p.Close()
+	select {
+	case err := <-got:
+		t.Fatalf("reported twice or on Close: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestProxyListenerFailureReported(t *testing.T) {
+	got := make(chan error, 1)
+	p := &Proxy{OnFailure: func(err error) { got <- err }}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error)
+	go func() { done <- p.Serve(l) }()
+	time.Sleep(50 * time.Millisecond)
+	l.Close()
+	if err := <-done; err == nil {
+		t.Fatal("Serve returned nil for a broken listener")
+	}
+	select {
+	case <-got:
+	case <-time.After(time.Second):
+		t.Fatal("OnFailure not called")
+	}
+}

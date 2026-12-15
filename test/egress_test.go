@@ -4,9 +4,11 @@ package test
 
 import (
 	"context"
+	"net/netip"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/session"
 )
@@ -52,5 +54,34 @@ probe 'GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n'
 	}
 	if !strings.Contains(msgs.String(), "egress: refused example.com:443: example.com:443 is not on the egress allowlist") {
 		t.Errorf("refusal not logged:\n%s", msgs)
+	}
+}
+
+// PLAN 9.2: a proxy that fails ends the session with Gitbox's own status
+// (125) and says why, rather than leaving the command running with a
+// component in an unknown state.
+func TestSessionEndsWhenProxyFails(t *testing.T) {
+	script := `
+exec 3<>/dev/tcp/127.0.0.1/3128
+printf 'CONNECT github.com:443 HTTP/1.1\r\n\r\n' >&3
+sleep 30
+echo "still running"
+`
+	p, msgs, outPath := sessionParams(t, "", "/bin/bash", "-c", script)
+	p.Config.Network.Allow = []string{"github.com"}
+	p.EgressResolve = func(context.Context, string) ([]netip.Addr, error) { panic("resolver blew up") }
+	start := time.Now()
+	code, err := session.Run(context.Background(), p)
+	if err != nil || code != session.ExitGitbox {
+		t.Fatalf("code %d err %v\n%s", code, err, msgs)
+	}
+	if time.Since(start) > 20*time.Second {
+		t.Fatalf("session ran on for %s", time.Since(start))
+	}
+	if b, _ := os.ReadFile(outPath); strings.Contains(string(b), "still running") {
+		t.Fatal("the command kept running")
+	}
+	if !strings.Contains(msgs.String(), "the egress proxy failed: internal error: resolver blew up") {
+		t.Errorf("reason not reported:\n%s", msgs)
 	}
 }

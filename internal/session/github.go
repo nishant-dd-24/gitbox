@@ -153,7 +153,7 @@ func wipeToken(tok *auth.Token) error {
 }
 
 // startBroker serves the Git broker for id on a unix socket at path.
-func startBroker(id workspace.ID, tok *auth.Token, upstream, path string, cfg *config.Config, log *logx.Logger) (*broker.Broker, error) {
+func startBroker(id workspace.ID, tok *auth.Token, upstream, path string, cfg *config.Config, log *logx.Logger, onFailure func(error)) (*broker.Broker, error) {
 	tr, err := auth.NewTransport(cfg.Network.UpstreamProxy)
 	if err != nil {
 		return nil, err
@@ -161,7 +161,7 @@ func startBroker(id workspace.ID, tok *auth.Token, upstream, path string, cfg *c
 	if upstream == "" {
 		upstream = githubURL
 	}
-	b := &broker.Broker{Owner: id.Owner, Repo: id.Repo, Upstream: upstream, Transport: tr, Log: log}
+	b := &broker.Broker{Owner: id.Owner, Repo: id.Repo, Upstream: upstream, Transport: tr, Log: log, OnFailure: onFailure}
 	if tok != nil {
 		b.Token = tok.Secret
 	}

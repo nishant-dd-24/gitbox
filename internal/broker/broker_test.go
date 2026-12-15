@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
@@ -289,4 +290,72 @@ func FuzzParseRoute(f *testing.F) {
 			t.Fatalf("service %q", rt.service)
 		}
 	})
+}
+
+type panicTransport struct{}
+
+func (panicTransport) RoundTrip(*http.Request) (*http.Response, error) { panic("transport blew up") }
+
+// PLAN 9.2: a handler that panics is reported once to OnFailure, which
+// ends the session; net/http alone would log it and keep serving.
+func TestBrokerFailureReported(t *testing.T) {
+	got := make(chan error, 4)
+	h := newHarness(t, true, func(b *Broker) {
+		b.Transport = panicTransport{}
+		b.OnFailure = func(err error) { got <- err }
+	})
+	for i := 0; i < 2; i++ {
+		if resp, err := h.client.Get(h.base + "/octo/hello.git/info/refs?service=git-upload-pack"); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == 200 {
+				t.Fatal("request succeeded")
+			}
+		}
+	}
+	select {
+	case err := <-got:
+		if !strings.Contains(err.Error(), "internal error: transport blew up") {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnFailure not called")
+	}
+	h.b.Close()
+	select {
+	case err := <-got:
+		t.Fatalf("reported twice: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// A listener that fails is a failure; Close is not.
+func TestBrokerServeErrorReported(t *testing.T) {
+	got := make(chan error, 1)
+	b := &Broker{Owner: "o", Repo: "r", Upstream: "https://github.com", Transport: http.DefaultTransport, Log: logx.New(io.Discard, logx.LevelError),
+		OnFailure: func(err error) { got <- err }}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error)
+	go func() { done <- b.Serve(l) }()
+	time.Sleep(50 * time.Millisecond)
+	l.Close()
+	if err := <-done; err == nil {
+		t.Fatal("Serve returned nil for a broken listener")
+	}
+	select {
+	case <-got:
+	case <-time.After(time.Second):
+		t.Fatal("OnFailure not called")
+	}
+	b2 := &Broker{Owner: "o", Repo: "r", Upstream: "https://github.com", Transport: http.DefaultTransport, Log: logx.New(io.Discard, logx.LevelError),
+		OnFailure: func(err error) { t.Errorf("Close reported as failure: %v", err) }}
+	l2, _ := net.Listen("tcp", "127.0.0.1:0")
+	go func() { done <- b2.Serve(l2) }()
+	time.Sleep(50 * time.Millisecond)
+	b2.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 }

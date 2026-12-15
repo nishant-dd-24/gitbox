@@ -135,6 +135,8 @@ Cleanup steps, each recorded with a result; the final report lists failures and 
 
 **Time limits (SRS §6.7)**. `limits.timeout_minutes` ends any session that long after its command starts; `limits.idle_timeout_minutes` ends an interactive session after that long with no terminal input or output (both relay directions count as activity; a non-interactive session has no idle limit because there is no terminal to watch). Either ends the session through the same cancellation path as a termination signal, with exit status 124 (as `timeout(1)`) and a message naming the limit. 0 disables a limit.
 
+**Component failure (PLAN 9.2)**. The egress proxy and the Git broker run in the supervisor. If either stops serving other than by cleanup, or one of its handlers panics, the session ends through the same path as a termination signal, with status 125 and a message naming the component; neither is used again in an unknown state (net/http would otherwise recover the panic and keep serving).
+
 **Exit status (D-050)**. The command's own status, or: 124 time limit; 125 Gitbox refused or failed (reason on standard error); 126 command not runnable; 127 command not found; 128+n ended by signal n. `--check`: 0 can run, 1 cannot, 125 the check failed.
 
 **Abrupt termination**: `--die-with-parent` (PDEATHSIG) kills bwrap if the supervisor dies; PID-namespace teardown kills everything inside. Stale runtime dirs and cgroups from a crashed supervisor are swept on the next start and by `gitbox --cleanup`, after confirming the recorded supervisor PID/start-time no longer exists.

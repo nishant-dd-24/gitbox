@@ -52,6 +52,9 @@ type Broker struct {
 	// Refused, if set, is told about every push the policy refuses
 	// (D-039), so the user's interface can explain it.
 	Refused func(*PushRefused)
+	// OnFailure, if set, is called once if the broker stops serving other
+	// than by Close, or a request's handler panics (PLAN 9.2).
+	OnFailure func(error)
 	// Rate and Burst limit requests (requests a second after a burst);
 	// zero uses the defaults.
 	Rate  float64
@@ -60,6 +63,7 @@ type Broker struct {
 	mu     sync.Mutex
 	srv    *http.Server
 	closed bool
+	failed bool
 	sem    chan struct{}
 	rate   *ratelimit.Bucket
 	push   policy
@@ -126,7 +130,22 @@ func (b *Broker) Serve(l net.Listener) error {
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
+	b.fail(err)
 	return err
+}
+
+// fail reports a failure to OnFailure, once.
+func (b *Broker) fail(err error) {
+	b.mu.Lock()
+	first := !b.failed
+	b.failed = true
+	b.mu.Unlock()
+	if b.Log != nil {
+		b.Log.Errorf("git broker failed: %v", err)
+	}
+	if first && b.OnFailure != nil {
+		b.OnFailure(err)
+	}
 }
 
 // Close stops the broker and ends every request in flight. It is safe
@@ -193,6 +212,16 @@ func (b *Broker) refuse(w http.ResponseWriter, r *http.Request, status int, why 
 
 // ServeHTTP checks, forwards and streams one request.
 func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// net/http would recover a panic and keep serving; a broker in an
+	// unknown state holding a credential should not (PLAN 9.2).
+	defer func() {
+		if v := recover(); v != nil {
+			if v != http.ErrAbortHandler {
+				b.fail(fmt.Errorf("internal error: %v", v))
+			}
+			panic(http.ErrAbortHandler)
+		}
+	}()
 	select {
 	case b.sem <- struct{}{}:
 		defer func() { <-b.sem }()

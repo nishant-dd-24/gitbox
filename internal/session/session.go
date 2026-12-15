@@ -225,7 +225,15 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, fmt.Errorf("session metadata: %w", err)
 	}
 
-	proxy, err := startEgress(p.Config.Network, rt.Join(egressSocket), p.EgressResolve, log)
+	// PLAN 9.2: a broker or proxy that stops or fails ends the session
+	// with Gitbox's own status; the sandbox would otherwise run on with
+	// no network or Git access, or with a component in an unknown state.
+	failed := func(what string) func(error) {
+		return func(err error) {
+			cancel(&Terminated{Reason: what + " failed: " + err.Error(), Code: ExitGitbox})
+		}
+	}
+	proxy, err := startEgress(p.Config.Network, rt.Join(egressSocket), p.EgressResolve, log, failed("the egress proxy"))
 	if err != nil {
 		return -1, fmt.Errorf("egress proxy: %w", err)
 	}
@@ -243,7 +251,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	var gitBroker *broker.Broker
 	if !wid.IsDefault() {
-		if gitBroker, err = startBroker(wid, tok, p.GitHubURL, rt.Join(gitSocket), p.Config, log); err != nil {
+		if gitBroker, err = startBroker(wid, tok, p.GitHubURL, rt.Join(gitSocket), p.Config, log, failed("the Git broker")); err != nil {
 			return -1, fmt.Errorf("git broker: %w", err)
 		}
 		cleanup.add("stop git broker", gitBroker.Close)

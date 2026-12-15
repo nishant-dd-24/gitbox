@@ -38,6 +38,20 @@ func ParseRules(entries []string) ([]Rule, error) {
 	return rules, nil
 }
 
+// fail reports a failure to OnFailure, once.
+func (p *Proxy) fail(err error) {
+	p.mu.Lock()
+	first := !p.failed
+	p.failed = true
+	p.mu.Unlock()
+	if p.Log != nil {
+		p.Log.Errorf("egress proxy failed: %v", err)
+	}
+	if first && p.OnFailure != nil {
+		p.OnFailure(err)
+	}
+}
+
 // Match reports whether host:port is allowed by the rule. "*.example.com"
 // matches any name below example.com but not example.com itself.
 func (r Rule) Match(host string, port int) bool {
@@ -65,6 +79,11 @@ type Proxy struct {
 	// Local holds the host's own addresses (LocalAddrs), never dialled.
 	Local map[netip.Addr]bool
 
+	// OnFailure, if set, is called once if the proxy stops serving other
+	// than by Close, or a connection's handler panics (PLAN 9.2). The
+	// session ends: a proxy in an unknown state is not used further.
+	OnFailure func(error)
+
 	MaxConns      int           // concurrent tunnels; default 64
 	HeaderTimeout time.Duration // to receive the CONNECT request; default 10 s
 	DialTimeout   time.Duration // resolve + connect; default 15 s
@@ -77,10 +96,11 @@ type Proxy struct {
 	Rate  float64
 	Burst int
 
-	mu    sync.Mutex
-	conns map[net.Conn]bool
-	ln    net.Listener
-	done  bool
+	mu     sync.Mutex
+	conns  map[net.Conn]bool
+	ln     net.Listener
+	done   bool
+	failed bool
 }
 
 const maxHeaderBytes = 8 << 10
@@ -133,6 +153,7 @@ func (p *Proxy) Serve(l net.Listener) error {
 			if done {
 				return nil
 			}
+			p.fail(fmt.Errorf("accepting connections: %w", err))
 			return err
 		}
 		if !rate.Allow() {
@@ -154,6 +175,11 @@ func (p *Proxy) Serve(l net.Listener) error {
 		}
 		go func() {
 			defer func() { p.untrack(c); c.Close(); <-sem }()
+			defer func() {
+				if r := recover(); r != nil {
+					p.fail(fmt.Errorf("internal error: %v", r))
+				}
+			}()
 			p.handle(c)
 		}()
 	}

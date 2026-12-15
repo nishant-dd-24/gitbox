@@ -10,6 +10,10 @@ import (
 // (the convention of timeout(1)).
 const ExitTimeout = 124
 
+// ExitGitbox is the session's exit status when Gitbox itself failed
+// (D-050); it equals cli.ExitGitbox.
+const ExitGitbox = 125
+
 // activity records the last time terminal input or output passed through
 // the supervisor.
 type activity struct{ last atomic.Int64 }
