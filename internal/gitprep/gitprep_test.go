@@ -109,7 +109,7 @@ func TestPrepareRefusals(t *testing.T) {
 			t.Errorf("remote %q accepted", r)
 		}
 	}
-	if Main([]string{"x"}) != 2 {
+	if Main([]string{"x"}) != exitGitbox {
 		t.Fatal("bad arguments accepted")
 	}
 	got := Args("/run/gitbox/gitbox", "http://127.0.0.1:3129/o/r.git", []string{"/bin/bash", "-l"})
