@@ -12,7 +12,7 @@ Each entry: decision, reason, status. "Open" means it needs Nishant's input; eve
 
 **D-005 Two security profiles: `strict` (default) and `standard`.** SRS §3.2 ties cgroups to "the strict resource-controlled profile" and §6.7 says strict mode refuses without limits, which implies a non-strict mode. `standard` relaxes only cgroup limits, must be chosen explicitly, and prints every unenforced limit at startup. No other isolation property is relaxed by any profile.
 
-**D-006 One binary, hidden `__init` subcommand.** The running executable is bound read-only into the sandbox as `/usr/lib/gitbox/gitbox` and runs as the sandbox's init/verifier. Avoids shipping and version-matching a second binary.
+**D-006 One binary, hidden `__init` subcommand.** The running executable is bound read-only into the sandbox as `/run/gitbox/gitbox` (`/usr` is a read-only host bind, so no new file can be placed under it) and runs as the sandbox's init/verifier. Avoids shipping and version-matching a second binary.
 
 **D-007 Workspace layout `~/gitbox/workspaces/<repo>`** as in SRS §7.1's example. Owner is recorded host-side in `~/gitbox/state/workspaces.json`; reopening `other/<repo>` with the same name is reported as a conflict. `gitbox` with no repository uses `~/gitbox/workspaces/default`.
 

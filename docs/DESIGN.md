@@ -11,7 +11,7 @@ gitbox (supervisor, host, trusted)
  ├─ pty master          relays host terminal <-> sandbox pty
  └─ bwrap  (in session cgroup, --die-with-parent)
      └─ bwrap init (PID 1 of sandbox PID ns)
-         └─ gitbox-init (= /usr/lib/gitbox/gitbox __init, ro-bound)
+         └─ gitbox-init (= /run/gitbox/gitbox __init, ro-bound)
              ├─ shim 127.0.0.1:3128 -> /run/gitbox/egress.sock
              ├─ shim 127.0.0.1:3129 -> /run/gitbox/git.sock
              └─ $SHELL (or `-- command`)          <- untrusted from here on
@@ -99,7 +99,8 @@ Root is a fresh tmpfs. Mounts, in order:
 | `/dev` | bwrap minimal devtmpfs: null zero full random urandom tty, new devpts, shm | — |
 | `/tmp`, `/run`, `/home/gitbox` | tmpfs, size-limited | rw |
 | `/run/gitbox/egress.sock`, `/run/gitbox/git.sock` | `<rt>` sockets | rw (socket) |
-| `/usr/lib/gitbox/gitbox` | the running gitbox executable | ro |
+| `/run/gitbox/gitbox` | the running gitbox executable | ro |
+| `/` | sandbox root tmpfs | remounted ro after setup (`--remount-ro /`) |
 | `/workspace` | validated workspace dir | rw |
 
 No other host path is reachable. `/etc/shadow`, host `$HOME`, `/run/user`, `/var` do not exist in the sandbox.
