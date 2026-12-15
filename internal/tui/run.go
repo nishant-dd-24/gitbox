@@ -39,11 +39,23 @@ func Run(ctx context.Context, o Options) error {
 	// set; Gitbox writes no file the user did not ask for (D-065).
 	os.Unsetenv("TEA_TRACE")
 	os.Unsetenv("TEA_DEBUG")
-	p := tea.NewProgram(New(ctx, o),
+	var env []string
+	for _, e := range o.Env {
+		if !strings.HasPrefix(e, "TEA_TRACE=") && !strings.HasPrefix(e, "TEA_DEBUG=") {
+			env = append(env, e)
+		}
+	}
+	// Quitting cancels what is still running, and waits for it: each
+	// call is a sandbox, which cleans up when its context ends.
+	ctx, cancel := context.WithCancel(ctx)
+	m := New(ctx, o)
+	defer m.calls.Wait()
+	defer cancel()
+	p := tea.NewProgram(m,
 		tea.WithContext(ctx),
 		tea.WithInput(o.In),
 		tea.WithOutput(o.Out),
-		tea.WithEnvironment(o.Env),
+		tea.WithEnvironment(env),
 		// Given, so Bubbletea runs no program and reads no terminfo to
 		// find it out (D-065).
 		tea.WithColorProfile(colorProfile(o.Profile)),

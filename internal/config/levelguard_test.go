@@ -24,6 +24,7 @@ var uiReaders = map[string]bool{
 	"internal/cli/args.go":  true, // parses `gitbox level`
 	"internal/cli/level.go": true, // shows and saves the level
 	"internal/cli/git.go":   true, // ui.explanations: which explanations to print
+	"internal/cli/ui.go":    true, // ui.interface, and the level and explanations the TUI shows
 }
 
 // presentation are the packages that may use the level-aware catalogue

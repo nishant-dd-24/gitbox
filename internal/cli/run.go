@@ -91,6 +91,8 @@ func Main(args []string, env Env) int {
 		return runLevel(opts, cfg, env)
 	case CmdActivity:
 		return runActivity(opts, cfg, env)
+	case CmdUI:
+		return runUI(context.Background(), opts, cfg, env)
 	}
 	sayf(env.Stderr, "gitbox: %s is not implemented in this build yet\n", opts.Command)
 	return ExitNotBuiltYet

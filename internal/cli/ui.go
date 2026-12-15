@@ -1,0 +1,133 @@
+package cli
+
+import (
+	"context"
+	"os"
+	"strings"
+
+	"github.com/nishant-dd-24/gitbox/internal/app"
+	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/pty"
+	"github.com/nishant-dd-24/gitbox/internal/tui"
+	"github.com/nishant-dd-24/gitbox/internal/tui/theme"
+	"github.com/nishant-dd-24/gitbox/internal/version"
+)
+
+// parseUI parses `gitbox ui OWNER/REPO|default [--config P] [--profile P]
+// [--log-file F]`.
+func parseUI(args []string) (*Options, error) {
+	o := &Options{Command: CmdUI}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, val, hasVal := strings.Cut(a, "=")
+		value := func() (string, error) {
+			if !hasVal {
+				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					return "", usageErr("%s needs a value", name)
+				}
+				i++
+				val = args[i]
+			}
+			if val == "" {
+				return "", usageErr("%s needs a value", name)
+			}
+			return val, nil
+		}
+		var err error
+		switch {
+		case name == "--config":
+			o.ConfigPath, err = value()
+		case name == "--profile":
+			if o.Profile, err = value(); err == nil && o.Profile != "strict" && o.Profile != "standard" {
+				err = usageErr("unknown profile %q (want strict or standard)", o.Profile)
+			}
+		case name == "--log-file":
+			o.LogFile, err = value()
+		case strings.HasPrefix(a, "-"):
+			err = usageErr("ui: unknown option %q", a)
+		case o.Repo != "":
+			err = usageErr("ui takes one workspace, got %q and %q", o.Repo, a)
+		default:
+			o.Repo = a
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	switch o.Repo {
+	case "":
+		return nil, usageErr("ui needs a workspace: OWNER/REPO or default")
+	case "default":
+		o.Repo = ""
+	}
+	return o, nil
+}
+
+// runUI implements `gitbox ui` (PLAN 15.1, D-066): it opens the interface
+// that ui.interface names.
+func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int {
+	switch cfg.UI.Interface {
+	case "web":
+		sayln(env.Stderr, "gitbox: ui.interface is web, and the web interface is not built yet. Set ui.interface to tui or auto in the configuration to use the terminal interface.")
+		return ExitNotBuiltYet
+	case "cli":
+		sayln(env.Stdout, "ui.interface is cli: the commands are the interface. 'gitbox --help' lists them; set ui.interface to tui or auto to use the terminal interface.")
+		return ExitOK
+	}
+	in, _ := env.Stdin.(*os.File)
+	out, _ := env.Stdout.(*os.File)
+	if in == nil || out == nil || !pty.IsTerminal(in.Fd()) || !pty.IsTerminal(out.Fd()) {
+		sayln(env.Stderr, "gitbox: the terminal interface needs a terminal; the commands in 'gitbox --help' work without one")
+		return ExitUsage
+	}
+	path := opts.ConfigPath
+	if path == "" {
+		p, err := config.DefaultPath()
+		if err != nil {
+			sayf(env.Stderr, "gitbox: %v\n", err)
+			return ExitGitbox
+		}
+		path = p
+	}
+	// While the TUI has the terminal, what the sessions report goes on
+	// its screen, and is printed again when it closes.
+	notes := &tui.Notes{}
+	defer replayNotes(notes, env)
+	senv := env
+	senv.Stderr = notes
+	p, done, code := prepareSession(ctx, opts, cfg, senv)
+	if p == nil {
+		return code
+	}
+	defer done()
+	a := &app.App{Repo: opts.Repo, Runner: &sessionRunner{p: p}, Identity: hostIdentity()}
+	if l := openActivity(cfg, opts.Repo, senv); l != nil {
+		a.Activity, a.RecordFailed = l, activityFailed(senv)
+	}
+	name := opts.Repo
+	if name == "" {
+		name = "default"
+	}
+	envv := os.Environ()
+	err := tui.Run(ctx, tui.Options{
+		Repo: name, App: a,
+		Level: cfg.UI.Level(), LevelChosen: cfg.UI.Experience != "",
+		SaveLevel: func(level string) error { return config.SetExperience(path, level) },
+		Explain:   cfg.UI.Explanations,
+		Profile:   theme.Detect(envv, true),
+		Version:   version.String(),
+		Notes:     notes,
+		In:        in, Out: out, Env: envv,
+	})
+	if err != nil {
+		sayf(notes, "gitbox: the terminal interface stopped: %v\n", err)
+		return ExitFailure
+	}
+	return ExitOK
+}
+
+func replayNotes(n *tui.Notes, env Env) {
+	for _, l := range n.All() {
+		sayf(env.Stderr, "gitbox: %s\n", l)
+	}
+}

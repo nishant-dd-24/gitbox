@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -67,6 +68,10 @@ type Model struct {
 
 	notice     string
 	noticeWarn bool
+
+	// calls counts the app calls still running, so Run can wait for
+	// their sandboxes to be cleaned up before Gitbox exits.
+	calls sync.WaitGroup
 }
 
 type statusMsg struct {
@@ -101,9 +106,20 @@ func (m *Model) loadStatus() tea.Cmd {
 	}
 	m.loading = true
 	ctx, a := m.ctx, m.o.App
-	return func() tea.Msg {
+	return m.background(func() tea.Msg {
 		st, err := a.Status(ctx)
 		return statusMsg{st, err}
+	})
+}
+
+// background runs an app call off the screen's goroutine. It is counted
+// only once it starts: a command Bubbletea drops at quitting never runs,
+// and one that starts after quitting finds its context ended.
+func (m *Model) background(f func() tea.Msg) tea.Cmd {
+	return func() tea.Msg {
+		m.calls.Add(1)
+		defer m.calls.Done()
+		return f()
 	}
 }
 
@@ -596,6 +612,24 @@ func short(id string) string {
 	return id
 }
 
+// args are what an operation needs on the command line, as its usage
+// gives them; words in capitals stand for what the user fills in.
+var args = map[string]string{
+	"new-branch":    " NAME",
+	"switch":        " NAME",
+	"delete-branch": " NAME",
+	"combine":       " BRANCH",
+	"resolve":       " --keep mine|theirs|edited -- FILE",
+	"revert":        " CHECKPOINT",
+	"reset":         " CHECKPOINT",
+	"amend":         " -m TEXT",
+	"copy":          " CHECKPOINT",
+	"rearrange":     " CHECKPOINT",
+	"forget-kept":   " N",
+	"recover-show":  " ID", "recover-diff": " ID", "recover-restore": " ID",
+	"recover-discard": " ID", "recover-upload": " ID",
+}
+
 // CommandFor is the command line that runs operation id for repo.
 func CommandFor(id, repo string) string {
 	switch {
@@ -604,9 +638,9 @@ func CommandFor(id, repo string) string {
 	case id == "recover-list":
 		return "gitbox recover list " + repo
 	case strings.HasPrefix(id, "recover-"):
-		return "gitbox recover " + strings.TrimPrefix(id, "recover-") + " ID"
+		return "gitbox recover " + strings.TrimPrefix(id, "recover-") + args[id]
 	case id == "replace":
 		return "gitbox git " + repo + " upload --replace"
 	}
-	return "gitbox git " + repo + " " + id
+	return "gitbox git " + repo + " " + id + args[id]
 }

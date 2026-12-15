@@ -30,6 +30,7 @@ const (
 	CmdLevel
 	CmdExplain
 	CmdActivity
+	CmdUI
 )
 
 func (c Command) String() string {
@@ -62,6 +63,8 @@ func (c Command) String() string {
 		return "explain"
 	case CmdActivity:
 		return "activity"
+	case CmdUI:
+		return "ui"
 	}
 	return "unknown"
 }
@@ -180,6 +183,9 @@ func Parse(args []string) (*Options, error) {
 	}
 	if len(args) > 0 && args[0] == "activity" {
 		return parseActivity(args[1:])
+	}
+	if len(args) > 0 && args[0] == "ui" {
+		return parseUI(args[1:])
 	}
 	if len(args) > 0 && args[0] == "explain" {
 		for _, a := range args[1:] {
@@ -557,6 +563,9 @@ Commands:
   --cleanup             remove state left by crashed sessions
   --panic               kill every running Gitbox session and wipe its state
                         (workspaces are kept)
+  ui OWNER/REPO|default
+                        open the interface ui.interface names: the terminal
+                        interface unless set otherwise (needs 80x24 or more)
   level [beginner|advanced|expert]
                         show the experience level, or change it; it decides
                         what Gitbox shows and explains, never what is allowed
