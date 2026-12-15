@@ -72,6 +72,7 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
 | System call filter (seccomp, amd64 and arm64) | Verified on amd64 for both backends: every refused call is tried each session and the filter's hash is checked. arm64 tables are checked at build time only |
 | Push policy in the broker | Verified against a test server: deletions, tag changes and other namespaces refused. **Not enforced**: force pushes of a branch |
 | Recovery snapshots and `gitbox recover` | Verified: snapshots at session end and every 5 minutes, kept through a closed terminal, a crashed sandbox, a killed supervisor and a refused push; restore writes a verified copy into a new directory. **Unverified**: power loss |
+| `gitbox recover upload` | Verified against a test GitHub server: after review, creates a new `gitbox/recovery/...` branch holding exactly the planned commit, without sensitive files, and never moves an existing branch. **Unverified** against real GitHub |
 | `--panic` | Verified: stops every running session at once, keeps workspaces and recovery data |
 | `--list`, `--destroy` | Unit-tested: `--destroy` asks for the repository name, refuses a workspace in use and keeps its recovery snapshots |
 
@@ -142,12 +143,15 @@ gitbox recover show ID
 gitbox recover diff ID [--with ID2] [--files] [--sensitive]
 gitbox recover restore ID [--to DIR]
 gitbox recover discard ID [--yes]
+gitbox recover upload ID
 ```
 
 - **Recovery.** Each session keeps a snapshot of the workspace's files
   when it ends, and every 5 minutes while it runs, on the host and outside
   every sandbox. `gitbox recover restore` writes a verified snapshot into a
-  new directory; it never changes the workspace.
+  new directory; it never changes the workspace. `gitbox recover upload`
+  pushes one, after review and without its sensitive files, to a new
+  branch `gitbox/recovery/...` that Gitbox never merges.
 
 - **Profiles.** `strict` requires every control, including resource
   limits. `standard` runs when limits are unavailable and prints exactly
@@ -235,7 +239,8 @@ owner.
 | 9 | Failure handling: bounded cleanup, crash detection, recovery snapshots, `gitbox recover` | Done (power loss unverified) |
 | 10 | Emergency protocols: `--panic`, time limits | Done |
 | 11 | Installer, signed releases, documentation | Done; first signed release pending |
-| 12–14 | Recovery store, guided Git operations, experience levels | Planned |
+| 12 | Recovery review, compare and upload (`recover diff`, `recover upload`) | Done in the CLI; screens come with 15–16 |
+| 13–14 | Guided Git operations, experience levels | Planned |
 | 15–17 | Terminal UI (Bubbletea), local web UI, external editors | Planned |
 
 ## Contributing

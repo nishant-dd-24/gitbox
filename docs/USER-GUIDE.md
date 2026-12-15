@@ -85,9 +85,18 @@ gitbox recover show ID            # its files, branch and commit
 gitbox recover diff ID            # what differs from the workspace now
 gitbox recover restore ID         # a verified copy in a new directory
 gitbox recover discard ID         # delete one (asks you to type its ID)
+gitbox recover upload ID          # push it to a new branch on GitHub, after review
 ```
 
 Restoring never touches the workspace; copy back what you need.
+
+`gitbox recover upload ID` puts a snapshot on GitHub as a new branch,
+`gitbox/recovery/SESSION/ID`, so the work is safe even if this computer is
+not. It first shows every file that will go and every file that will
+not: sensitive files such as `.env` are never uploaded. Type the snapshot
+ID to go ahead. Gitbox never merges the branch and never changes one that
+exists, and it keeps the snapshot on your computer. Anyone who can read
+the repository on GitHub can read the branch.
 
 **Stop everything now:** `gitbox --panic` kills every running Gitbox
 session at once and removes their runtime state. Workspaces and recovery
