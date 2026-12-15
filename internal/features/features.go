@@ -12,7 +12,9 @@ import (
 
 // implemented lists supervisor capabilities whose enforcement code is in
 // this build. Entries are added in the commit that implements them.
-var implemented = profile.NewSet()
+var implemented = profile.NewSet(
+	profile.FileLimit, // sandboxinit sets it; bwrap.Verify checks soft and hard
+)
 
 // Supervisor returns findings for every supervisor-provided capability.
 func Supervisor(f *hostcheck.Facts) []backend.Finding {
