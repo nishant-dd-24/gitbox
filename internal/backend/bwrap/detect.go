@@ -165,7 +165,7 @@ func (b *Backend) probeArgs() []string {
 		"--tmpfs", "/run",
 		"--ro-bind", b.self, InsideBinary,
 		"--remount-ro", "/",
-		"--", InsideBinary, "__probe", "/tmp",
+		"--", InsideBinary, "__probe", "--filter", "/tmp",
 	)
 	return args
 }

@@ -30,9 +30,8 @@ func main() {
 			os.Exit(shim.Main(os.Args[2:]))
 		case "__probe":
 			args := os.Args[2:]
-			// Container probes take the same user namespace filter as
-			// container sessions (D-034 l), so --check reports what a
-			// session gets.
+			// Probes take the same system call filter as sessions
+			// (D-035), so --check reports what a session gets.
 			if len(args) > 0 && args[0] == "--filter" {
 				if err := sysfilter.Install(); err != nil {
 					fmt.Fprintln(os.Stderr, "gitbox __probe:", err)

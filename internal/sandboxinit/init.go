@@ -121,13 +121,12 @@ func Main(args []string) int {
 			fmt.Fprintln(os.Stderr, "gitbox __init: control sockets:", err)
 			return ExitAborted
 		}
-		// bwrap blocks nested user namespaces itself (--disable-userns);
-		// an engine's seccomp profile may not, so __init adds a filter of
-		// its own before anything is probed or run (D-034 l).
-		if err := sysfilter.Install(); err != nil {
-			fmt.Fprintln(os.Stderr, "gitbox __init:", err)
-			return ExitAborted
-		}
+	}
+	// Gitbox's own system call filter, in both backends, before anything
+	// is probed or run; the report shows it (D-035).
+	if err := sysfilter.Install(); err != nil {
+		fmt.Fprintln(os.Stderr, "gitbox __init:", err)
+		return ExitAborted
 	}
 	if o.EnvFile != "" {
 		if err := loadEnv(o.EnvFile); err != nil {
