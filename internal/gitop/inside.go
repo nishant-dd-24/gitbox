@@ -960,37 +960,41 @@ func hasMarkers(text []byte) bool {
 // version (a side that deleted the file deletes it); with edited, the
 // file as it is, which must no longer hold conflict markers.
 func (g *gitRunner) resolve(paths []string, take string) (*Status, *Error) {
-	for _, p := range paths {
+	// Check every file first, so a refusal settles none of them.
+	gone := make([]bool, len(paths))
+	for i, p := range paths {
 		st, err := g.stages(p)
 		if err != nil {
 			return nil, err
 		}
-		gone := false
 		switch take {
 		case TakeOurs, TakeTheirs:
-			stage := map[string]int{TakeOurs: 2, TakeTheirs: 3}[take]
-			if _, ok := st[stage]; !ok {
-				gone = true
-			} else if _, err := g.run(MaxDetailBytes, "checkout", "--"+take, "--", p); err != nil {
-				return nil, err
-			}
+			_, ok := st[map[string]int{TakeOurs: 2, TakeTheirs: 3}[take]]
+			gone[i] = !ok
 		case TakeEdited:
 			full := filepath.Join(g.dir, p)
 			fi, lerr := os.Lstat(full)
 			switch {
 			case lerr != nil:
-				gone = true
+				gone[i] = true
 			case fi.Mode().IsRegular():
 				b, rerr := os.ReadFile(full)
 				if rerr != nil {
 					return nil, &Error{Kind: ErrGitFailed, Detail: "reading " + p}
 				}
 				if hasMarkers(b) {
-					return nil, &Error{Kind: ErrConflict, Detail: p + " still holds conflict markers"}
+					return nil, &Error{Kind: ErrConflict, Detail: cut(p + " still holds conflict markers")}
 				}
 			}
 		}
-		if gone {
+	}
+	for i, p := range paths {
+		if (take == TakeOurs || take == TakeTheirs) && !gone[i] {
+			if _, err := g.run(MaxDetailBytes, "checkout", "--"+take, "--", p); err != nil {
+				return nil, err
+			}
+		}
+		if gone[i] {
 			if _, err := g.run(MaxDetailBytes, "rm", "--quiet", "--force", "--ignore-unmatch", "--", p); err != nil {
 				return nil, err
 			}

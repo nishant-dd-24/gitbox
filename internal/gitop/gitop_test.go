@@ -696,6 +696,12 @@ func TestMergeAndResolve(t *testing.T) {
 	if _, err := do(t, dir, Request{Op: OpResolve, Paths: []string{"a.txt"}, Take: TakeEdited}); !isKind(err, ErrConflict) {
 		t.Fatalf("resolve with markers: %v", err)
 	}
+	if _, err := do(t, dir, Request{Op: OpResolve, Paths: []string{"old.txt", "a.txt"}, Take: TakeEdited}); !isKind(err, ErrConflict) {
+		t.Fatalf("resolve two, one with markers: %v", err)
+	}
+	if out := git(t, dir, "ls-files", "-u", "--", "old.txt"); out == "" {
+		t.Fatal("a refused resolve settled a file")
+	}
 	write(t, dir, "a.txt", "one\ntwo\nmain and idea\n")
 	if _, err := do(t, dir, Request{Op: OpResolve, Paths: []string{"a.txt"}, Take: TakeEdited}); err != nil {
 		t.Fatal(err)
