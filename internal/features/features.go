@@ -14,6 +14,7 @@ import (
 // this build. Entries are added in the commit that implements them.
 var implemented = profile.NewSet(
 	profile.FileLimit, // sandboxinit sets it; bwrap.Verify checks soft and hard
+	profile.FreshPTY,  // sandboxinit allocates it inside the sandbox; session never passes host ttys
 )
 
 // Supervisor returns findings for every supervisor-provided capability.

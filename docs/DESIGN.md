@@ -19,7 +19,7 @@ gitbox (supervisor, host, trusted)
 
 - `<rt>` is the session runtime directory, memory-backed, mode 0700 (§6).
 - The same `gitbox` binary provides the supervisor and, via the hidden `__init` subcommand, the in-sandbox init. It is bound read-only into the sandbox, so no second artefact is shipped.
-- Session ends when the shell exits, the host terminal hangs up, or the supervisor receives SIGHUP/SIGINT/SIGTERM. SIGINT from the keyboard reaches the sandbox through the pty, not the supervisor, while a shell is attached.
+- Session ends when the shell exits, the host terminal hangs up, or the supervisor receives SIGHUP/SIGINT/SIGTERM/SIGQUIT. SIGINT from the keyboard reaches the sandbox through the pty, not the supervisor, while a shell is attached.
 
 ## 2. Package layout
 
@@ -34,7 +34,7 @@ gitbox (supervisor, host, trusted)
 | `internal/backend/bwrap` | Bubblewrap backend (5.2) |
 | `internal/backend/container` | Docker and Podman backends (5.3, 5.4) |
 | `internal/session` | state machine, supervisor, cleanup (4.2 B, 8) |
-| `internal/term` | pty allocation, raw mode, window size |
+| `internal/pty` | pty allocation, raw mode, window size, descriptor passing |
 | `internal/sandboxinit` | in-sandbox init: verifier, shims, shell launch |
 | `internal/verify` | mountinfo / status / namespace checks (4.2 G, 6.2) |
 | `internal/egress` | allowlisting CONNECT proxy (6.4) |
@@ -125,6 +125,10 @@ Cleanup steps, each recorded with a result; the final report lists failures and 
 4. stop broker; 5. revocation attempt (D-012); 6. wipe token bytes;
 7–9. remove sockets, generated files, `session.json`, runtime dir; `rmdir` session cgroup;
 10. re-verify nothing remains.
+
+**Terminal (D-008)**. If stdin or stdout is a terminal, the session is interactive: after verification `__init` opens a pty in the sandbox's own devpts (`/dev/pts/0`), sends the master to the supervisor over fd 5 (`SCM_RIGHTS`), waits for the supervisor to set the window size from the host terminal (ack byte), calls `setsid` if needed, takes the slave as controlling terminal and `dup3`s it onto 0/1/2. Before `exec` it marks every descriptor above 2 close-on-exec. The supervisor puts the host terminal in raw mode (only when stdin is a terminal; refused from a background job), relays stdin→master and master→stdout, follows SIGWINCH, and restores the saved mode right after the sandbox exits and again in cleanup. Non-terminal stdin in an interactive session ends with `^D` on the sandbox terminal. Otherwise stdin and stdout (pipes or files) are passed to bwrap directly. bwrap's stderr is always a pipe copied to the user's stderr (CR inserted while raw). No host terminal descriptor reaches bwrap in either mode.
+
+**Termination triggers (SRS §8.2)**. SIGHUP, SIGINT, SIGTERM, SIGQUIT and host-terminal closure (EOF/EIO on a terminal stdin, or a write error on stdout) cancel the session context; bwrap is killed and the session reports 128+signal (closure counts as SIGHUP, 129). Before RUNNING the same cancellation aborts the start. Signals are watched from the start of `session.Run` until cleanup has finished. SIGTSTP/SIGTTIN/SIGTTOU/SIGPIPE are caught and dropped; catching rather than ignoring keeps bwrap's default dispositions (ignored signals survive `exec`), and catching SIGPIPE stops a closed stdout from killing the supervisor before cleanup.
 
 **Abrupt termination**: `--die-with-parent` (PDEATHSIG) kills bwrap if the supervisor dies; PID-namespace teardown kills everything inside. Stale runtime dirs and cgroups from a crashed supervisor are swept on the next start and by `gitbox --cleanup`, after confirming the recorded supervisor PID/start-time no longer exists.
 
