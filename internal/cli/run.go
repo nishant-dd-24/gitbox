@@ -8,6 +8,7 @@ import (
 
 	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
+	"github.com/nishant-dd-24/gitbox/internal/backend/container"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/features"
 	"github.com/nishant-dd-24/gitbox/internal/hostcheck"
@@ -86,9 +87,11 @@ func loadConfig(opts *Options) (*config.Config, error) {
 }
 
 // Registry builds the backends available in this build.
-func Registry(f *hostcheck.Facts) backend.Registry {
+func Registry(f *hostcheck.Facts, cfg *config.Config) backend.Registry {
 	return backend.Registry{
-		"bwrap": bwrap.New(f, features.Supervisor),
+		"bwrap":  bwrap.New(f, features.Supervisor),
+		"podman": container.New(container.Podman, cfg.Container.Image, f, features.Supervisor),
+		"docker": container.New(container.Docker, cfg.Container.Image, f, features.Supervisor),
 	}
 }
 

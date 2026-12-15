@@ -33,7 +33,7 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 		fmt.Fprintf(env.Stderr, "gitbox: %v\n", err)
 		return ExitUsage
 	}
-	sel, err := backend.Select(ctx, registryFunc(f), cfg.Backend, p)
+	sel, err := backend.Select(ctx, registryFunc(f, cfg), cfg.Backend, p)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "gitbox: cannot start a %s session:\n  %s\nRun 'gitbox --check' for details.\n",
 			cfg.Profile, strings.ReplaceAll(err.Error(), "\n", "\n  "))

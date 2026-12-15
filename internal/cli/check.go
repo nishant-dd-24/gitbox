@@ -45,7 +45,7 @@ func runCheck(ctx context.Context, opts *Options, cfg *config.Config, env Env) i
 		}
 	}
 
-	reg := registryFunc(f)
+	reg := registryFunc(f, cfg)
 	selected := map[string]backend.Capabilities{}
 	for _, name := range backend.AutoOrder {
 		fmt.Fprintf(out, "\nBackend %s\n", name)

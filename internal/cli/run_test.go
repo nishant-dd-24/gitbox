@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nishant-dd-24/gitbox/internal/backend"
+	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/hostcheck"
 	"github.com/nishant-dd-24/gitbox/internal/profile"
 )
@@ -63,7 +64,7 @@ func TestCheckVerdicts(t *testing.T) {
 	for c := range strict.Required {
 		all[c] = true
 	}
-	registryFunc = func(*hostcheck.Facts) backend.Registry {
+	registryFunc = func(*hostcheck.Facts, *config.Config) backend.Registry {
 		return backend.Registry{"bwrap": stub{"bwrap", all}}
 	}
 	cfg := emptyConfig(t)
@@ -76,7 +77,7 @@ func TestCheckVerdicts(t *testing.T) {
 			partial[c] = true
 		}
 	}
-	registryFunc = func(*hostcheck.Facts) backend.Registry {
+	registryFunc = func(*hostcheck.Facts, *config.Config) backend.Registry {
 		return backend.Registry{"bwrap": stub{"bwrap", partial}}
 	}
 	if c, out, _ := run(t, "--check", "--config", cfg); c != ExitFailure || !strings.Contains(out, "cgroup-memory") {
@@ -99,7 +100,7 @@ func TestRunRefusesUnsatisfiedProfile(t *testing.T) {
 		}
 		return
 	}
-	registryFunc = func(*hostcheck.Facts) backend.Registry {
+	registryFunc = func(*hostcheck.Facts, *config.Config) backend.Registry {
 		return backend.Registry{"bwrap": stub{"bwrap", profile.Set{}}}
 	}
 	c, _, errOut := run(t, "--config", emptyConfig(t), "octo/hello")
@@ -109,7 +110,7 @@ func TestRunRefusesUnsatisfiedProfile(t *testing.T) {
 	// A backend that satisfies the profile but cannot run sessions in this
 	// build is refused rather than substituted.
 	strict, _ := profile.Get(profile.Strict)
-	registryFunc = func(*hostcheck.Facts) backend.Registry {
+	registryFunc = func(*hostcheck.Facts, *config.Config) backend.Registry {
 		return backend.Registry{"bwrap": stub{"bwrap", strict.Required}}
 	}
 	if c, _, errOut := run(t, "--config", emptyConfig(t)); c != ExitNotBuiltYet {
