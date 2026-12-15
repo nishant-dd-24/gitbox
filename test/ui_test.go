@@ -1,0 +1,86 @@
+//go:build integration
+
+package test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/pty"
+)
+
+// `gitbox ui` in a real terminal: it asks the level at first start and
+// saves it, reads the workspace through a sandbox, writes no log file of
+// its own, and gives the terminal back when it quits (PLAN 15.1, D-066).
+func TestUIInATerminal(t *testing.T) {
+	e := setup(t)
+	base := t.TempDir()
+	os.Chmod(base, 0o700)
+	cfg := filepath.Join(base, "c.json")
+	if err := os.WriteFile(cfg, []byte(`{"workspace_root":"`+base+`/workspaces","profile":"standard"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(base, "workspaces", "default")
+	os.MkdirAll(ws, 0o700)
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"}, {"config", "user.name", "t"}, {"config", "user.email", "t@example.com"},
+		{"commit", "-q", "--allow-empty", "-m", "first"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", ws}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	os.WriteFile(filepath.Join(ws, "notes.txt"), []byte("hello\n"), 0o600)
+
+	h := newHostTerminal(t)
+	pty.SetSize(h.slave.Fd(), pty.Size{Rows: 24, Cols: 80})
+	cwd := t.TempDir()
+	c := exec.Command(e.self, "ui", "default", "--config", cfg)
+	c.Dir = cwd
+	c.Env = append(os.Environ(), "TERM=xterm-256color", "TEA_DEBUG=1", "TEA_TRACE="+filepath.Join(cwd, "trace.log"))
+	c.Stdin, c.Stdout, c.Stderr = h.slave, h.slave, h.slave
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	t.Cleanup(func() {
+		if c.ProcessState == nil {
+			c.Process.Kill()
+			<-done
+		}
+	})
+
+	h.waitFor(t, "\x1b[?1049h") // the alternate screen
+	h.waitFor(t, "How much should Gitbox show?")
+	h.master.Write([]byte("2"))
+	h.waitFor(t, "Experience level: advanced")
+	h.waitFor(t, "notes.txt")
+	h.master.Write([]byte("q"))
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("gitbox ui: %v\n%q", err, h.out.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("gitbox ui did not quit:\n%q", h.out.String())
+	}
+	h.waitFor(t, "\x1b[?1049l") // the terminal given back
+
+	b, err := os.ReadFile(cfg)
+	if err != nil || !strings.Contains(string(b), `"experience": "advanced"`) {
+		t.Errorf("level not saved: %v %s", err, b)
+	}
+	if ents, _ := os.ReadDir(cwd); len(ents) != 0 {
+		t.Errorf("gitbox ui left files in its working directory: %v", ents)
+	}
+	if mode, err := pty.GetMode(h.slave.Fd()); err != nil || mode.Lflag&syscall.ICANON == 0 {
+		t.Errorf("terminal left in raw mode: %v", err)
+	}
+}
