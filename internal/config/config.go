@@ -62,6 +62,11 @@ type Config struct {
 	Auth          Auth      `json:"auth"`
 	Toolchain     Toolchain `json:"toolchain"`
 	Container     Container `json:"container"`
+	// UI, Git and Recovery are the addendum's sections (D-025, D-060).
+	// The experience level is presentation only (D-024).
+	UI       UI       `json:"ui"`
+	Git      Git      `json:"git"`
+	Recovery Recovery `json:"recovery"`
 }
 
 // Default returns the built-in defaults.
@@ -77,7 +82,9 @@ func Default() *Config {
 			TmpfsMiB:  512,
 			OpenFiles: 1024,
 		},
-		Auth: Auth{Scopes: []string{"repo"}},
+		Auth:     Auth{Scopes: []string{"repo"}},
+		UI:       defaultUI(),
+		Recovery: defaultRecovery(),
 	}
 }
 
@@ -237,6 +244,7 @@ func (c *Config) Validate() error {
 	if img := c.Container.Image; img != "" && !strings.Contains(img, "@sha256:") {
 		add("container.image %q must be pinned by digest (name@sha256:...)", img)
 	}
+	c.validateExperience(add)
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid configuration: %w", errors.Join(errs...))
 	}
