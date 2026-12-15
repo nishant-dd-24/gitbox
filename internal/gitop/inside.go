@@ -1243,7 +1243,7 @@ func (g *gitRunner) finish(id *Identity) (*Saved, *Error) {
 		if k == "rebase" {
 			if c, cerr := g.conflicts(); cerr == nil && len(c) > 0 {
 				// The next checkpoint conflicts too: settle it the same way.
-				return nil, &Error{Kind: ErrConflict, Detail: "the next checkpoint conflicts too"}
+				return nil, &Error{Kind: ErrConflict, Detail: NextConflicts}
 			}
 		}
 		if noIdentity(err.Detail) {

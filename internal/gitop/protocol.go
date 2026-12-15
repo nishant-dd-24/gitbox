@@ -92,6 +92,10 @@ type Step struct {
 // over, and nothing was recorded.
 const EmptyAfterSettling = "nothing changes as settled"
 
+// NextConflicts is the detail of ErrConflict when finishing places one
+// commit of a rebase and the next one conflicts too.
+const NextConflicts = "the next commit conflicts too"
+
 // Reset modes.
 const (
 	ResetSoft  = "soft"  // keep every change, ready to record
