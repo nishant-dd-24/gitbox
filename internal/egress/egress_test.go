@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -352,5 +353,54 @@ func TestProxyUpstream(t *testing.T) {
 	io.WriteString(c, "ping\n")
 	if line, err := br.ReadString('\n'); err != nil || line != "ping\n" {
 		t.Fatalf("echo %q, %v", line, err)
+	}
+}
+
+// PLAN 7.3: a tunnel that carries nothing either way for IdleTimeout is
+// closed; one that keeps moving bytes is not.
+func TestProxyIdleTimeout(t *testing.T) {
+	h := newHarness(t, []string{"github.com"}, map[string][]string{"github.com": {"140.82.112.3"}},
+		func(p *Proxy) { p.IdleTimeout = 300 * time.Millisecond })
+	status, c, br := h.request("CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n")
+	defer c.Close()
+	if status != "HTTP/1.1 200 Connection established" {
+		t.Fatalf("status %q", status)
+	}
+	// Busy for longer than the timeout: still open.
+	for i := 0; i < 6; i++ {
+		io.WriteString(c, "ping\n")
+		if line, err := br.ReadString('\n'); err != nil || line != "ping\n" {
+			t.Fatalf("round %d: %q %v", i, line, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	// Then silent: the proxy closes it.
+	c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := br.ReadByte(); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("idle tunnel still open: %v", err)
+	}
+}
+
+// PLAN 7.3: past the burst, new connections are refused with 429 before
+// anything is resolved or dialled.
+func TestProxyConnectionRate(t *testing.T) {
+	h := newHarness(t, []string{"github.com"}, map[string][]string{"github.com": {"140.82.112.3"}},
+		func(p *Proxy) { p.Rate, p.Burst = 0.001, 2 })
+	for i := 0; i < 2; i++ {
+		status, c, _ := h.request("CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n")
+		c.Close()
+		if status != "HTTP/1.1 200 Connection established" {
+			t.Fatalf("connection %d within the burst: %q", i, status)
+		}
+	}
+	status, c, _ := h.request("CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n")
+	c.Close()
+	if status != "HTTP/1.1 429 Too Many Requests" {
+		t.Fatalf("past the burst: %q", status)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.dialed) != 2 {
+		t.Fatalf("dialled %d times, want 2", len(h.dialed))
 	}
 }

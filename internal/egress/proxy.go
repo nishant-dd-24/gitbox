@@ -11,10 +11,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
+	"github.com/nishant-dd-24/gitbox/internal/ratelimit"
 )
 
 // Rule is one allowlist entry: an exact hostname or "*.suffix", and a port.
@@ -66,6 +68,14 @@ type Proxy struct {
 	MaxConns      int           // concurrent tunnels; default 64
 	HeaderTimeout time.Duration // to receive the CONNECT request; default 10 s
 	DialTimeout   time.Duration // resolve + connect; default 15 s
+	// IdleTimeout closes a tunnel that has carried no bytes either way for
+	// this long; default 10 minutes (PLAN 7.3).
+	IdleTimeout time.Duration
+	// Rate and Burst limit new connections (a second, after a burst), so
+	// a loop in the sandbox cannot make the host resolve and dial without
+	// end; defaults 20 and 100 (PLAN 7.3).
+	Rate  float64
+	Burst int
 
 	mu    sync.Mutex
 	conns map[net.Conn]bool
@@ -86,6 +96,16 @@ func (p *Proxy) Serve(l net.Listener) error {
 	if p.DialTimeout <= 0 {
 		p.DialTimeout = 15 * time.Second
 	}
+	if p.IdleTimeout <= 0 {
+		p.IdleTimeout = 10 * time.Minute
+	}
+	if p.Rate <= 0 {
+		p.Rate = 20
+	}
+	if p.Burst < 1 {
+		p.Burst = 100
+	}
+	rate := ratelimit.New(p.Rate, p.Burst)
 	if p.Resolve == nil {
 		p.Resolve = defaultResolve
 	}
@@ -113,6 +133,12 @@ func (p *Proxy) Serve(l net.Listener) error {
 				return nil
 			}
 			return err
+		}
+		if !rate.Allow() {
+			p.Log.Infof("egress: refused connection: more than %d new connections in a short time", p.Burst)
+			reply(c, 429, "too many new connections in a short time")
+			c.Close()
+			continue
 		}
 		select {
 		case sem <- struct{}{}:
@@ -224,7 +250,8 @@ func (p *Proxy) handle(c net.Conn) {
 			return
 		}
 	}
-	splice(c, up)
+	splice(c, up, p.IdleTimeout)
+	p.Log.Debugf("egress: tunnel to %s closed", target)
 }
 
 // readConnect parses an HTTP/1.x CONNECT request with an authority-form
@@ -382,17 +409,22 @@ func statusText(s int) string {
 		return "Request Header Fields Too Large"
 	case 502:
 		return "Bad Gateway"
+	case 429:
+		return "Too Many Requests"
 	case 503:
 		return "Service Unavailable"
 	}
 	return "Error"
 }
 
-// splice copies both ways until either side is done, then closes both.
-func splice(a, b net.Conn) {
+// splice copies both ways until both sides are done. If no byte moves
+// either way for idle, it closes both connections.
+func splice(a, b net.Conn, idle time.Duration) {
+	var last atomic.Int64
+	last.Store(time.Now().UnixNano())
 	done := make(chan struct{}, 2)
 	cp := func(dst, src net.Conn) {
-		io.Copy(dst, src)
+		io.Copy(dst, activity{src, &last})
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			cw.CloseWrite()
 		} else {
@@ -402,6 +434,31 @@ func splice(a, b net.Conn) {
 	}
 	go cp(a, b)
 	go cp(b, a)
-	<-done
-	<-done
+	tick := time.NewTicker(max(idle/4, time.Millisecond))
+	defer tick.Stop()
+	for running := 2; running > 0; {
+		select {
+		case <-done:
+			running--
+		case <-tick.C:
+			if time.Since(time.Unix(0, last.Load())) > idle {
+				a.Close()
+				b.Close()
+			}
+		}
+	}
+}
+
+// activity records the time of every read that returned bytes.
+type activity struct {
+	r    io.Reader
+	last *atomic.Int64
+}
+
+func (a activity) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if n > 0 {
+		a.last.Store(time.Now().UnixNano())
+	}
+	return n, err
 }
