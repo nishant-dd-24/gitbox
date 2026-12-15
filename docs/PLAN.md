@@ -82,7 +82,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 6.4 | Same conformance suite against container backends | done (Podman in CI; Docker UNVERIFIED) |
 | 6.R | Phase 6 review | done |
 | 6.5 | Backend lifecycle in the `Backend` interface (prepare, start, verify, terminate, cleanup); no backend type switch in the CLI or session manager; `session.json` records the backend (D-037) | done |
-| 6.6 | One conformance suite parametrised by backend, run in CI for every backend present (D-037) | wip |
+| 6.6 | One conformance suite parametrised by backend, run in CI for every backend present (D-037) | done |
 
 ## Phase 7 — Hardening
 | ID | Task | Status |
