@@ -1,0 +1,152 @@
+package runtimedir
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// MetaFile is the session metadata file inside a runtime directory.
+const MetaFile = "session.json"
+
+// Meta identifies the supervisor that owns a runtime directory, so a later
+// Gitbox can tell a live session from one whose supervisor died (DESIGN §7).
+// A PID alone is not enough: PIDs are reused, so the process start time
+// (clock ticks since boot, /proc/<pid>/stat field 22) is recorded too.
+type Meta struct {
+	SessionID       string    `json:"session_id"`
+	SupervisorPID   int       `json:"supervisor_pid"`
+	SupervisorStart uint64    `json:"supervisor_start"`
+	Created         time.Time `json:"created"`
+	Workspace       string    `json:"workspace,omitempty"`
+	Backend         string    `json:"backend,omitempty"`
+}
+
+// NewMeta describes the calling process as the session's supervisor.
+func NewMeta(id, workspace, backend string) (Meta, error) {
+	start, err := ProcessStart(os.Getpid())
+	if err != nil {
+		return Meta{}, err
+	}
+	return Meta{SessionID: id, SupervisorPID: os.Getpid(), SupervisorStart: start,
+		Created: time.Now().UTC(), Workspace: workspace, Backend: backend}, nil
+}
+
+// WriteMeta records m in the directory (0600, never overwriting).
+func (d *Dir) WriteMeta(m Meta) error {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(d.Join(MetaFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// ReadMeta reads base/<id>/session.json.
+func ReadMeta(base, id string) (Meta, error) {
+	var m Meta
+	b, err := os.ReadFile(filepath.Join(base, id, MetaFile))
+	if err != nil {
+		return m, err
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return m, fmt.Errorf("%s: %w", MetaFile, err)
+	}
+	if m.SessionID != id || m.SupervisorPID <= 0 {
+		return m, fmt.Errorf("%s does not describe session %s", MetaFile, id)
+	}
+	return m, nil
+}
+
+// ProcessStart returns the start time of pid in clock ticks since boot.
+func ProcessStart(pid int) (uint64, error) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0, err
+	}
+	// The command name (field 2) may contain spaces and parentheses; the
+	// remaining fields follow the last ')'.
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return 0, errors.New("malformed /proc stat")
+	}
+	f := strings.Fields(s[i+1:])
+	if len(f) < 20 {
+		return 0, errors.New("malformed /proc stat")
+	}
+	return strconv.ParseUint(f[19], 10, 64) // field 22
+}
+
+// SupervisorAlive reports whether the process recorded in m still runs.
+// A reused PID has a different start time and counts as dead.
+func (m Meta) SupervisorAlive() bool {
+	start, err := ProcessStart(m.SupervisorPID)
+	return err == nil && start == m.SupervisorStart
+}
+
+// Stale describes a runtime directory left by a dead supervisor.
+type Stale struct {
+	ID     string
+	Path   string
+	Reason string
+	Err    error // set if removal failed
+}
+
+// orphanGrace is how long a runtime directory without metadata is left
+// alone: a session creates the directory and writes session.json
+// immediately afterwards.
+const orphanGrace = time.Minute
+
+// Sweep removes runtime directories whose supervisor no longer runs and
+// returns what it found. Directories of live sessions are never touched.
+// With dryRun, nothing is removed.
+func Sweep(base string, dryRun bool) ([]Stale, error) {
+	if err := checkPrivateDir(base); err != nil {
+		return nil, err
+	}
+	ids, err := List(base)
+	if err != nil {
+		return nil, err
+	}
+	var out []Stale
+	for _, id := range ids {
+		p := filepath.Join(base, id)
+		m, err := ReadMeta(base, id)
+		var reason string
+		switch {
+		case err == nil && m.SupervisorAlive():
+			continue
+		case err == nil:
+			reason = fmt.Sprintf("supervisor %d is gone", m.SupervisorPID)
+		default:
+			fi, serr := os.Lstat(p)
+			if serr != nil || time.Since(fi.ModTime()) < orphanGrace {
+				continue
+			}
+			reason = "no valid session metadata: " + err.Error()
+		}
+		st := Stale{ID: id, Path: p, Reason: reason}
+		if !dryRun {
+			if err := checkPrivateDir(p); err != nil {
+				st.Err = err
+			} else {
+				st.Err = (&Dir{Path: p}).Remove()
+			}
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}
