@@ -153,27 +153,27 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 14.4 | Activity history (persistent, local; reversible flag never overstated) | todo |
 | 14.5 | Test: experience level never changes security requirements | todo |
 
-## Phase 15 — TUI (addendum §4.1, §4.3; D-026; UI rules D-028)
-Every UI task follows `UI-DESIGN-RULES.md` as adapted in D-028, including its verification steps.
+## Phase 15 — TUI, Bubbletea (addendum §4.1, §4.3; D-031; UI rules D-028)
+The design brief is Nishant's `docs/ui/DESIGN.md`. Every UI task follows it and `UI-DESIGN-RULES.md` as adapted for terminals in D-028, including its verification steps.
 | ID | Task | Status |
 |----|------|--------|
-| 15.0 | Design brief `docs/ui/DESIGN.md` and TUI token module, before any UI code | todo |
-| 15.1 | Stdlib terminal UI toolkit (screens, lists, prompts, resize) | todo |
-| 15.2 | Project overview, file changes, diff viewer | todo |
-| 15.3 | Checkpoint, upload, get latest, branches, history | todo |
+| 15.0 | TUI token module mapping `docs/ui/DESIGN.md` tokens to colour roles (256/16-colour and `NO_COLOR` fallbacks), before any UI code | todo |
+| 15.1 | Bubbletea app skeleton (screens, lists, prompts, resize); record each dependency in DECISIONS | todo |
+| 15.2 | Preflight and device-auth gates; workbench: file changes and diff viewer | todo |
+| 15.3 | Checkpoint, upload, get latest, branches, activity | todo |
 | 15.4 | Recovery notices and actions; destructive-operation confirmations | todo |
-| 15.5 | Environment/auth status, session termination, diagnostics (expert) | todo |
-| 15.6 | UI rules verification: pty captures at 80×24/120×40/200×60, section 2 audit, token grep, extreme content | todo |
+| 15.5 | Inspector, session teardown ledger, diagnostics (expert) | todo |
+| 15.6 | UI rules verification: pty captures at 80×24/120×40/200×60, bans audit, token grep, extreme content | todo |
 
-## Phase 16 — GUI, GTK4 (addendum §4.2; D-026; UI rules D-028)
-Every UI task follows `UI-DESIGN-RULES.md` as adapted in D-028, including headless screenshots at 360/768/1440 px.
+## Phase 16 — GUI, embedded local web UI (addendum §4.2; D-031, D-032; spec `docs/ui/DESIGN.md`)
+Every UI task follows `docs/ui/DESIGN.md` and `UI-DESIGN-RULES.md` as written, including the section 6 checklist.
 | ID | Task | Status |
 |----|------|--------|
-| 16.0 | GUI section of the design brief and `gui/theme/tokens.css`, before any GUI code | todo |
-| 16.1 | JSON interface of the `gitbox` binary for front ends | todo |
-| 16.2 | `gui/` module with gotk4, separate build, CI job with GTK4 | todo |
-| 16.3 | GUI screens equivalent to Phase 15 | todo |
-| 16.4 | UI rules verification: headless screenshots, section 2 audit, token grep, extreme content | todo |
+| 16.0 | `tokens.css` copied from the spec, IBM Plex fonts embedded with licence, before any component | todo |
+| 16.1 | Local server: 127.0.0.1 only, per-session token, Host/Origin checks, no CORS (D-032), with tests | todo |
+| 16.2 | Conformance test: UI port unreachable from inside the sandbox, directly and via the egress proxy | todo |
+| 16.3 | Views A–F of the spec (preflight, device auth with QR, workbench, activity, inspector, teardown) and the disclosure matrix | todo |
+| 16.4 | Verification: screenshots at 360/768/1440 px, bans audit, token grep, extremes, keyboard/focus/landmarks/contrast | todo |
 
 ## Phase 17 — External editors (addendum §4.4; D-027)
 | ID | Task | Status |
