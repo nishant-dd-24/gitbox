@@ -59,7 +59,7 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 | 4.3 | cgroup v2: discovery, systemd-run delegation, limits, CLONE_INTO_CGROUP, cgroup.kill | done |
 | 4.4 | tmpfs sizes, RLIMIT_NOFILE, execution timeout | done |
 | 4.5 | Conformance: net-*, res-* | done |
-| 4.R | Phase 4 review; gate for Phase 5 | todo |
+| 4.R | Phase 4 review; gate for Phase 5 | done |
 
 ## Phase 5 — Authentication
 | ID | Task | Status |

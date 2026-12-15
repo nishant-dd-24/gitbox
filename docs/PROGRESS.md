@@ -61,3 +61,24 @@ Review against SRS §8:
 Open / UNVERIFIED:
 - No end-to-end run of the `gitbox` CLI itself yet: the profile gate correctly refuses because controlled egress and cgroup limits are not implemented (Phase 4). The session code is exercised directly by the integration tests.
 - A real terminal emulator closing (SIGHUP to the foreground job plus EIO) was simulated with a pty master close; the SIGHUP itself was not delivered in a test.
+
+## Phase 4 — done (2026-12-15)
+Built: allowlisting `CONNECT` proxy on the host (exact or `*.suffix` names with ports, IP literals refused, every resolved address vetted and one forbidden answer refuses the name, the vetted address dialled, optional upstream proxy after vetting, header/dial limits, 64 tunnels, D-029); in-sandbox `__shim` forwarding `127.0.0.1:3128` to the proxy socket, with the proxy variables set and `NO_PROXY` for loopback; verification checks for routes and direct connections; cgroup v2 session cgroups (supervisor leaf, `memory.max`, `memory.swap.max=0`, `pids.max`, `cpu.max`, `memory.oom.group`, read back, bwrap started inside with `CLONE_INTO_CGROUP`, placement checked, `cgroup.kill` teardown, stale removal, D-030); CLI re-execution in a transient `systemd-run --user --scope` when the cgroup is not delegated (strict refuses without limits, standard runs and prints what is NOT ENFORCED); total and idle time limits ending the session with status 124.
+
+Verified on build host:
+- As `gbtest` (`make integration`, 17 tests pass, 2 skip): a sandboxed program sees only `lo` and no routes; direct TCP to public addresses fails; through the forwarder, names not on the allowlist, IP literals (public, loopback, private, IPv6 loopback) and plain HTTP are refused; an allowlisted name whose answer includes `127.0.0.1` is refused and the host listener it points at receives no connection; refusals are logged.
+- Unit tests (with `-race`) for the proxy, shim, cgroup layer (fake kernel tree) and time-limit watch.
+- As root against a real cgroup v2 directory (`GITBOX_TEST_CGROUP`, a test cgroup removed afterwards): `CLONE_INTO_CGROUP` placement, `cgroup.kill`, `cgroup.events`, stale removal refusing non-cgroup2 filesystems. No leftovers.
+- First end-to-end runs of the `gitbox` CLI as `gbtest`: `--profile standard -- /bin/echo …` runs, prints the NOT ENFORCED line (no delegated cgroup here) and propagates exit status; the proxy variable is set inside; `--profile strict` refuses for missing cgroup limits.
+
+UNVERIFIED on this host (written, run where the host allows):
+- Memory, pids and CPU limits being enforced: the build host's cgroup v2 hierarchy has no memory/pids/cpu controllers (they are on v1) and there is no systemd user manager, so `TestMemoryLimitEnforced` and `TestPidsLimitEnforced` skip with that reason. Covered here by fake-tree unit tests and by the run-time read-back, which fails closed. The systemd scope re-execution is likewise not exercised.
+- CPU limit has no behavioural test (only the written and read-back `cpu.max`).
+- Time limits end-to-end: minute granularity makes an integration test slow; the watch is unit-tested and ends the session through the same cancellation path as the tested SIGTERM.
+- Egress to an allowlisted name succeeding end to end: the build host reaches the internet only through its own agent proxy, which is the `upstream_proxy` case; tunnel success is covered by the proxy unit tests against a local server.
+
+Review against SRS §6.4 and §6.7:
+- §6.4: deny by default holds without the proxy (no interface but `lo`); host loopback, LAN, link-local and metadata addresses are unreachable directly and through the proxy; DNS is resolved only on the host and only for allowlisted names, so the sandbox cannot use DNS as a channel; programs that ignore the proxy variables fail closed. Residuals in THREAT_MODEL: an upstream proxy resolving differently from the host; data exfiltration to an allowlisted host (inherent to an allowlist).
+- §6.7: limits fail closed when requested and not enforceable (strict), and standard says on one line which limits are missing. tmpfs sizes and `RLIMIT_NOFILE` were verified in Phase 2.
+
+Gate for Phase 5: every Phase 2–4 security test that this host can run passes; the two resource tests skip for a host limitation, not a failure, and are recorded above. Proceeding to Phase 5. Acceptance criterion 7 (mandatory resource limits active) stays UNVERIFIED until the resource tests run on a host with a delegated cgroup v2 (systemd user session).
