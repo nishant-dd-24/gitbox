@@ -149,6 +149,46 @@ func TestExpectPodmanInit(t *testing.T) {
 	}
 }
 
+// The engine-added paths seen on the first run against real rootless
+// Podman: accepted read-only, refused writable, and .containerenv only
+// under Podman.
+func TestExpectEngineReadOnlyPaths(t *testing.T) {
+	env := verify.Mount{Point: "/run/.containerenv", Root: "/containers/overlay-containers/x/userdata/.containerenv", FSType: "tmpfs", Options: "ro,nosuid,nodev,noexec"}
+	blk := verify.Mount{Point: "/sys/dev/block", Root: "/", FSType: "tmpfs", Options: "ro"}
+	check := func(kind string, extra verify.Mount) error {
+		s := testSpec(t, kind)
+		e, err := Expect(s, 1024, nil, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms := containerMounts(t, s)
+		if kind == Podman {
+			for i := range ms {
+				if ms[i].Point == DockerInit {
+					ms[i].Point = PodmanInit
+				}
+			}
+		}
+		return verify.CheckMounts(&verify.Report{Mounts: append(ms, extra)}, e.Policy).Err()
+	}
+	for _, m := range []verify.Mount{env, blk} {
+		if err := check(Podman, m); err != nil {
+			t.Errorf("podman %s refused: %v", m.Point, err)
+		}
+		rw := m
+		rw.Options = "rw"
+		if check(Podman, rw) == nil {
+			t.Errorf("podman writable %s accepted", m.Point)
+		}
+	}
+	if check(Docker, blk) != nil {
+		t.Error("docker read-only /sys/dev/block refused")
+	}
+	if check(Docker, env) == nil {
+		t.Error("docker /run/.containerenv accepted")
+	}
+}
+
 // fakeProc builds /proc/<pid>/{ns/*,status,cgroup} and a cgroup tree.
 func fakeProc(t *testing.T, peer, init, ppid int, ns string, cg map[string]string) (string, string) {
 	proc, root := t.TempDir(), t.TempDir()
