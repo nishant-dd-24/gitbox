@@ -8,6 +8,7 @@ import (
 
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
 	"github.com/nishant-dd-24/gitbox/internal/cli"
+	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/gitprep"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxinit"
@@ -33,6 +34,8 @@ func main() {
 			os.Exit(recovery.ListMain(os.Args[2:]))
 		case "__recoverpush":
 			os.Exit(recovery.PushMain(os.Args[2:]))
+		case "__gitop":
+			os.Exit(gitop.Main(os.Args[2:]))
 		case "__probe":
 			args := os.Args[2:]
 			// Probes take the same system call filter as sessions

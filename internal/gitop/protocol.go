@@ -1,0 +1,459 @@
+// Package gitop is the protocol between Gitbox on the host and the Git
+// operations it runs inside a sandbox (`__gitop`, PLAN 13.1, D-053).
+// Git never runs on the host against the workspace (D-022): the host
+// sends one Request on the helper's standard input and reads one Result
+// from its standard output. The result is written by code that runs next
+// to the repository's untrusted content, so the host parses it strictly
+// (ParseResult): unknown fields, wrong shapes, bad ids, oversized lists
+// and strings are refused, never trusted or repaired. Strings in a valid
+// result are still untrusted text and are escaped when shown.
+package gitop
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
+// Version is the protocol version both sides must use.
+const Version = 1
+
+// Limits on what the host accepts.
+const (
+	MaxResultBytes  = 16 << 20
+	MaxRequestBytes = 1 << 20
+	MaxFiles        = 100000
+	MaxCommits      = 500
+	MaxBranches     = 10000
+	MaxPatchBytes   = 4 << 20
+	MaxPathBytes    = 4096
+	MaxTextBytes    = 4096 // names, subjects, messages
+	MaxDetailBytes  = 2000 // the error detail
+)
+
+// Ops.
+const (
+	OpStatus   = "status"
+	OpLog      = "log"
+	OpBranches = "branches"
+	OpDiff     = "diff"
+)
+
+// Request is one operation.
+type Request struct {
+	Version int    `json:"version"`
+	Op      string `json:"op"`
+	// Log: the revision to start from ("" is HEAD) and how many commits.
+	Rev   string `json:"rev,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+	// Diff: the staged changes instead of the working tree's, and the
+	// paths to limit it to (none is all).
+	Staged bool     `json:"staged,omitempty"`
+	Paths  []string `json:"paths,omitempty"`
+}
+
+// Error kinds. The host turns each into plain language (internal/app).
+const (
+	ErrNotRepository = "not_repository" // /workspace has no repository
+	ErrNoGit         = "no_git"         // git is not installed in the sandbox
+	ErrBadRequest    = "bad_request"    // the helper refused the request
+	ErrBadRevision   = "bad_revision"   // a revision that does not exist
+	ErrGitFailed     = "git_failed"     // git failed; Detail says how
+	ErrTooLarge      = "too_large"      // the answer would pass a limit
+)
+
+// Error is a failed operation.
+type Error struct {
+	Kind   string `json:"kind"`
+	Detail string `json:"detail,omitempty"`
+}
+
+func (e *Error) Error() string {
+	if e.Detail == "" {
+		return e.Kind
+	}
+	return e.Kind + ": " + e.Detail
+}
+
+// Result is the answer to one Request. Exactly one of Error and the
+// field named by the op is set.
+type Result struct {
+	Version  int       `json:"version"`
+	Error    *Error    `json:"error,omitempty"`
+	Status   *Status   `json:"status,omitempty"`
+	Log      *Log      `json:"log,omitempty"`
+	Branches *Branches `json:"branches,omitempty"`
+	Diff     *Diff     `json:"diff,omitempty"`
+}
+
+// Status is the working tree and the checked-out branch.
+type Status struct {
+	Head     string `json:"head,omitempty"`     // commit id; "" before the first commit
+	Branch   string `json:"branch,omitempty"`   // "" when detached
+	Upstream string `json:"upstream,omitempty"` // e.g. origin/main
+	Ahead    int    `json:"ahead"`
+	Behind   int    `json:"behind"`
+	Files    []File `json:"files"`
+}
+
+// File kinds.
+const (
+	KindChanged   = "changed"
+	KindRenamed   = "renamed"
+	KindConflict  = "conflict"
+	KindUntracked = "untracked"
+)
+
+// File is one entry of the status. Index and Worktree are git's one-letter
+// codes ('.', 'M', 'A', 'D', 'R', 'C', 'T', 'U', '?').
+type File struct {
+	Path     string `json:"path"`
+	Orig     string `json:"orig,omitempty"` // a rename's old path
+	Kind     string `json:"kind"`
+	Index    string `json:"index"`
+	Worktree string `json:"worktree"`
+}
+
+// Log is a list of commits, newest first.
+type Log struct {
+	Commits []Commit `json:"commits"`
+	More    bool     `json:"more"` // the limit stopped the list
+}
+
+// Commit is one commit.
+type Commit struct {
+	ID      string   `json:"id"`
+	Parents []string `json:"parents"`
+	Author  string   `json:"author"`
+	Email   string   `json:"email"`
+	When    int64    `json:"when"` // unix seconds
+	Subject string   `json:"subject"`
+}
+
+// Branches are the local and remote-tracking branches.
+type Branches struct {
+	Branches []Branch `json:"branches"`
+}
+
+// Branch is one branch.
+type Branch struct {
+	Name     string `json:"name"` // main, or origin/main for a remote one
+	Remote   bool   `json:"remote"`
+	Head     string `json:"head"`
+	Current  bool   `json:"current"`
+	Upstream string `json:"upstream,omitempty"`
+	Ahead    int    `json:"ahead"`
+	Behind   int    `json:"behind"`
+	Gone     bool   `json:"gone"` // the upstream no longer exists
+}
+
+// Diff is a change summary and its patch.
+type Diff struct {
+	Files     []DiffFile `json:"files"`
+	Patch     string     `json:"patch"`
+	Truncated bool       `json:"truncated"` // the patch was cut at MaxPatchBytes
+}
+
+// DiffFile is one changed file. Binary files have no line counts.
+type DiffFile struct {
+	Path    string `json:"path"`
+	Added   int    `json:"added"`
+	Deleted int    `json:"deleted"`
+	Binary  bool   `json:"binary"`
+}
+
+var (
+	idRE  = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+	codes = ".MADRCTU?"
+)
+
+// ValidID says whether s is a full SHA-1 or SHA-256 object id.
+func ValidID(s string) bool { return idRE.MatchString(s) }
+
+// ValidRefName says whether s can name a branch or revision in a request
+// or a result: what git check-ref-format allows, minus anything that
+// could be read as an option, and at most MaxTextBytes.
+func ValidRefName(s string) bool {
+	if s == "" || len(s) > MaxTextBytes || !utf8.ValidString(s) || s[0] == '-' || s == "@" {
+		return false
+	}
+	if strings.HasPrefix(s, "/") || strings.HasSuffix(s, "/") || strings.HasSuffix(s, ".") ||
+		strings.HasSuffix(s, ".lock") || strings.Contains(s, "..") || strings.Contains(s, "//") ||
+		strings.Contains(s, "@{") {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || strings.ContainsRune(" ~^:?*[\\", r) {
+			return false
+		}
+	}
+	for _, part := range strings.Split(s, "/") {
+		if strings.HasPrefix(part, ".") {
+			return false
+		}
+	}
+	return true
+}
+
+// revSuffixRE matches trailing ~N and ^N steps.
+var revSuffixRE = regexp.MustCompile(`([~^][0-9]{0,4})+$`)
+
+// ValidRev says whether s is a revision a request may name: HEAD, an id
+// or a ref name, optionally followed by ~N and ^N steps.
+func ValidRev(s string) bool {
+	base := revSuffixRE.ReplaceAllString(s, "")
+	return base == "HEAD" || ValidID(base) || ValidRefName(base)
+}
+
+func validPath(p string) bool {
+	return p != "" && len(p) <= MaxPathBytes && strings.IndexByte(p, 0) < 0 &&
+		!strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "-")
+}
+
+func validText(s string) bool { return len(s) <= MaxTextBytes && strings.IndexByte(s, 0) < 0 }
+
+// Check validates a request; the helper refuses one that fails it.
+func (r *Request) Check() error {
+	if r.Version != Version {
+		return fmt.Errorf("protocol version %d, want %d", r.Version, Version)
+	}
+	switch r.Op {
+	case OpStatus, OpBranches:
+		if r.Rev != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 {
+			return fmt.Errorf("%s takes no arguments", r.Op)
+		}
+	case OpLog:
+		if r.Rev != "" && !ValidRev(r.Rev) {
+			return errors.New("not a revision")
+		}
+		if r.Limit < 1 || r.Limit > MaxCommits {
+			return fmt.Errorf("the limit must be 1 to %d", MaxCommits)
+		}
+		if r.Staged || len(r.Paths) > 0 {
+			return errors.New("log takes a revision and a limit")
+		}
+	case OpDiff:
+		if r.Rev != "" || r.Limit != 0 {
+			return errors.New("diff takes paths and staged")
+		}
+		if len(r.Paths) > MaxFiles {
+			return errors.New("too many paths")
+		}
+		for _, p := range r.Paths {
+			if !validPath(p) {
+				return errors.New("a path is not valid")
+			}
+		}
+	default:
+		return fmt.Errorf("unknown op %q", r.Op)
+	}
+	return nil
+}
+
+// ParseRequest reads and checks one request.
+func ParseRequest(rd io.Reader) (*Request, error) {
+	b, err := io.ReadAll(io.LimitReader(rd, MaxRequestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > MaxRequestBytes {
+		return nil, errors.New("the request is too large")
+	}
+	var r Request
+	if err := decodeStrict(b, &r); err != nil {
+		return nil, err
+	}
+	return &r, r.Check()
+}
+
+func decodeStrict(b []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	if d.More() {
+		return errors.New("trailing data")
+	}
+	return nil
+}
+
+// ErrMalformed wraps every reason a result is refused.
+var ErrMalformed = errors.New("the Git helper's answer was refused")
+
+// ParseResult reads the helper's answer to req and refuses anything that
+// is not a well-formed answer to that op. A valid answer that reports a
+// failure is returned as *Error.
+func ParseResult(req *Request, b []byte) (*Result, error) {
+	bad := func(format string, a ...any) error {
+		return fmt.Errorf("%w: %s", ErrMalformed, fmt.Sprintf(format, a...))
+	}
+	if len(b) > MaxResultBytes {
+		return nil, bad("larger than %d bytes", MaxResultBytes)
+	}
+	var r Result
+	if err := decodeStrict(b, &r); err != nil {
+		return nil, bad("%v", err)
+	}
+	if r.Version != Version {
+		return nil, bad("protocol version %d", r.Version)
+	}
+	set := 0
+	for _, p := range []bool{r.Status != nil, r.Log != nil, r.Branches != nil, r.Diff != nil} {
+		if p {
+			set++
+		}
+	}
+	if r.Error != nil {
+		if set != 0 {
+			return nil, bad("an error with a result")
+		}
+		switch r.Error.Kind {
+		case ErrNotRepository, ErrNoGit, ErrBadRequest, ErrBadRevision, ErrGitFailed, ErrTooLarge:
+		default:
+			return nil, bad("unknown error kind")
+		}
+		if len(r.Error.Detail) > MaxDetailBytes {
+			return nil, bad("error detail too long")
+		}
+		return &r, r.Error
+	}
+	if set != 1 {
+		return nil, bad("%d results", set)
+	}
+	var err error
+	switch req.Op {
+	case OpStatus:
+		err = checkStatus(r.Status)
+	case OpLog:
+		err = checkLog(r.Log, req.Limit)
+	case OpBranches:
+		err = checkBranches(r.Branches)
+	case OpDiff:
+		err = checkDiff(r.Diff)
+	default:
+		err = errors.New("unknown op")
+	}
+	if err != nil {
+		return nil, bad("%v", err)
+	}
+	return &r, nil
+}
+
+func checkCode(c string) bool { return len(c) == 1 && strings.Contains(codes, c) }
+
+func checkStatus(s *Status) error {
+	if s == nil {
+		return errors.New("no status")
+	}
+	if s.Head != "" && !ValidID(s.Head) {
+		return errors.New("bad head")
+	}
+	if s.Branch != "" && !ValidRefName(s.Branch) {
+		return errors.New("bad branch name")
+	}
+	if s.Upstream != "" && !ValidRefName(s.Upstream) {
+		return errors.New("bad upstream name")
+	}
+	if s.Ahead < 0 || s.Behind < 0 || (s.Upstream == "" && (s.Ahead != 0 || s.Behind != 0)) {
+		return errors.New("bad ahead/behind")
+	}
+	if len(s.Files) > MaxFiles {
+		return errors.New("too many files")
+	}
+	for _, f := range s.Files {
+		if !validPath(f.Path) || (f.Orig != "" && !validPath(f.Orig)) {
+			return errors.New("bad path")
+		}
+		if !checkCode(f.Index) || !checkCode(f.Worktree) {
+			return errors.New("bad status code")
+		}
+		switch f.Kind {
+		case KindChanged, KindConflict, KindUntracked:
+			if f.Orig != "" {
+				return errors.New("an old path on a file that was not renamed")
+			}
+		case KindRenamed:
+			if f.Orig == "" {
+				return errors.New("a rename without its old path")
+			}
+		default:
+			return errors.New("bad file kind")
+		}
+	}
+	return nil
+}
+
+func checkLog(l *Log, limit int) error {
+	if l == nil {
+		return errors.New("no log")
+	}
+	if len(l.Commits) > limit {
+		return errors.New("more commits than asked for")
+	}
+	for _, c := range l.Commits {
+		if !ValidID(c.ID) || len(c.Parents) > 64 {
+			return errors.New("bad commit")
+		}
+		for _, p := range c.Parents {
+			if !ValidID(p) {
+				return errors.New("bad parent")
+			}
+		}
+		if !validText(c.Author) || !validText(c.Email) || !validText(c.Subject) || c.When < 0 {
+			return errors.New("bad commit fields")
+		}
+	}
+	return nil
+}
+
+func checkBranches(b *Branches) error {
+	if b == nil {
+		return errors.New("no branches")
+	}
+	if len(b.Branches) > MaxBranches {
+		return errors.New("too many branches")
+	}
+	current := 0
+	for _, br := range b.Branches {
+		if !ValidRefName(br.Name) || !ValidID(br.Head) {
+			return errors.New("bad branch")
+		}
+		if br.Upstream != "" && !ValidRefName(br.Upstream) {
+			return errors.New("bad upstream")
+		}
+		if br.Ahead < 0 || br.Behind < 0 {
+			return errors.New("bad ahead/behind")
+		}
+		if br.Remote && (br.Current || br.Upstream != "" || br.Gone) {
+			return errors.New("a remote branch with local fields")
+		}
+		if br.Current {
+			current++
+		}
+	}
+	if current > 1 {
+		return errors.New("more than one current branch")
+	}
+	return nil
+}
+
+func checkDiff(d *Diff) error {
+	if d == nil {
+		return errors.New("no diff")
+	}
+	if len(d.Files) > MaxFiles || len(d.Patch) > MaxPatchBytes {
+		return errors.New("diff too large")
+	}
+	for _, f := range d.Files {
+		if !validPath(f.Path) || f.Added < 0 || f.Deleted < 0 || (f.Binary && (f.Added != 0 || f.Deleted != 0)) {
+			return errors.New("bad diff entry")
+		}
+	}
+	return nil
+}
