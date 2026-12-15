@@ -105,7 +105,7 @@ Root is a fresh tmpfs. Mounts, in order:
 
 No other host path is reachable. `/etc/shadow`, host `$HOME`, `/run/user`, `/var` do not exist in the sandbox.
 
-Environment is built from scratch: `PATH`, `HOME=/home/gitbox`, `USER=gitbox`, `LOGNAME`, `SHELL`, `TERM` (copied if it matches `^[a-zA-Z0-9._+-]+$`), `LANG=C.UTF-8`, `HTTPS_PROXY`/`https_proxy`/`HTTP_PROXY`/`http_proxy=http://127.0.0.1:3128`, `NO_PROXY=127.0.0.1,localhost`, `GIT_CONFIG_NOSYSTEM=1`, `GITBOX_SESSION=<id>`.
+Environment is built from scratch: `PATH`, `HOME=/home/gitbox`, `USER=gitbox`, `LOGNAME`, `SHELL`, `TERM` (copied if it matches `^[a-zA-Z0-9._+-]+$`), `LANG=C.UTF-8`, `HTTPS_PROXY`/`https_proxy`/`HTTP_PROXY`/`http_proxy`/`ALL_PROXY=http://127.0.0.1:3128`, `NO_PROXY=127.0.0.1,localhost`, `GIT_CONFIG_NOSYSTEM=1`, `GITBOX_SESSION=<id>`.
 
 The sandbox user keeps the caller's UID/GID (bwrap default) and is named `gitbox` in the generated passwd file.
 
@@ -137,7 +137,9 @@ Cleanup steps, each recorded with a result; the final report lists failures and 
 - `--unshare-net`: only `lo`, no routes. This is the enforcement; the proxy is the only exit.
 - Egress proxy (host): HTTP `CONNECT host:port` only; allowlist of exact hostnames or `*.suffix` with port (default port 443). Resolves via the host resolver, rejects any address in loopback, RFC 1918, link-local, CGNAT, ULA, multicast, unspecified, documentation and the host's own interface addresses, then dials the vetted IP. IP-literal targets are rejected. Default allowlist is **empty**: GitHub traffic goes through the broker (D-009).
 - DNS: generated `resolv.conf` has no nameserver; there is no route to any resolver.
-- Verified before the shell starts: only `lo` present; direct TCP to a public address fails.
+- Verified before the shell starts: only `lo` present; no route through any other device (`/proc/net/route`, `/proc/net/ipv6_route`); direct TCP to four public addresses (IPv4 and IPv6) fails. The bound socket's identity is checked like every other bind.
+- Port forwarder: after the go-ahead, `__init` starts `gitbox __shim` in its own session (so terminal signals never reach it) and waits until it listens on `127.0.0.1:3128` before running the command. It copies bytes to `/run/gitbox/egress.sock` and enforces nothing; killing it only removes the sandbox's own way out. It ends with the sandbox's PID namespace.
+- Proxy details and limits: D-029.
 
 ## 9. Resources (SRS §6.7)
 

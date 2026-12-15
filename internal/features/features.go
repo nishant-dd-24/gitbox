@@ -15,6 +15,7 @@ import (
 var implemented = profile.NewSet(
 	profile.FileLimit, // sandboxinit sets it; bwrap.Verify checks soft and hard
 	profile.FreshPTY,  // sandboxinit allocates it inside the sandbox; session never passes host ttys
+	profile.Egress,    // egress proxy + __shim; bwrap.Verify checks interfaces, routes and direct reach
 )
 
 // Supervisor returns findings for every supervisor-provided capability.
