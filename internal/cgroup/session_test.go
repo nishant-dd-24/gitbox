@@ -176,7 +176,7 @@ func TestRealCgroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Session{Path: path, dir: d}
+	s := &Session{Path: path, Hier: filepath.Join(info.Path, filepath.Base(path)), dir: d}
 	defer func() {
 		s.Kill()
 		s.WaitEmpty(5 * time.Second)
@@ -189,7 +189,7 @@ func TestRealCgroup(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	ok, err := s.Contains(cmd.Process.Pid, info.Mount, mountRootOf(t))
+	ok, err := s.Contains(cmd.Process.Pid)
 	if err != nil || !ok {
 		t.Fatalf("child not started in the session cgroup: %v", err)
 	}
@@ -197,19 +197,27 @@ func TestRealCgroup(t *testing.T) {
 	if procs, _ := read(filepath.Join(path, "cgroup.procs")); len(strings.Fields(procs)) != 3 {
 		t.Fatalf("cgroup.procs %q, want the shell and two sleeps", procs)
 	}
-	if err := s.Kill(); err != nil {
-		t.Fatal(err)
+	// A stale-session sweep finds the cgroup still populated and must
+	// empty and remove it.
+	if err := RemoveStale(path, "wrong"); err == nil {
+		t.Fatal("foreign cgroup accepted")
 	}
-	if err := s.WaitEmpty(5 * time.Second); err != nil {
+	if err := RemoveStale(path, "test-"+strconv.Itoa(os.Getpid())); err != nil {
 		t.Fatal(err)
 	}
 	cmd.Wait()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("stale cgroup not removed")
+	}
 }
 
-func mountRootOf(t *testing.T) string {
-	_, root, _, err := findCgroup2Mount("/proc/self/mountinfo")
-	if err != nil {
-		t.Fatal(err)
+func TestRemoveStaleRefusesOtherFilesystems(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "gitbox-abc")
+	os.Mkdir(dir, 0o755)
+	if err := RemoveStale(dir, "abc"); err == nil || !strings.Contains(err.Error(), "cgroup2") {
+		t.Fatalf("non-cgroup directory accepted: %v", err)
 	}
-	return root
+	if err := RemoveStale(filepath.Join(t.TempDir(), "gitbox-gone"), "gone"); err != nil {
+		t.Fatalf("missing cgroup: %v", err)
+	}
 }

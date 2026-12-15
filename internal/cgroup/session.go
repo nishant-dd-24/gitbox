@@ -115,7 +115,10 @@ func Prepare(base string) error {
 
 // Session is one session's cgroup, <base>/gitbox-<id>.
 type Session struct {
-	Path string
+	Path string // directory in the cgroup filesystem
+	// Hier is the cgroup's path in the hierarchy as /proc/<pid>/cgroup
+	// shows it from the supervisor ("0::<Hier>"); set by the caller.
+	Hier string
 	dir  *os.File
 }
 
@@ -203,21 +206,25 @@ func (s *Session) CheckLimits(l Limits) error {
 	return nil
 }
 
-// FD is the cgroup directory descriptor for SysProcAttr.CgroupFD.
+// Dir is the open cgroup directory for SysProcAttr.CgroupFD.
+func (s *Session) Dir() *os.File { return s.dir }
+
+// FD is the cgroup directory descriptor.
 func (s *Session) FD() int { return int(s.dir.Fd()) }
 
-// Contains reports whether pid's cgroup v2 path, as seen from the
-// supervisor, is this session's cgroup. mount is the cgroup2 mount point
-// and mountRoot the mount's root within the hierarchy.
-func (s *Session) Contains(pid int, mount, mountRoot string) (bool, error) {
+// Contains reports whether pid is in this cgroup according to
+// /proc/<pid>/cgroup.
+func (s *Session) Contains(pid int) (bool, error) {
+	if s.Hier == "" {
+		return false, errors.New("cgroup hierarchy path unknown")
+	}
 	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
 	if err != nil {
 		return false, err
 	}
 	for _, line := range strings.Split(string(b), "\n") {
 		if p, ok := strings.CutPrefix(line, "0::"); ok {
-			rel := strings.TrimPrefix(p, strings.TrimSuffix(mountRoot, "/"))
-			return filepath.Join(mount, rel) == s.Path, nil
+			return p == s.Hier, nil
 		}
 	}
 	return false, errors.New("no cgroup v2 entry")
@@ -302,4 +309,34 @@ func hostHasSwap() bool {
 	}
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
 	return len(lines) > 1
+}
+
+// cgroup2Magic is CGROUP2_SUPER_MAGIC.
+const cgroup2Magic = 0x63677270
+
+// RemoveStale removes the cgroup a dead session recorded, killing anything
+// still in it. The path must be a gitbox-<id> directory on a cgroup2
+// filesystem, so a damaged session.json cannot point it elsewhere.
+func RemoveStale(path, id string) error {
+	if filepath.Base(path) != "gitbox-"+id || filepath.Clean(path) != path || !filepath.IsAbs(path) {
+		return fmt.Errorf("recorded cgroup %q does not belong to session %s", path, id)
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		if errors.Is(err, syscall.ENOENT) {
+			return nil
+		}
+		return err
+	}
+	if st.Type != cgroup2Magic {
+		return fmt.Errorf("recorded cgroup %q is not on a cgroup2 filesystem", path)
+	}
+	s := &Session{Path: path}
+	if err := s.Kill(); err != nil {
+		return err
+	}
+	if err := s.WaitEmpty(5 * time.Second); err != nil {
+		return err
+	}
+	return s.Remove()
 }
