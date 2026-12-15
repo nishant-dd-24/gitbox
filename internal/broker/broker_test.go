@@ -240,3 +240,53 @@ func TestBrokerRateLimit(t *testing.T) {
 		t.Fatalf("%d requests reached upstream, want 3", n)
 	}
 }
+
+// PLAN 7.4: parse accepts exactly the four smart-HTTP requests for the
+// authorised repository, whatever path, query, method and headers the
+// sandbox sends.
+func FuzzParseRoute(f *testing.F) {
+	for _, s := range []string{
+		"/octo/hello.git/info/refs?service=git-upload-pack",
+		"/Octo/Hello.git/info/refs?service=git-receive-pack",
+		"/octo/hello.git/git-upload-pack",
+		"/octo/hello.git/../other.git/git-upload-pack",
+		"/octo/hello.git/info/refs?service=git-upload-pack&x=1",
+		"/octo/hello.git//git-upload-pack",
+		"/octo/hello%2egit/git-upload-pack",
+	} {
+		f.Add("GET", s, "")
+		f.Add("POST", s, "application/x-git-upload-pack-request")
+	}
+	b := &Broker{Owner: "Octo", Repo: "hello"}
+	f.Fuzz(func(t *testing.T, method, target, ct string) {
+		r, err := http.NewRequest(method, "http://broker"+target, nil)
+		if err != nil {
+			return
+		}
+		r.Header.Set("Content-Type", ct)
+		rt, why := b.parse(r)
+		if why != "" {
+			return
+		}
+		method = r.Method // NewRequest turns "" into GET
+		p := r.URL.EscapedPath()
+		parts := strings.Split(p, "/")
+		if len(parts) != 4 && len(parts) != 5 || parts[0] != "" ||
+			!strings.EqualFold(parts[1], "octo") || !strings.EqualFold(parts[2], "hello.git") {
+			t.Fatalf("accepted %s %q", method, target)
+		}
+		switch {
+		case rt.advert:
+			if method != "GET" || strings.Join(parts[3:], "/") != "info/refs" || r.URL.RawQuery != "service="+rt.service {
+				t.Fatalf("accepted advert %s %q", method, target)
+			}
+		default:
+			if method != "POST" || len(parts) != 4 || parts[3] != rt.service || r.URL.RawQuery != "" || ct != "application/x-"+rt.service+"-request" {
+				t.Fatalf("accepted %s %q (%q)", method, target, ct)
+			}
+		}
+		if rt.service != "git-upload-pack" && rt.service != "git-receive-pack" {
+			t.Fatalf("service %q", rt.service)
+		}
+	})
+}
