@@ -131,6 +131,8 @@ Cleanup steps, each recorded with a result; the final report lists failures and 
 
 **Termination triggers (SRS §8.2)**. SIGHUP, SIGINT, SIGTERM, SIGQUIT and host-terminal closure (EOF/EIO on a terminal stdin, or a write error on stdout) cancel the session context; bwrap is killed and the session reports 128+signal (closure counts as SIGHUP, 129). Before RUNNING the same cancellation aborts the start. Signals are watched from the start of `session.Run` until cleanup has finished. SIGTSTP/SIGTTIN/SIGTTOU/SIGPIPE are caught and dropped; catching rather than ignoring keeps bwrap's default dispositions (ignored signals survive `exec`), and catching SIGPIPE stops a closed stdout from killing the supervisor before cleanup.
 
+**Time limits (SRS §6.7)**. `limits.timeout_minutes` ends any session that long after its command starts; `limits.idle_timeout_minutes` ends an interactive session after that long with no terminal input or output (both relay directions count as activity; a non-interactive session has no idle limit because there is no terminal to watch). Either ends the session through the same cancellation path as a termination signal, with exit status 124 (as `timeout(1)`) and a message naming the limit. 0 disables a limit.
+
 **Abrupt termination**: `--die-with-parent` (PDEATHSIG) kills bwrap if the supervisor dies; PID-namespace teardown kills everything inside. Stale runtime dirs and cgroups from a crashed supervisor are swept on the next start and by `gitbox --cleanup`, after confirming the recorded supervisor PID/start-time no longer exists.
 
 ## 8. Network (SRS §6.4)
