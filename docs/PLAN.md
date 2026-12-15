@@ -171,7 +171,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 14.2 | Operation availability matrix (addendum 7.1); disclosure per screen ("More options", remembered) and a command palette; levels set defaults only (D-048). Data, memory and search done (D-061); drawn in 15 and 16 | done |
 | 14.3 | Plain-language explanations with optional technical details (D-062) | done |
 | 14.4 | Activity history (persistent, local; reversible flag never overstated) | done (D-063) |
-| 14.5 | Test: experience level never changes security requirements | todo |
+| 14.5 | Test: experience level never changes security requirements | done |
 
 ## Phase 15 — TUI, Bubbletea (addendum §4.1, §4.3; D-031; UI rules D-028)
 The design brief is Nishant's `docs/ui/DESIGN.md`. Every UI task follows it and `UI-DESIGN-RULES.md` as adapted for terminals in D-028, including its verification steps.
