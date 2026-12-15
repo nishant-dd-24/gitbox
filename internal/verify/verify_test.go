@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
 )
 
 func goodReport() *Report {
@@ -12,13 +14,14 @@ func goodReport() *Report {
 		UID: 1000,
 		Status: map[string]string{
 			"CapInh": "0000000000000000", "CapPrm": "0000000000000000", "CapEff": "0000000000000000",
-			"CapBnd": "0000000000000000", "CapAmb": "0000000000000000", "NoNewPrivs": "1",
+			"CapBnd": "0000000000000000", "CapAmb": "0000000000000000", "NoNewPrivs": "1", "Seccomp": "2",
 		},
 		Namespaces: map[string]string{"user": "user:[2]", "mnt": "mnt:[2]", "pid": "pid:[2]", "net": "net:[2]", "ipc": "ipc:[2]", "uts": "uts:[2]", "cgroup": "cgroup:[2]"},
 		Interfaces: []string{"lo"},
 		DirectDial: map[string]string{"1.1.1.1:443": "failed: connect: network is unreachable"},
 		Pids:       []int{1, 2},
 		NestedUser: "blocked: no space left on device",
+		Syscalls:   filtered(),
 		TmpfsSizes: map[string]uint64{"/tmp": 1 << 20},
 	}
 }
@@ -33,7 +36,7 @@ func TestGoodReportPasses(t *testing.T) {
 	fs = append(fs, CheckNamespaces(r, hostNS(), NamespaceKinds)...)
 	fs = append(fs, CheckPrivileges(r)...)
 	fs = append(fs, CheckUID(r, -1))
-	fs = append(fs, CheckNestedUserNS(r), CheckNetwork(r), CheckRoutes(r), CheckDirectEgress(r), CheckPids(r, 4), CheckCollectErrors(r))
+	fs = append(fs, CheckNestedUserNS(r), CheckSyscallFilter(r), CheckNetwork(r), CheckRoutes(r), CheckDirectEgress(r), CheckPids(r, 4), CheckCollectErrors(r))
 	fs = append(fs, CheckTmpfsSize(r, map[string]uint64{"/tmp": 1 << 20})...)
 	if err := fs.Err(); err != nil {
 		t.Fatal(err)
@@ -55,6 +58,9 @@ func TestEachViolationIsCaught(t *testing.T) {
 		"no nnp":         func(r *Report) Findings { r.Status["NoNewPrivs"] = "0"; return CheckPrivileges(r) },
 		"root uid":       func(r *Report) Findings { r.UID = 0; return Findings{CheckUID(r, -1)} },
 		"nested userns":  func(r *Report) Findings { r.NestedUser = "allowed"; return Findings{CheckNestedUserNS(r)} },
+		"no seccomp":     func(r *Report) Findings { r.Status["Seccomp"] = "0"; return Findings{CheckSyscallFilter(r)} },
+		"keyctl allowed": func(r *Report) Findings { r.Syscalls["keyctl"] = "allowed"; return Findings{CheckSyscallFilter(r)} },
+		"probe missing":  func(r *Report) Findings { delete(r.Syscalls, "setns"); return Findings{CheckSyscallFilter(r)} },
 		"eth0":           func(r *Report) Findings { r.Interfaces = []string{"eth0", "lo"}; return Findings{CheckNetwork(r)} },
 		"route": func(r *Report) Findings {
 			r.Routes = []string{"ipv4 eth0 dest 00000000"}
@@ -180,4 +186,13 @@ func TestCheckUIDRootless(t *testing.T) {
 	if !CheckUID(r, -1).OK {
 		t.Error("ordinary uid refused")
 	}
+}
+
+// filtered is the probe answers of a sandbox under Gitbox's filter.
+func filtered() map[string]string {
+	m := map[string]string{}
+	for k, v := range sysfilter.Expected {
+		m[k] = v
+	}
+	return m
 }

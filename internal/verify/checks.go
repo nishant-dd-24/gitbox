@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
 )
 
 // Finding is one check result.
@@ -134,6 +136,36 @@ func CheckUID(r *Report, rootAs int) Finding {
 		return bad("uid", fmt.Sprintf("uid 0 is not mapped to host uid %d (uid_map %q)", rootAs, r.UIDMap))
 	}
 	return ok("uid", fmt.Sprintf("uid 0 of a user namespace, mapped to host uid %d only", rootAs))
+}
+
+// CheckSyscallFilter requires a seccomp filter (Seccomp: 2) that gives
+// Gitbox's filter's answer to every probe call (D-035).
+func CheckSyscallFilter(r *Report) Finding {
+	if r.Status["Seccomp"] != "2" {
+		return bad("syscall-filter", "no seccomp filter (Seccomp="+r.Status["Seccomp"]+")")
+	}
+	var wrong []string
+	for _, name := range sortedNames(sysfilter.Expected) {
+		if got := r.Syscalls[name]; got != sysfilter.Expected[name] {
+			if got == "" {
+				got = "not reported"
+			}
+			wrong = append(wrong, name+": "+got)
+		}
+	}
+	if len(wrong) > 0 {
+		return bad("syscall-filter", "not filtered: "+strings.Join(wrong, ", "))
+	}
+	return ok("syscall-filter", fmt.Sprintf("seccomp filter in force (%d probes blocked)", len(sysfilter.Expected)))
+}
+
+func sortedNames(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // CheckNestedUserNS requires nested user namespaces to be blocked.

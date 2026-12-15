@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
+
 	"github.com/nishant-dd-24/gitbox/internal/profile"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
 )
@@ -134,12 +136,13 @@ func goodProbe(uid int, uidMap string) *verify.Report {
 		UID: uid, UIDMap: uidMap,
 		Status: map[string]string{
 			"CapInh": "0000000000000000", "CapPrm": "0000000000000000", "CapEff": "0000000000000000",
-			"CapBnd": "0000000000000000", "CapAmb": "0000000000000000", "NoNewPrivs": "1",
+			"CapBnd": "0000000000000000", "CapAmb": "0000000000000000", "NoNewPrivs": "1", "Seccomp": "2",
 		},
 		Namespaces: map[string]string{"user": "user:[9]", "mnt": "mnt:[9]", "pid": "pid:[9]", "net": "net:[9]", "ipc": "ipc:[9]", "uts": "uts:[9]", "cgroup": "cgroup:[9]"},
 		Interfaces: []string{"lo"},
 		Pids:       []int{1, 2},
 		NestedUser: "blocked: operation not permitted",
+		Syscalls:   filtered(),
 		TmpfsSizes: map[string]uint64{"/tmp": probeTmpfsBytes},
 	}
 }
@@ -151,7 +154,7 @@ func TestCapabilitiesFromProbe(t *testing.T) {
 	}
 	full := []profile.Capability{profile.Unprivileged, profile.UserNS, profile.MountNS, profile.PIDNS,
 		profile.NetNS, profile.IPCNS, profile.UTSNS, profile.NoNewPrivs, profile.NoCaps, profile.NoNestedUser,
-		profile.TmpfsSize, profile.MemoryLimit, profile.PidsLimit, profile.CPULimit, profile.CgroupKill}
+		profile.SysFilter, profile.TmpfsSize, profile.MemoryLimit, profile.PidsLimit, profile.CPULimit, profile.CgroupKill}
 
 	f := &fake{info: dockerRootless, probe: goodProbe(0, "0 "+itoa(uid)+" 1\n1 100000 65536\n")}
 	b := newFake(t, Docker, f, nil)
@@ -212,4 +215,13 @@ func TestCapabilitiesFromProbe(t *testing.T) {
 func itoa(i int) string {
 	b, _ := json.Marshal(i)
 	return string(b)
+}
+
+// filtered is the probe answers of a sandbox under Gitbox's filter.
+func filtered() map[string]string {
+	m := map[string]string{}
+	for k, v := range sysfilter.Expected {
+		m[k] = v
+	}
+	return m
 }

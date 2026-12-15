@@ -21,6 +21,7 @@ const (
 	NoNewPrivs   Capability = "no-new-privs"     // PR_SET_NO_NEW_PRIVS
 	NoCaps       Capability = "no-capabilities"  // empty effective and bounding sets
 	NoNestedUser Capability = "no-nested-userns" // sandbox cannot create user namespaces
+	SysFilter    Capability = "syscall-filter"   // Gitbox's seccomp filter in force (D-035)
 	TmpfsSize    Capability = "tmpfs-size"       // size-limited tmpfs mounts
 	FileLimit    Capability = "rlimit-nofile"    // open-file limit
 	Unprivileged Capability = "unprivileged"     // runtime not setuid/rootful
@@ -71,7 +72,7 @@ const (
 // base is required by every profile. No profile relaxes these.
 var base = []Capability{
 	UserNS, MountNS, PIDNS, NetNS, IPCNS, UTSNS,
-	NoNewPrivs, NoCaps, NoNestedUser,
+	NoNewPrivs, NoCaps, NoNestedUser, SysFilter,
 	TmpfsSize, FileLimit, Unprivileged, Egress, RuntimeDir, FreshPTY,
 }
 

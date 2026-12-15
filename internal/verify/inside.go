@@ -17,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
 )
 
 // Report is what Collect observed inside the sandbox.
@@ -32,6 +34,7 @@ type Report struct {
 	DirectDial map[string]string `json:"direct_dial"` // public address -> result of a direct TCP connect
 	Pids       []int             `json:"pids"`        // visible processes
 	NestedUser string            `json:"nested_user"`
+	Syscalls   map[string]string `json:"syscalls"` // sysfilter.Probe answers
 	Mounts     []Mount           `json:"mounts"`
 	FDs        []FD              `json:"fds"`
 	Env        []string          `json:"env"` // variable names only
@@ -89,6 +92,7 @@ func Collect(tmpfsPaths []string, helper string) *Report {
 	r.DirectDial = directDial(ProbeAddrs, 2*time.Second)
 	r.Pids = visiblePids("/proc")
 	r.NestedUser = tryNestedUserNS(helper)
+	r.Syscalls = sysfilter.Probe()
 	if m, err := ReadMountInfo("/proc/self/mountinfo"); err == nil {
 		r.Mounts = m
 	} else {

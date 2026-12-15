@@ -58,6 +58,8 @@ func ProbeFindings(rep *verify.Report, host map[string]string, tmpfs map[string]
 	add(profile.NoCaps, capsOK, detail)
 	nf := verify.CheckNestedUserNS(rep)
 	add(profile.NoNestedUser, nf.OK, nf.Detail)
+	sf := verify.CheckSyscallFilter(rep)
+	add(profile.SysFilter, sf.OK, sf.Detail)
 	tf := verify.CheckTmpfsSize(rep, tmpfs)
 	detail = "no tmpfs in probe"
 	if len(tf) > 0 {
