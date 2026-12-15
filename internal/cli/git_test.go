@@ -28,6 +28,8 @@ func TestParseGit(t *testing.T) {
 		"git octo/x amend -m Better":               {Action: "amend", Message: "Better"},
 		"git octo/x amend -- a.txt":                {Action: "amend", Paths: []string{"a.txt"}},
 		"git octo/x copy abc --parent 2":           {Action: "copy", Rev: "abc", Parent: 2},
+		"git octo/x rearrange abc":                 {Action: "rearrange", Rev: "abc", Steps: []string{}},
+		"git octo/x rearrange abc 2 keep:1 drop:3": {Action: "rearrange", Rev: "abc", Steps: []string{"2", "keep:1", "drop:3"}},
 		"git octo/x get":                           {Action: "get"},
 		"git octo/x new-branch idea --from v1":     {Action: "new-branch", Branch: "idea", From: "v1"},
 		"git default switch main":                  {Action: "switch", Branch: "main"},
@@ -64,7 +66,7 @@ func TestParseGit(t *testing.T) {
 		"git octo/x reset", "git octo/x reset a --soft --hard", "git octo/x reset a --parent 1", "git octo/x reset a -- f",
 		"git octo/x log --hard", "git octo/x get --replace", "git octo/x reset a --replace",
 		"git octo/x amend", "git octo/x amend a.txt -m x", "git octo/x amend --replace -m x",
-		"git octo/x copy", "git octo/x copy a b", "git octo/x copy a -m x", "git octo/x amend -m x --parent 1",
+		"git octo/x rearrange", "git octo/x rearrange a bogus:1", "git octo/x rearrange a 0", "git octo/x rearrange a fold:x", "git octo/x copy", "git octo/x copy a b", "git octo/x copy a -m x", "git octo/x amend -m x --parent 1",
 	} {
 		if _, err := Parse(strings.Fields(line)); !errors.Is(err, ErrUsage) {
 			t.Errorf("%s: %v", line, err)
@@ -316,7 +318,7 @@ func TestCombineCommands(t *testing.T) {
 		t.Fatalf("resolve: %d\n%s%s", code, out.String(), errb.String())
 	}
 	env.Stdin = strings.NewReader("y\n")
-	if code := runFinish(ctx, a, env); code != ExitOK || run("rev-list", "--count", "HEAD") != "4" {
+	if code := runFinish(ctx, a, "octo/x", env); code != ExitOK || run("rev-list", "--count", "HEAD") != "4" {
 		t.Fatalf("finish: %d %s", code, errb.String())
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "mine\n" {
@@ -544,5 +546,91 @@ func TestCopyCommand(t *testing.T) {
 	}
 	if run("log", "-1", "--format=%s") != "Idea" || !strings.Contains(out.String(), "b.txt") {
 		t.Fatalf("output:\n%s", out.String())
+	}
+}
+
+func TestRearrangeCommand(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Ada", "-c", "user.email=a@example.com"}, args...)...)
+		c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(name, body, msg string) {
+		os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644)
+		run("add", name)
+		run("commit", "-q", "-m", msg)
+	}
+	run("init", "-q", "-b", "main")
+	commit("a.txt", "a\n", "Start")
+	base := run("rev-parse", "HEAD")
+	commit("b.txt", "1\n", "Add b")
+	commit("c.txt", "c\n", "Add c")
+	commit("b.txt", "2\n", "Change b")
+	old := run("rev-parse", "HEAD")
+	a := &app.App{Repo: "octo/x", Runner: inProcess{dir: dir}, Identity: &gitop.Identity{Name: "Ada", Email: "a@example.com"}}
+	ctx := context.Background()
+	var out, errb bytes.Buffer
+	env := Env{Stdout: &out, Stderr: &errb, Stdin: strings.NewReader("y\n")}
+
+	if code := runRearrange(ctx, a, "octo/x", GitArgs{Rev: base}, env); code != ExitOK ||
+		!strings.Contains(out.String(), "  1  ") || !strings.Contains(out.String(), "Change b") || !strings.Contains(out.String(), "rearrange "+base[:12]+" 2 1 3") {
+		t.Fatalf("list: %d\n%s", code, out.String())
+	}
+	if code := runRearrange(ctx, a, "octo/x", GitArgs{Rev: base, Steps: []string{"1", "2"}}, env); code != ExitUsage {
+		t.Fatalf("a number left out: %d", code)
+	}
+	if code := runRearrange(ctx, a, "octo/x", GitArgs{Rev: base, Steps: []string{"1", "1", "2"}}, env); code != ExitUsage {
+		t.Fatalf("a number twice: %d", code)
+	}
+	env.Stdin = strings.NewReader("n\n")
+	if code := runRearrange(ctx, a, "octo/x", GitArgs{Rev: base, Steps: []string{"2", "1", "3"}}, env); code != ExitFailure || run("rev-parse", "HEAD") != old {
+		t.Fatalf("declined: %d", code)
+	}
+
+	// Drop "Add c" and fold "Change b" into "Add b".
+	out.Reset()
+	env.Stdin = strings.NewReader("y\n")
+	if code := runRearrange(ctx, a, "octo/x", GitArgs{Rev: base, Steps: []string{"1", "fold:3", "drop:2"}}, env); code != ExitOK {
+		t.Fatalf("rearrange: %d %s", code, errb.String())
+	}
+	if got := run("log", "--format=%s", base+"..HEAD"); got != "Add b" || !strings.Contains(out.String(), "reset "+old+" --hard") || !strings.Contains(out.String(), "leave out") {
+		t.Fatalf("after: %q\n%s", got, out.String())
+	}
+
+	// A conflict: settle, finish into the next, settle, finish.
+	run("reset", "-q", "--hard", old)
+	out.Reset()
+	env.Stdin = strings.NewReader("y\n")
+	if code := runRearrange(ctx, a, "octo/x", GitArgs{Rev: base, Steps: []string{"3", "2", "1"}}, env); code != ExitOK || !strings.Contains(out.String(), "the checkpoint being placed") {
+		t.Fatalf("conflict: %d\n%s%s", code, out.String(), errb.String())
+	}
+	out.Reset()
+	if code := runConflicts(ctx, a, "octo/x", []string{"b.txt"}, env); code != ExitOK || !strings.Contains(out.String(), "arranged so far") {
+		t.Fatalf("conflicts: %d\n%s", code, out.String())
+	}
+	runResolve(ctx, a, "octo/x", GitArgs{Keep: "theirs", Paths: []string{"b.txt"}}, env)
+	out.Reset()
+	env.Stdin = strings.NewReader("y\n")
+	if code := runFinish(ctx, a, "octo/x", env); code != ExitFailure || !strings.Contains(out.String(), "b.txt") {
+		t.Fatalf("finish into the next conflict: %d\n%s%s", code, out.String(), errb.String())
+	}
+	runResolve(ctx, a, "octo/x", GitArgs{Keep: "mine", Paths: []string{"b.txt"}}, env)
+	out.Reset()
+	env.Stdin = strings.NewReader("y\n")
+	if code := runFinish(ctx, a, "octo/x", env); code != ExitOK || !strings.Contains(out.String(), "Rearranged") {
+		t.Fatalf("finish: %d\n%s%s", code, out.String(), errb.String())
+	}
+	// Settled with mine, "Add b" changes nothing any more, so it is left out.
+	if got := run("log", "--format=%s", base+"..HEAD"); got != "Add c\nChange b" {
+		t.Fatalf("after settling: %q", got)
 	}
 }

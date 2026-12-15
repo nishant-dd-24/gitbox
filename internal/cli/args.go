@@ -4,6 +4,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -95,7 +96,14 @@ type GitArgs struct {
 	// Message is save's description (-m); without it the user is asked,
 	// with a suggestion.
 	Message string
+	// Steps: rearrange's new arrangement, one token per checkpoint as
+	// listed (1 is the oldest): "N" or "keep:N", "drop:N", "fold:N",
+	// "join:N". Empty lists the checkpoints.
+	Steps []string
 }
+
+// stepRE is one rearrange step.
+var stepRE = regexp.MustCompile(`^((keep|drop|fold|join):)?[1-9][0-9]{0,3}$`)
 
 // RecoverArgs are the arguments of `gitbox recover` (PLAN 9.12).
 type RecoverArgs struct {
@@ -474,6 +482,12 @@ Commands:
                         make REV's changes again on this branch, as a new
                         checkpoint by the same author (cherry-pick); a
                         merge needs the side to copy; conflicts as combine
+  git OWNER/REPO|default rearrange REV [STEP...]
+                        change the order of the checkpoints after REV,
+                        leave some out (drop:N) or fold one into the one
+                        before (fold:N, join:N) (rebase); without steps,
+                        lists them numbered; asks first, keeps the branch
+                        as it was; conflicts as combine
   git OWNER/REPO upload  review and upload the current branch's checkpoints
                         to GitHub; asks first, never overwrites newer work
   git OWNER/REPO upload --replace
@@ -576,7 +590,7 @@ func parseGit(args []string) (*Options, error) {
 		}
 	}
 	if len(pos) < 2 {
-		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset, amend or copy)")
+		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset, amend, copy or rearrange)")
 	}
 	o.Repo, g.Action, pos = pos[0], pos[1], pos[2:]
 	if o.Repo == "default" {
@@ -604,6 +618,16 @@ func parseGit(args []string) (*Options, error) {
 			return nil, usageErr("git %s takes one branch or checkpoint", g.Action)
 		}
 		g.Rev = pos[0]
+	case "rearrange":
+		if len(pos) < 1 {
+			return nil, usageErr("git rearrange takes the checkpoint to start after, then the new order: git %s rearrange REV [STEP...]", workspaceName(o.Repo))
+		}
+		g.Rev, g.Steps = pos[0], pos[1:]
+		for _, st := range g.Steps {
+			if !stepRE.MatchString(st) {
+				return nil, usageErr("unknown step %q (want N, keep:N, drop:N, fold:N or join:N, with N from the list)", st)
+			}
+		}
 	case "conflicts", "resolve":
 		if len(pos) > 0 {
 			g.Paths = append(pos, g.Paths...)
@@ -622,7 +646,7 @@ func parseGit(args []string) (*Options, error) {
 			return nil, usageErr("put the files after --: git %s %s -- PATH...", o.Repo, g.Action)
 		}
 	default:
-		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset, amend or copy)", g.Action)
+		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset, amend, copy or rearrange)", g.Action)
 	}
 	if g.Message != "" && g.Action != "save" && g.Action != "amend" {
 		return nil, usageErr("-m only applies to git save and git amend")

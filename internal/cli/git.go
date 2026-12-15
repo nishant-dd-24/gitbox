@@ -73,6 +73,8 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 		return runAmend(ctx, a, g, opts.Repo, env)
 	case "copy":
 		return runCopy(ctx, a, opts.Repo, g, env)
+	case "rearrange":
+		return runRearrange(ctx, a, opts.Repo, g, env)
 	case "upload":
 		if g.Replace {
 			return runReplace(ctx, a, opts.Repo, env)
@@ -97,7 +99,7 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 	case "resolve":
 		return runResolve(ctx, a, opts.Repo, g, env)
 	case "finish":
-		return runFinish(ctx, a, env)
+		return runFinish(ctx, a, opts.Repo, env)
 	case "abort":
 		return runAbort(ctx, a, env)
 	case "discard":

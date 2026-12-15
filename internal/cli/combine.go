@@ -108,8 +108,12 @@ func runConflicts(ctx context.Context, a *app.App, repo string, paths []string, 
 		sayln(w, "This file is not text, so its versions are not shown. Keep one side with resolve --keep mine or theirs.")
 		return ExitOK
 	}
-	showVersion(w, "Yours (this branch)", v.Ours, v.HasOurs)
-	showVersion(w, "Theirs (coming in)", v.Theirs, v.HasTheirs)
+	mine, theirs := "Yours (this branch)", "Theirs (coming in)"
+	if _, ongoing, err := a.Conflicts(ctx); err == nil && ongoing == app.OngoingRearrange {
+		mine, theirs = "Yours (the branch as arranged so far)", "Theirs (the checkpoint being placed)"
+	}
+	showVersion(w, mine, v.Ours, v.HasOurs)
+	showVersion(w, theirs, v.Theirs, v.HasTheirs)
 	if v.Truncated {
 		sayln(w, "\nA version was too large to show whole; the file in the workspace has all of it.")
 	}
@@ -160,20 +164,34 @@ func runResolve(ctx context.Context, a *app.App, repo string, g GitArgs, env Env
 }
 
 // runFinish records the combination after a yes.
-func runFinish(ctx context.Context, a *app.App, env Env) int {
+func runFinish(ctx context.Context, a *app.App, repo string, env Env) int {
 	list, ongoing, err := a.Conflicts(ctx)
 	if err != nil {
 		showProblem(env.Stderr, err)
 		return ExitFailure
 	}
-	if ongoing != app.OngoingNone && len(list) == 0 && !confirm(env, "Record the "+ongoing+" as a checkpoint?") {
+	question := "Record the " + ongoing + " as a checkpoint?"
+	if ongoing == app.OngoingRearrange {
+		question = "Place this checkpoint and go on rearranging?"
+	}
+	if ongoing != app.OngoingNone && len(list) == 0 && !confirm(env, question) {
 		sayln(env.Stderr, "gitbox: not finished; nothing was changed.")
 		return ExitFailure
 	}
 	s, err := a.FinishCombine(ctx)
 	if err != nil {
 		showProblem(env.Stderr, err)
+		if more, now, cerr := a.Conflicts(ctx); cerr == nil && now == app.OngoingRearrange && len(more) > 0 {
+			for _, p := range more {
+				sayf(env.Stdout, "  %s\n", oneLine(p))
+			}
+			showConflictSteps(env.Stdout, workspaceName(repo))
+		}
 		return ExitFailure
+	}
+	if ongoing == app.OngoingRearrange {
+		sayf(env.Stdout, "Rearranged: %s is now at %s, on this computer only until you upload it.\n", oneLine(s.Branch), short(s.ID))
+		return ExitOK
 	}
 	sayf(env.Stdout, "Recorded. %s is now at %s, on this computer only until you upload it.\n", oneLine(s.Branch), short(s.ID))
 	return ExitOK
