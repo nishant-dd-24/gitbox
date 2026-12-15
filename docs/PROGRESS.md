@@ -134,6 +134,8 @@ git inside the sandbox (D-043): the clone never fetches submodules, even with `s
 
 Install scripts (D-044, PLAN 7.10): strict sessions turn package install scripts off through the environment, standard sessions leave them on, and `--install-scripts` / `--no-install-scripts` change that for one session. A unit test installs a local package with a postinstall script using the real npm 10.9, pnpm 10.28 and Yarn 1.22, with the project's `.npmrc` and `.yarnrc` turning scripts on: the script runs without the variables and does not run with them, for all three. An integration test checks the variables inside the sandbox and the notice. Yarn 2+ is UNVERIFIED; the variables can be unset by code in the sandbox, and other installers are not covered (THREAT_MODEL).
 
+Limits on the host-side services (PLAN 7.3): a stdlib token bucket (`internal/ratelimit`) limits the broker to a burst of 60 requests and then 5 a second, refused with 429 before reaching GitHub, and the egress proxy to a burst of 100 new connections and then 20 a second, refused before any name is resolved. Egress tunnels that move nothing either way for 10 minutes are closed, and the broker's keep-alive connections after 60 s. Unit tests cover each (with `-race`). The numbers are first guesses; a very large `npm install` opening many connections at once has not been tried against them (UNVERIFIED), and a refusal says plainly what happened.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|
