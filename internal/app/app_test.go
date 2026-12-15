@@ -442,3 +442,88 @@ func TestJourneyBranches(t *testing.T) {
 		t.Fatalf("bring back: %+v %v", m2, err)
 	}
 }
+
+// Journey "Combine work" (addendum §5.5): a clean combination; then a
+// conflicting one shown side by side, settled, and finished; and one
+// aborted back to where it started.
+func TestJourneyCombine(t *testing.T) {
+	a, l := project(t)
+	a.Identity = &gitop.Identity{Name: "Ada", Email: "ada@example.com"}
+	ctx := context.Background()
+	git(t, l.dir, "checkout", "-q", "-b", "idea")
+	commitFile(t, l.dir, "idea.txt", "idea\n", "Idea")
+	git(t, l.dir, "checkout", "-q", "main")
+	commitFile(t, l.dir, "main.txt", "main\n", "Main")
+
+	p, err := a.PlanCombine(ctx, "idea")
+	if err != nil || p.Into != "main" || len(p.Commits) != 1 || p.Commits[0].Subject != "Idea" {
+		t.Fatalf("plan: %+v %v", p, err)
+	}
+	c, err := a.Combine(ctx, p)
+	if err != nil || c.New == "" {
+		t.Fatalf("combine: %+v %v", c, err)
+	}
+	if _, err := a.PlanCombine(ctx, "idea"); problemKind(t, err) != ProblemInput {
+		t.Fatalf("combine again: %v", err)
+	}
+
+	// Both change notes.txt.
+	git(t, l.dir, "checkout", "-q", "idea")
+	commitFile(t, l.dir, "notes.txt", "theirs\n", "Their notes")
+	git(t, l.dir, "checkout", "-q", "main")
+	commitFile(t, l.dir, "notes.txt", "ours\n", "Our notes")
+	start := strings.TrimSpace(gitOut(t, l.dir, "rev-parse", "HEAD"))
+	p, _ = a.PlanCombine(ctx, "idea")
+	if c, err = a.Combine(ctx, p); err != nil || c.New != "" || len(c.Conflicts) != 1 || c.Conflicts[0] != "notes.txt" {
+		t.Fatalf("conflicting combine: %+v %v", c, err)
+	}
+	if _, err := a.PlanCombine(ctx, "idea"); problemKind(t, err) != ProblemConflict {
+		t.Fatalf("combine during a combination: %v", err)
+	}
+	if _, err := a.PlanCheckpoint(ctx, nil); problemKind(t, err) != ProblemConflict {
+		t.Fatalf("checkpoint during conflicts: %v", err)
+	}
+	v, err := a.ConflictVersions(ctx, "notes.txt")
+	if err != nil || v.Ours != "ours\n" || v.Theirs != "theirs\n" {
+		t.Fatalf("versions: %+v %v", v, err)
+	}
+	if _, err := a.ConflictVersions(ctx, "main.txt"); problemKind(t, err) != ProblemInput {
+		t.Fatalf("versions of a clean file: %v", err)
+	}
+	if _, err := a.FinishCombine(ctx); problemKind(t, err) != ProblemConflict {
+		t.Fatalf("finish with conflicts: %v", err)
+	}
+	if _, err := a.Resolve(ctx, []string{"notes.txt"}, gitop.TakeEdited); problemKind(t, err) != ProblemConflict {
+		t.Fatalf("resolve with markers: %v", err)
+	}
+	os.WriteFile(filepath.Join(l.dir, "notes.txt"), []byte("ours and theirs\n"), 0o644)
+	if _, err := a.Resolve(ctx, []string{"notes.txt"}, gitop.TakeEdited); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := a.FinishCombine(ctx); err != nil || s.Branch != "main" {
+		t.Fatalf("finish: %+v %v", s, err)
+	}
+
+	// Abort goes back to the start.
+	git(t, l.dir, "reset", "-q", "--hard", start)
+	p, _ = a.PlanCombine(ctx, "idea")
+	a.Combine(ctx, p)
+	if paths, merging, err := a.Conflicts(ctx); err != nil || !merging || len(paths) != 1 {
+		t.Fatalf("conflicts: %v %v %v", paths, merging, err)
+	}
+	if s, err := a.AbortCombine(ctx); err != nil || s.ID != start {
+		t.Fatalf("abort: %+v %v", s, err)
+	}
+	if _, err := a.AbortCombine(ctx); problemKind(t, err) != ProblemInput {
+		t.Fatalf("abort with nothing: %v", err)
+	}
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}

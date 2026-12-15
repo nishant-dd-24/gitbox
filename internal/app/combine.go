@@ -1,0 +1,153 @@
+package app
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/nishant-dd-24/gitbox/internal/gitop"
+)
+
+// ExplainCombine is the plain description of combining (addendum §5.5).
+const ExplainCombine = "Combining brings the checkpoints of another branch into this one. Where both changed the same lines, Gitbox stops and lets you choose which changes to keep; nothing is recorded until you finish."
+
+// CombinePlan is what a combination would bring in, shown first.
+type CombinePlan struct {
+	Into    string         // the current branch
+	From    string         // what is combined in, as the user named it
+	Commits []gitop.Commit // checkpoints coming in, newest first
+	More    bool
+	Unsaved int // changed files that are not in a checkpoint
+}
+
+func inProgressProblem() *Problem {
+	return &Problem{Kind: ProblemConflict, What: "A combination is already in progress.",
+		Safe: "Nothing has been lost.",
+		Next: "Settle its conflicts and finish it, or abort it to go back to before."}
+}
+
+// PlanCombine reviews combining from into the current branch.
+func (a *App) PlanCombine(ctx context.Context, from string) (*CombinePlan, error) {
+	if !gitop.ValidRev(from) {
+		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%q is not a branch or checkpoint.", from)}
+	}
+	st, err := a.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if st.Merging != "" {
+		return nil, inProgressProblem()
+	}
+	if st.Branch == "" {
+		return nil, &Problem{Kind: ProblemInput, What: "You are looking at an old checkpoint, not a branch.",
+			Next: "Switch to the branch to combine into first."}
+	}
+	p := &CombinePlan{Into: st.Branch, From: from, Unsaved: unsaved(st)}
+	in, err := a.between(ctx, from, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	if len(in.Commits) == 0 {
+		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%s already has everything from %s.", st.Branch, from)}
+	}
+	p.Commits, p.More = in.Commits, in.More
+	return p, nil
+}
+
+// Combine combines the plan. When files conflict, the result lists them
+// and nothing is recorded until FinishCombine.
+func (a *App) Combine(ctx context.Context, p *CombinePlan) (*gitop.Combined, error) {
+	req := gitop.Request{Op: gitop.OpMerge, Rev: p.From}
+	if a.Identity != nil && a.Identity.Valid() {
+		req.Identity = a.Identity
+	}
+	r, err := a.call(ctx, req, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.Combined, nil
+}
+
+// Conflicts lists the conflicted files and says whether a combination is
+// in progress.
+func (a *App) Conflicts(ctx context.Context) (paths []string, merging bool, err error) {
+	st, err := a.Status(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, f := range st.Files {
+		if f.Kind == gitop.KindConflict {
+			paths = append(paths, f.Path)
+		}
+	}
+	return paths, st.Merging != "", nil
+}
+
+// ConflictVersions shows both sides of one conflicted file.
+func (a *App) ConflictVersions(ctx context.Context, path string) (*gitop.Conflict, error) {
+	if err := a.mustConflict(ctx, []string{path}); err != nil {
+		return nil, err
+	}
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpConflict, Paths: []string{path}}, false)
+	if err != nil {
+		return nil, err
+	}
+	return r.Conflict, nil
+}
+
+func (a *App) mustConflict(ctx context.Context, paths []string) error {
+	conflicts, _, err := a.Conflicts(ctx)
+	if err != nil {
+		return err
+	}
+	is := map[string]bool{}
+	for _, p := range conflicts {
+		is[p] = true
+	}
+	for _, p := range paths {
+		if !is[p] {
+			return &Problem{Kind: ProblemInput, What: fmt.Sprintf("%s has no conflict to settle.", p)}
+		}
+	}
+	if len(paths) == 0 {
+		return &Problem{Kind: ProblemInput, What: "Choose the files to settle."}
+	}
+	return nil
+}
+
+// Resolve settles paths with take (gitop.TakeOurs, TakeTheirs or
+// TakeEdited) and returns the status after.
+func (a *App) Resolve(ctx context.Context, paths []string, take string) (*gitop.Status, error) {
+	if take != gitop.TakeOurs && take != gitop.TakeTheirs && take != gitop.TakeEdited {
+		return nil, &Problem{Kind: ProblemInput, What: "Choose whether to keep your version, theirs, or the file as you edited it."}
+	}
+	if err := a.mustConflict(ctx, paths); err != nil {
+		return nil, err
+	}
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpResolve, Paths: paths, Take: take}, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.Status, nil
+}
+
+// FinishCombine records the combination once nothing conflicts.
+func (a *App) FinishCombine(ctx context.Context) (*gitop.Saved, error) {
+	req := gitop.Request{Op: gitop.OpFinish}
+	if a.Identity != nil && a.Identity.Valid() {
+		req.Identity = a.Identity
+	}
+	r, err := a.call(ctx, req, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.Commit, nil
+}
+
+// AbortCombine goes back to how things were before combining.
+func (a *App) AbortCombine(ctx context.Context) (*gitop.Saved, error) {
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpAbort}, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.Commit, nil
+}

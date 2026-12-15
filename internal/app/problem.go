@@ -87,7 +87,19 @@ func (a *App) translate(req gitop.Request, err error) error {
 			p.Next = `Set them once on this computer, and Gitbox uses them for projects that set none: git config --global user.name "Your Name" && git config --global user.email you@example.com`
 		case gitop.ErrNothingToSave:
 			p.Kind, p.What = ProblemInput, "Those files have no changes to save."
+			if op == gitop.OpFinish || op == gitop.OpAbort {
+				p.What = "No combination is in progress."
+			}
 		case gitop.ErrConflict:
+			if op == gitop.OpMerge {
+				return inProgressProblem().with(err, ge.Detail)
+			}
+			if op == gitop.OpResolve {
+				p.Kind, p.What = ProblemConflict, "A file still holds the conflict markers (<<<<<<<, ======= and >>>>>>>)."
+				p.Safe = "Nothing was settled."
+				p.Next = "Edit it until only the text you want is left, then try again."
+				return p
+			}
 			p.Kind, p.What = ProblemConflict, "Some files still hold two versions from combining work."
 			p.Safe = "Nothing has been lost."
 			p.Next = "Choose which changes to keep in them first."
@@ -167,6 +179,16 @@ func describe(op string) string {
 		return "switch branches"
 	case gitop.OpDeleteBranch:
 		return "delete the branch"
+	case gitop.OpMerge:
+		return "combine the work"
+	case gitop.OpConflict:
+		return "show the conflict"
+	case gitop.OpResolve:
+		return "settle the conflict"
+	case gitop.OpFinish:
+		return "finish combining"
+	case gitop.OpAbort:
+		return "go back to before combining"
 	}
 	return "do that"
 }
