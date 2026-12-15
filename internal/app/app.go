@@ -27,6 +27,9 @@ type Runner interface {
 type App struct {
 	Repo   string // OWNER/REPO, for messages
 	Runner Runner
+	// Identity is recorded on checkpoints when the repository sets no
+	// name and email of its own; nil leaves it to the repository.
+	Identity *gitop.Identity
 }
 
 // call runs req and returns the checked result.

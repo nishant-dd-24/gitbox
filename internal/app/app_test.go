@@ -134,3 +134,82 @@ func TestProblems(t *testing.T) {
 		t.Errorf("not a repository: %v", err)
 	}
 }
+
+// Journey "Save a checkpoint" (addendum §5.1): the user sees the changed
+// files, picks some, reviews them with a suggested description, and saves;
+// the checkpoint holds exactly those files and runs as a writing
+// operation (a recovery snapshot first).
+func TestJourneySaveCheckpoint(t *testing.T) {
+	a, l := project(t)
+	ctx := context.Background()
+	git(t, l.dir, "config", "user.name", "Ada")
+	git(t, l.dir, "config", "user.email", "ada@example.com")
+	os.WriteFile(filepath.Join(l.dir, "notes.txt"), []byte("one\ntwo\n"), 0o644)
+	os.WriteFile(filepath.Join(l.dir, "todo.txt"), []byte("buy milk\n"), 0o644)
+	os.WriteFile(filepath.Join(l.dir, "scratch.txt"), []byte("not yet\n"), 0o644)
+
+	p, err := a.PlanCheckpoint(ctx, []string{"notes.txt", "todo.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Suggestion != "Update 2 files" || len(p.New) != 1 || p.New[0] != "todo.txt" ||
+		p.Diff == nil || len(p.Diff.Files) != 1 || !strings.Contains(p.Diff.Patch, "+two") {
+		t.Fatalf("plan = %+v", p)
+	}
+	if len(l.writes) != 0 {
+		t.Fatal("reviewing wrote")
+	}
+	saved, err := a.Checkpoint(ctx, p, "Add todo and a second note")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Branch != "main" || len(l.writes) != 1 || l.writes[0] != gitop.OpCommit {
+		t.Fatalf("saved %+v, writes %v", saved, l.writes)
+	}
+	h, _ := a.History(ctx, "", 1)
+	if h.Commits[0].ID != saved.ID || h.Commits[0].Subject != "Add todo and a second note" {
+		t.Fatalf("history = %+v", h.Commits)
+	}
+	s, _ := a.Status(ctx)
+	if len(s.Files) != 1 || s.Files[0].Path != "scratch.txt" {
+		t.Fatalf("left over = %+v", s.Files)
+	}
+
+	// One renamed file: the suggestion names it, and the old name goes too.
+	git(t, l.dir, "mv", "notes.txt", "notes.md")
+	p, err = a.PlanCheckpoint(ctx, []string{"notes.md"})
+	if err != nil || p.Suggestion != "Rename notes.txt to notes.md" {
+		t.Fatalf("rename plan = %+v %v", p, err)
+	}
+	if _, err := a.Checkpoint(ctx, p, p.Suggestion); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := a.Status(ctx); len(s.Files) != 1 {
+		t.Fatalf("after rename = %+v", s.Files)
+	}
+
+	var pr *Problem
+	if _, err := a.PlanCheckpoint(ctx, []string{"notes.md"}); !errors.As(err, &pr) || pr.Kind != ProblemInput {
+		t.Fatalf("unchanged file: %v", err)
+	}
+	if _, err := a.Checkpoint(ctx, p, "  "); !errors.As(err, &pr) || pr.Kind != ProblemInput {
+		t.Fatalf("empty description: %v", err)
+	}
+}
+
+// A checkpoint is refused while combined work still has conflicts.
+func TestCheckpointRefusedInConflict(t *testing.T) {
+	a, l := project(t)
+	git(t, l.dir, "checkout", "-q", "-b", "side")
+	os.WriteFile(filepath.Join(l.dir, "notes.txt"), []byte("side\n"), 0o644)
+	git(t, l.dir, "commit", "-q", "-am", "side")
+	git(t, l.dir, "checkout", "-q", "main")
+	os.WriteFile(filepath.Join(l.dir, "notes.txt"), []byte("main\n"), 0o644)
+	git(t, l.dir, "commit", "-q", "-am", "main")
+	exec.Command("git", "-C", l.dir, "-c", "user.name=a", "-c", "user.email=b", "merge", "-q", "side").Run()
+	_, err := a.PlanCheckpoint(context.Background(), nil)
+	var pr *Problem
+	if !errors.As(err, &pr) || pr.Kind != ProblemConflict || pr.Safe == "" {
+		t.Fatalf("conflict: %v", err)
+	}
+}

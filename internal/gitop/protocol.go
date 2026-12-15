@@ -42,7 +42,16 @@ const (
 	OpLog      = "log"
 	OpBranches = "branches"
 	OpDiff     = "diff"
+	// OpCommit changes the repository; the host runs it as a writing
+	// operation, after a recovery snapshot.
+	OpCommit = "commit"
 )
+
+// MaxMessageBytes bounds a commit message.
+const MaxMessageBytes = 16 << 10
+
+// Writes says whether op changes the workspace or the repository.
+func Writes(op string) bool { return op == OpCommit }
 
 // Request is one operation.
 type Request struct {
@@ -51,20 +60,50 @@ type Request struct {
 	// Log: the revision to start from ("" is HEAD) and how many commits.
 	Rev   string `json:"rev,omitempty"`
 	Limit int    `json:"limit,omitempty"`
-	// Diff: the staged changes instead of the working tree's, and the
-	// paths to limit it to (none is all).
+	// Diff: the staged changes instead of the working tree's, or the
+	// working tree against Rev, and the paths to limit it to (none is all).
 	Staged bool     `json:"staged,omitempty"`
 	Paths  []string `json:"paths,omitempty"`
+	// Commit: the message; Paths are exactly the files it records.
+	Message string `json:"message,omitempty"`
+	// Commit: the name and email to record when the repository sets
+	// none (the user's own, from the host's global Git configuration).
+	Identity *Identity `json:"identity,omitempty"`
+}
+
+// Identity is who a commit is recorded as.
+type Identity struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+// Valid says whether git can record id as it is.
+func (id *Identity) Valid() bool {
+	ok := func(s string) bool {
+		if s == "" || len(s) > 256 || !utf8.ValidString(s) || strings.ContainsAny(s, "<>") {
+			return false
+		}
+		for _, r := range s {
+			if r < 0x20 || r == 0x7f {
+				return false
+			}
+		}
+		return true
+	}
+	return ok(id.Name) && ok(id.Email)
 }
 
 // Error kinds. The host turns each into plain language (internal/app).
 const (
-	ErrNotRepository = "not_repository" // /workspace has no repository
-	ErrNoGit         = "no_git"         // git is not installed in the sandbox
-	ErrBadRequest    = "bad_request"    // the helper refused the request
-	ErrBadRevision   = "bad_revision"   // a revision that does not exist
-	ErrGitFailed     = "git_failed"     // git failed; Detail says how
-	ErrTooLarge      = "too_large"      // the answer would pass a limit
+	ErrNotRepository = "not_repository"  // /workspace has no repository
+	ErrNoGit         = "no_git"          // git is not installed in the sandbox
+	ErrBadRequest    = "bad_request"     // the helper refused the request
+	ErrBadRevision   = "bad_revision"    // a revision that does not exist
+	ErrGitFailed     = "git_failed"      // git failed; Detail says how
+	ErrTooLarge      = "too_large"       // the answer would pass a limit
+	ErrNoIdentity    = "no_identity"     // git has no name and email to record
+	ErrNothingToSave = "nothing_to_save" // the files have no changes
+	ErrConflict      = "conflict"        // unresolved conflicts stop the operation
 )
 
 // Error is a failed operation.
@@ -89,6 +128,13 @@ type Result struct {
 	Log      *Log      `json:"log,omitempty"`
 	Branches *Branches `json:"branches,omitempty"`
 	Diff     *Diff     `json:"diff,omitempty"`
+	Commit   *Saved    `json:"commit,omitempty"`
+}
+
+// Saved is a new commit.
+type Saved struct {
+	ID     string `json:"id"`
+	Branch string `json:"branch,omitempty"` // "" when not on a branch
 }
 
 // Status is the working tree and the checked-out branch.
@@ -211,10 +257,19 @@ func ValidRev(s string) bool {
 }
 
 // ValidPath says whether p can name a file of the workspace in a request
-// or a result: relative, not an option, no NUL, at most MaxPathBytes.
+// or a result: relative, clean, not an option, no NUL, at most
+// MaxPathBytes.
 func ValidPath(p string) bool {
-	return p != "" && len(p) <= MaxPathBytes && strings.IndexByte(p, 0) < 0 &&
-		!strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "-")
+	if p == "" || len(p) > MaxPathBytes || strings.IndexByte(p, 0) >= 0 ||
+		strings.HasPrefix(p, "/") || strings.HasPrefix(p, "-") {
+		return false
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false // git never names a file so
+		}
+	}
+	return true
 }
 
 func validText(s string) bool { return len(s) <= MaxTextBytes && strings.IndexByte(s, 0) < 0 }
@@ -226,7 +281,7 @@ func (r *Request) Check() error {
 	}
 	switch r.Op {
 	case OpStatus, OpBranches:
-		if r.Rev != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 {
+		if r.Rev != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" || r.Identity != nil {
 			return fmt.Errorf("%s takes no arguments", r.Op)
 		}
 	case OpLog:
@@ -236,12 +291,24 @@ func (r *Request) Check() error {
 		if r.Limit < 1 || r.Limit > MaxCommits {
 			return fmt.Errorf("the limit must be 1 to %d", MaxCommits)
 		}
-		if r.Staged || len(r.Paths) > 0 {
+		if r.Staged || len(r.Paths) > 0 || r.Message != "" || r.Identity != nil {
 			return errors.New("log takes a revision and a limit")
 		}
-	case OpDiff:
-		if r.Rev != "" || r.Limit != 0 {
-			return errors.New("diff takes paths and staged")
+	case OpDiff, OpCommit:
+		if r.Op == OpDiff && (r.Limit != 0 || r.Message != "" || r.Identity != nil || (r.Rev != "" && (r.Staged || !ValidRev(r.Rev)))) {
+			return errors.New("diff takes paths, and staged or a revision")
+		}
+		if r.Op == OpCommit {
+			if r.Rev != "" || r.Limit != 0 || r.Staged || len(r.Paths) == 0 {
+				return errors.New("commit takes a message and at least one path")
+			}
+			if strings.TrimSpace(r.Message) == "" || len(r.Message) > MaxMessageBytes ||
+				strings.IndexByte(r.Message, 0) >= 0 || !utf8.ValidString(r.Message) {
+				return errors.New("the message is empty, too long or not text")
+			}
+			if r.Identity != nil && !r.Identity.Valid() {
+				return errors.New("the identity is not a valid name and email")
+			}
 		}
 		if len(r.Paths) > MaxFiles {
 			return errors.New("too many paths")
@@ -306,7 +373,7 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		return nil, bad("protocol version %d", r.Version)
 	}
 	set := 0
-	for _, p := range []bool{r.Status != nil, r.Log != nil, r.Branches != nil, r.Diff != nil} {
+	for _, p := range []bool{r.Status != nil, r.Log != nil, r.Branches != nil, r.Diff != nil, r.Commit != nil} {
 		if p {
 			set++
 		}
@@ -316,7 +383,8 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 			return nil, bad("an error with a result")
 		}
 		switch r.Error.Kind {
-		case ErrNotRepository, ErrNoGit, ErrBadRequest, ErrBadRevision, ErrGitFailed, ErrTooLarge:
+		case ErrNotRepository, ErrNoGit, ErrBadRequest, ErrBadRevision, ErrGitFailed, ErrTooLarge,
+			ErrNoIdentity, ErrNothingToSave, ErrConflict:
 		default:
 			return nil, bad("unknown error kind")
 		}
@@ -338,6 +406,10 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		err = checkBranches(r.Branches)
 	case OpDiff:
 		err = checkDiff(r.Diff)
+	case OpCommit:
+		if r.Commit == nil || !ValidID(r.Commit.ID) || (r.Commit.Branch != "" && !ValidRefName(r.Commit.Branch)) {
+			err = errors.New("bad commit result")
+		}
 	default:
 		err = errors.New("unknown op")
 	}

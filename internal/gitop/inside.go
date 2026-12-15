@@ -64,7 +64,9 @@ func Run(dir string, in io.Reader) *Result {
 	case OpBranches:
 		r.Branches, oerr = g.branches()
 	case OpDiff:
-		r.Diff, oerr = g.diff(req.Staged, req.Paths)
+		r.Diff, oerr = g.diff(req.Staged, req.Rev, req.Paths)
+	case OpCommit:
+		r.Commit, oerr = g.commit(req.Message, req.Paths, req.Identity)
 	}
 	if oerr != nil {
 		return &Result{Version: Version, Error: oerr}
@@ -106,7 +108,7 @@ func (g *gitRunner) run(max int, args ...string) ([]byte, *Error) {
 		return nil, err
 	}
 	if truncated {
-		return nil, &Error{Kind: ErrTooLarge, Detail: "git " + args[0]}
+		return nil, &Error{Kind: ErrTooLarge, Detail: "git " + opName(args)}
 	}
 	return out, nil
 }
@@ -115,7 +117,9 @@ func (g *gitRunner) run(max int, args ...string) ([]byte, *Error) {
 // whether there was more.
 func (g *gitRunner) runCut(max int, args ...string) ([]byte, bool, *Error) {
 	c := exec.Command(g.bin, append(append(append([]string(nil), gitConfig...), "-C", g.dir), args...)...)
-	c.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_PAGER=cat")
+	c.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_PAGER=cat",
+		// A path is a name, never pathspec magic such as ":(glob)" or ":!".
+		"GIT_LITERAL_PATHSPECS=1", "GIT_EDITOR=true")
 	var out bytes.Buffer
 	var errb strings.Builder
 	lim := &limited{w: &out, n: max}
@@ -125,9 +129,21 @@ func (g *gitRunner) runCut(max int, args ...string) ([]byte, bool, *Error) {
 		if detail == "" {
 			detail = err.Error()
 		}
-		return nil, false, &Error{Kind: ErrGitFailed, Detail: "git " + args[0] + ": " + detail}
+		return nil, false, &Error{Kind: ErrGitFailed, Detail: "git " + opName(args) + ": " + detail}
 	}
 	return out.Bytes(), lim.over, nil
+}
+
+// opName is the git command in args, past any -c settings.
+func opName(args []string) string {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-c" {
+			i++
+			continue
+		}
+		return args[i]
+	}
+	return "?"
 }
 
 // limited keeps the first n bytes written and drops the rest, so git is
@@ -335,12 +351,21 @@ func parseBranches(out []byte) (*Branches, error) {
 	return b, nil
 }
 
-func (g *gitRunner) diff(staged bool, paths []string) (*Diff, *Error) {
+func (g *gitRunner) diff(staged bool, rev string, paths []string) (*Diff, *Error) {
 	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"}
 	if staged {
 		args = append(args, "--cached")
 	}
-	tail := append([]string{"--"}, paths...)
+	if rev != "" {
+		if _, err := g.run(4096, "rev-parse", "--verify", "-q", "--end-of-options", rev+"^{commit}"); err != nil {
+			return nil, &Error{Kind: ErrBadRevision}
+		}
+	}
+	var revArgs []string
+	if rev != "" {
+		revArgs = []string{"--end-of-options", rev}
+	}
+	tail := append(revArgs, append([]string{"--"}, paths...)...)
 	num, err := g.run(MaxResultBytes/4, append(append(append([]string(nil), args...), "--numstat", "-z"), tail...)...)
 	if err != nil {
 		return nil, err
@@ -373,4 +398,69 @@ func (g *gitRunner) diff(staged bool, paths []string) (*Diff, *Error) {
 	}
 	d.Patch, d.Truncated = string(patch), truncated
 	return d, nil
+}
+
+// commit records exactly paths, as they are in the working tree, with
+// message. Anything else already staged stays staged and is not
+// recorded. Hooks run: they are the project's own and run in the sandbox.
+func (g *gitRunner) commit(message string, paths []string, id *Identity) (*Saved, *Error) {
+	if out, err := g.run(MaxResultBytes/4, "diff", "--name-only", "-z", "--diff-filter=U"); err != nil {
+		return nil, err
+	} else if len(out) > 0 {
+		return nil, &Error{Kind: ErrConflict}
+	}
+	tail := append([]string{"--"}, paths...)
+	// Stage each path as it is in the working tree, so commit --only can
+	// take new files, and deletions whose name is already gone from the
+	// index (a rename's old path) are recorded too.
+	var present, gone []string
+	for _, p := range paths {
+		if _, err := os.Lstat(filepath.Join(g.dir, p)); err == nil {
+			present = append(present, p)
+		} else {
+			gone = append(gone, p)
+		}
+	}
+	if len(present) > 0 {
+		if _, err := g.run(4096, append([]string{"add", "--all", "--"}, present...)...); err != nil {
+			return nil, err
+		}
+	}
+	if len(gone) > 0 {
+		if _, err := g.run(4096, append([]string{"rm", "--cached", "--quiet", "--ignore-unmatch", "--"}, gone...)...); err != nil {
+			return nil, err
+		}
+	}
+	if out, err := g.run(MaxResultBytes/4, append([]string{"diff", "--cached", "--name-only", "-z", "--no-renames"}, tail...)...); err != nil {
+		return nil, err
+	} else if len(out) == 0 {
+		return nil, &Error{Kind: ErrNothingToSave}
+	}
+	commit := []string{"commit", "--quiet", "--only", "--no-edit", "--cleanup=strip", "-m", message}
+	// The repository's own identity wins; the user's is the fallback.
+	if id != nil {
+		if _, err := g.run(4096, "config", "--get", "user.email"); err != nil {
+			commit = append([]string{"-c", "user.name=" + id.Name, "-c", "user.email=" + id.Email}, commit...)
+		}
+	}
+	_, err := g.run(MaxDetailBytes, append(commit, tail...)...)
+	if err != nil {
+		d := err.Detail
+		switch {
+		case strings.Contains(d, "tell me who you are") || strings.Contains(d, "unable to auto-detect email") || strings.Contains(d, "empty ident") || strings.Contains(d, "auto-detection is disabled"):
+			return nil, &Error{Kind: ErrNoIdentity, Detail: d}
+		case strings.Contains(d, "nothing to commit") || strings.Contains(d, "no changes added to commit") || strings.Contains(d, "nothing added to commit"):
+			return nil, &Error{Kind: ErrNothingToSave}
+		}
+		return nil, err
+	}
+	head, err := g.run(4096, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return nil, err
+	}
+	s := &Saved{ID: strings.TrimSpace(string(head))}
+	if b, err := g.run(4096, "symbolic-ref", "-q", "--short", "HEAD"); err == nil {
+		s.Branch = strings.TrimSpace(string(b))
+	}
+	return s, nil
 }

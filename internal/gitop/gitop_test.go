@@ -267,3 +267,98 @@ func TestParseResultRefuses(t *testing.T) {
 		t.Errorf("a reported failure: %v", err)
 	}
 }
+
+func TestCommit(t *testing.T) {
+	dir, _ := repo(t)
+	git(t, dir, "config", "user.name", "Ada")
+	git(t, dir, "config", "user.email", "ada@example.com")
+	write(t, dir, "a.txt", "edited\n")
+	write(t, dir, "keep.txt", "not chosen\n")
+	write(t, dir, ":(glob)*", "a file with a pathspec-looking name\n")
+	write(t, dir, "staged.txt", "staged before\n")
+	git(t, dir, "add", "staged.txt")
+	head := git(t, dir, "rev-parse", "HEAD")
+
+	r, err := do(t, dir, Request{Op: OpCommit, Message: "Save a and the odd file\n", Paths: []string{"a.txt", ":(glob)*"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Commit.Branch != "main" || r.Commit.ID != git(t, dir, "rev-parse", "HEAD") || git(t, dir, "rev-parse", "HEAD~1") != head {
+		t.Fatalf("commit = %+v", r.Commit)
+	}
+	if got := git(t, dir, "show", "--name-only", "--format=%s", "HEAD"); got != "Save a and the odd file\n\n:(glob)*\na.txt" {
+		t.Fatalf("recorded %q", got)
+	}
+	// What was staged before stays staged; the file not chosen stays out.
+	if got := git(t, dir, "diff", "--cached", "--name-only"); got != "staged.txt" {
+		t.Fatalf("still staged: %q", got)
+	}
+	if got := git(t, dir, "status", "--porcelain", "--", "keep.txt"); got != "?? keep.txt" {
+		t.Fatalf("keep.txt: %q", got)
+	}
+
+	if _, err := do(t, dir, Request{Op: OpCommit, Message: "again", Paths: []string{"a.txt"}}); !isKind(err, ErrNothingToSave) {
+		t.Fatalf("nothing to save: %v", err)
+	}
+	git(t, dir, "config", "--unset", "user.email")
+	git(t, dir, "config", "user.useConfigOnly", "true")
+	write(t, dir, "a.txt", "edited again\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null") // the host's own identity
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, k := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL", "EMAIL"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	if _, err := do(t, dir, Request{Op: OpCommit, Message: "who", Paths: []string{"a.txt"}}); !isKind(err, ErrNoIdentity) {
+		t.Fatalf("no identity: %v", err)
+	}
+	// The user's identity fills in when the repository has none ...
+	me := &Identity{Name: "Grace", Email: "grace@example.com"}
+	if _, err := do(t, dir, Request{Op: OpCommit, Message: "mine", Paths: []string{"a.txt"}, Identity: me}); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, dir, "log", "-1", "--format=%an <%ae> %cn"); got != "Grace <grace@example.com> Grace" {
+		t.Fatalf("recorded as %q", got)
+	}
+	// ... and the repository's own wins when it has one.
+	git(t, dir, "config", "user.email", "ada@example.com")
+	write(t, dir, "a.txt", "third\n")
+	if _, err := do(t, dir, Request{Op: OpCommit, Message: "repo's", Paths: []string{"a.txt"}, Identity: me}); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, dir, "log", "-1", "--format=%an <%ae>"); got != "Ada <ada@example.com>" {
+		t.Fatalf("recorded as %q", got)
+	}
+	for _, bad := range []*Identity{{Name: "x", Email: ""}, {Name: "a\nb", Email: "e"}, {Name: "a", Email: "<e>"}} {
+		if (&Request{Version: 1, Op: OpCommit, Message: "m", Paths: []string{"a"}, Identity: bad}).Check() == nil {
+			t.Errorf("accepted identity %+v", bad)
+		}
+	}
+	for _, bad := range []Request{
+		{Version: 1, Op: OpCommit, Message: "x"},
+		{Version: 1, Op: OpCommit, Message: "  \n", Paths: []string{"a"}},
+		{Version: 1, Op: OpCommit, Message: "x\x00y", Paths: []string{"a"}},
+		{Version: 1, Op: OpCommit, Message: "x", Paths: []string{"a"}, Staged: true},
+	} {
+		if bad.Check() == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}
+
+func TestDiffAgainstRev(t *testing.T) {
+	dir, _ := repo(t)
+	write(t, dir, "a.txt", "staged\n")
+	git(t, dir, "add", "a.txt")
+	write(t, dir, "old.txt", "worktree\n")
+	r, err := do(t, dir, Request{Op: OpDiff, Rev: "HEAD"})
+	if err != nil || len(r.Diff.Files) != 2 {
+		t.Fatalf("diff HEAD = %+v %v", r, err)
+	}
+	if _, err := do(t, dir, Request{Op: OpDiff, Rev: "nope"}); !isKind(err, ErrBadRevision) {
+		t.Fatalf("bad rev: %v", err)
+	}
+	if (&Request{Version: 1, Op: OpDiff, Rev: "HEAD", Staged: true}).Check() == nil {
+		t.Fatal("accepted staged with a revision")
+	}
+}

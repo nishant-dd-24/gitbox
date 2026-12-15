@@ -18,6 +18,8 @@ const (
 	ProblemUntrusted     = "untrusted"      // the helper's answer was refused
 	ProblemGit           = "git"            // git failed
 	ProblemSandbox       = "sandbox"        // the sandbox could not run the operation
+	ProblemNoIdentity    = "no-identity"    // Git has no name and email to record
+	ProblemConflict      = "conflict"       // unresolved conflicts stop the operation
 )
 
 // Problem is a failure in plain language (addendum §9): what happened,
@@ -65,12 +67,25 @@ func (a *App) translate(op string, err error) error {
 		case gitop.ErrBadRequest:
 			p.Kind, p.What = ProblemSandbox, "Gitbox's Git helper refused the request."
 			p.Next = "This is a Gitbox bug; please report it with the details."
+		case gitop.ErrNoIdentity:
+			p.Kind, p.What = ProblemNoIdentity, "Git does not know your name and email, which every checkpoint records."
+			p.Safe = "Nothing was saved, and your files are as they were."
+			p.Next = `Set them once on this computer, and Gitbox uses them for projects that set none: git config --global user.name "Your Name" && git config --global user.email you@example.com`
+		case gitop.ErrNothingToSave:
+			p.Kind, p.What = ProblemInput, "Those files have no changes to save."
+		case gitop.ErrConflict:
+			p.Kind, p.What = ProblemConflict, "Some files still hold two versions from combining work."
+			p.Safe = "Nothing has been lost."
+			p.Next = "Choose which changes to keep in them first."
 		case gitop.ErrTooLarge:
 			p.Kind, p.What = ProblemTooLarge, "The answer is too large to show."
 			p.Next = "Narrow it down, for example to a few files."
 		default:
 			p.Kind, p.What = ProblemGit, "Git could not "+describe(op)+"."
 			p.Safe = "Nothing in your workspace was changed by Gitbox."
+			if gitop.Writes(op) {
+				p.Safe = "Your files are as they were, and a recovery snapshot was taken before Git ran."
+			}
 		}
 		return p
 	case errors.Is(err, gitop.ErrMalformed):
@@ -101,6 +116,8 @@ func describe(op string) string {
 		return "list the branches"
 	case gitop.OpDiff:
 		return "show the changes"
+	case gitop.OpCommit:
+		return "save the checkpoint"
 	}
 	return "do that"
 }
