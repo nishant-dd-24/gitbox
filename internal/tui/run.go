@@ -1,0 +1,130 @@
+package tui
+
+import (
+	"context"
+	"os"
+	"strings"
+	"sync"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
+
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
+	"github.com/nishant-dd-24/gitbox/internal/tui/theme"
+)
+
+// Options are what the command line hands the TUI.
+type Options struct {
+	Repo string
+	App  Workspace
+	// Level is the level in force; LevelChosen is false until the user
+	// chose one, and the TUI then asks first (D-060).
+	Level       string
+	LevelChosen bool
+	// SaveLevel saves a newly chosen level in the configuration.
+	SaveLevel func(level string) error
+	Explain   bool
+	Profile   theme.Profile
+	Version   string
+	// Notes collects what the sessions write to standard error while the
+	// TUI has the terminal; it is shown on the screen instead.
+	Notes   *Notes
+	In, Out *os.File
+	Env     []string
+}
+
+// Run shows the TUI until the user quits.
+func Run(ctx context.Context, o Options) error {
+	// Bubbletea writes a trace or a panic log into files when these are
+	// set; Gitbox writes no file the user did not ask for (D-065).
+	os.Unsetenv("TEA_TRACE")
+	os.Unsetenv("TEA_DEBUG")
+	p := tea.NewProgram(New(ctx, o),
+		tea.WithContext(ctx),
+		tea.WithInput(o.In),
+		tea.WithOutput(o.Out),
+		tea.WithEnvironment(o.Env),
+		// Given, so Bubbletea runs no program and reads no terminfo to
+		// find it out (D-065).
+		tea.WithColorProfile(colorProfile(o.Profile)),
+	)
+	_, err := p.Run()
+	return err
+}
+
+func colorProfile(p theme.Profile) colorprofile.Profile {
+	switch p {
+	case theme.TrueColor:
+		return colorprofile.TrueColor
+	case theme.Colors256:
+		return colorprofile.ANSI256
+	case theme.Colors16:
+		return colorprofile.ANSI
+	}
+	return colorprofile.Ascii
+}
+
+// Notes is a writer that keeps what is written to it as lines, made safe
+// for the terminal, for the TUI to show. It is safe for concurrent use.
+type Notes struct {
+	mu      sync.Mutex
+	partial string
+	lines   []string
+	shown   int
+}
+
+const maxNotes = 200
+
+func (n *Notes) Write(b []byte) (int, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.partial += string(b)
+	for {
+		i := strings.IndexByte(n.partial, '\n')
+		if i < 0 {
+			break
+		}
+		n.add(n.partial[:i])
+		n.partial = n.partial[i+1:]
+	}
+	if len(n.partial) > textsafe.MaxLine {
+		n.add(n.partial)
+		n.partial = ""
+	}
+	return len(b), nil
+}
+
+func (n *Notes) add(l string) {
+	l = strings.TrimSpace(strings.TrimSuffix(l, "\r"))
+	if l == "" {
+		return
+	}
+	n.lines = append(n.lines, textsafe.Line(strings.TrimPrefix(l, "gitbox: "), 0))
+	if over := len(n.lines) - maxNotes; over > 0 {
+		n.lines = n.lines[over:]
+		n.shown = max(n.shown-over, 0)
+	}
+}
+
+// Unread returns the newest line not returned before, or "", and marks
+// every line read.
+func (n *Notes) Unread() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.shown >= len(n.lines) {
+		return ""
+	}
+	n.shown = len(n.lines)
+	return n.lines[len(n.lines)-1]
+}
+
+// All returns every line kept, oldest first, with any unfinished one.
+func (n *Notes) All() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := append([]string(nil), n.lines...)
+	if p := strings.TrimSpace(n.partial); p != "" {
+		out = append(out, textsafe.Line(p, 0))
+	}
+	return out
+}

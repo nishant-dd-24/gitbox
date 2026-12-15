@@ -144,7 +144,8 @@ func TestNoRawStyleOutsideTheme(t *testing.T) {
 		if d.IsDir() && d.Name() == "theme" {
 			return filepath.SkipDir
 		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") {
+		// Tests feed hostile escape codes on purpose.
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
 		b, err := os.ReadFile(path)

@@ -1,0 +1,612 @@
+// Package tui is Gitbox's terminal interface (PLAN 15, D-066). It is a
+// host program that shows and asks: every Git operation is an
+// internal/app call, run in its own sandbox, and it holds no security
+// logic. It draws with internal/tui/theme only.
+package tui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/nishant-dd-24/gitbox/internal/app"
+	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/gitop"
+	"github.com/nishant-dd-24/gitbox/internal/tui/theme"
+)
+
+// Tabs, in the order of their number keys.
+const (
+	tabWork = iota
+	tabActivity
+	tabInspector
+	tabCount
+)
+
+var tabNames = [tabCount]string{"Workbench", "Activity", "Inspector"}
+
+// Overlays take the body while open.
+const (
+	overNone = iota
+	overLevel
+	overHelp
+	overPalette
+	overAction
+)
+
+// Workspace is what the TUI asks of internal/app; *app.App has it, and
+// tests use a stand-in.
+type Workspace interface {
+	Status(ctx context.Context) (*gitop.Status, error)
+}
+
+// Model is the TUI's state. It changes only in Update.
+type Model struct {
+	o   Options
+	ctx context.Context
+	pt  painter
+	h   int
+
+	tab     int
+	overlay int
+	level   string
+	chosen  bool
+
+	levelSel int
+	query    string
+	palSel   int
+	action   app.Operation
+
+	status    *gitop.Status
+	statusErr error
+	loading   bool
+	fileSel   int
+
+	notice     string
+	noticeWarn bool
+}
+
+type statusMsg struct {
+	s   *gitop.Status
+	err error
+}
+
+type levelSavedMsg struct {
+	level string
+	err   error
+}
+
+// New makes the model; Run starts it.
+func New(ctx context.Context, o Options) *Model {
+	m := &Model{o: o, ctx: ctx, pt: painter{p: o.Profile}, level: o.Level, chosen: o.LevelChosen}
+	if m.level == "" {
+		m.level = config.Beginner
+	}
+	if !m.chosen {
+		m.overlay = overLevel
+		m.levelSel = 0
+	}
+	return m
+}
+
+// Init reads the workspace.
+func (m *Model) Init() tea.Cmd { return m.loadStatus() }
+
+func (m *Model) loadStatus() tea.Cmd {
+	if m.o.App == nil || m.loading {
+		return nil
+	}
+	m.loading = true
+	ctx, a := m.ctx, m.o.App
+	return func() tea.Msg {
+		st, err := a.Status(ctx)
+		return statusMsg{st, err}
+	}
+}
+
+// Update handles one message.
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.pt.w, m.h = msg.Width, msg.Height
+	case statusMsg:
+		m.loading = false
+		m.status, m.statusErr = msg.s, msg.err
+		if msg.s != nil {
+			m.fileSel = min(m.fileSel, max(len(msg.s.Files)-1, 0))
+		}
+		m.takeNotes()
+	case levelSavedMsg:
+		if msg.err != nil {
+			m.say(true, "The level was not saved: "+msg.err.Error())
+		} else {
+			m.level, m.chosen = msg.level, true
+			m.say(false, "Experience level: "+msg.level+". It changes what Gitbox shows, never what it allows.")
+		}
+	case tea.KeyPressMsg:
+		return m, m.key(msg)
+	}
+	return m, nil
+}
+
+func (m *Model) say(warn bool, text string) { m.notice, m.noticeWarn = text, warn }
+
+// takeNotes shows the newest note the sandbox wrote, if any.
+func (m *Model) takeNotes() {
+	if m.o.Notes == nil {
+		return
+	}
+	if n := m.o.Notes.Unread(); n != "" {
+		m.say(true, n)
+	}
+}
+
+func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
+	key := k.Keystroke()
+	if key == "ctrl+c" {
+		return tea.Quit
+	}
+	switch m.overlay {
+	case overLevel:
+		return m.levelKey(key)
+	case overHelp:
+		if key == "esc" || key == "?" || key == "q" || key == "enter" {
+			m.overlay = overNone
+		}
+		return nil
+	case overPalette:
+		return m.paletteKey(k, key)
+	case overAction:
+		if key == "esc" || key == "enter" || key == "q" {
+			m.overlay = overNone
+		}
+		return nil
+	}
+	switch key {
+	case "q":
+		return tea.Quit
+	case "1", "2", "3":
+		m.tab = int(key[0] - '1')
+	case "tab":
+		m.tab = (m.tab + 1) % tabCount
+	case "shift+tab":
+		m.tab = (m.tab + tabCount - 1) % tabCount
+	case "?":
+		m.overlay = overHelp
+	case ":", "ctrl+k":
+		m.overlay, m.query, m.palSel = overPalette, "", 0
+	case "L":
+		m.overlay = overLevel
+		m.levelSel = levelIndex(m.level)
+	case "r":
+		return m.loadStatus()
+	case "up", "k":
+		m.fileSel = max(m.fileSel-1, 0)
+	case "down", "j":
+		if m.status != nil {
+			m.fileSel = min(m.fileSel+1, max(len(m.status.Files)-1, 0))
+		}
+	}
+	return nil
+}
+
+func levelIndex(level string) int {
+	for i, l := range config.Levels {
+		if l == level {
+			return i
+		}
+	}
+	return 0
+}
+
+func (m *Model) levelKey(key string) tea.Cmd {
+	switch key {
+	case "up", "k":
+		m.levelSel = max(m.levelSel-1, 0)
+	case "down", "j":
+		m.levelSel = min(m.levelSel+1, len(config.Levels)-1)
+	case "1", "2", "3":
+		m.levelSel = int(key[0] - '1')
+		return m.saveLevel()
+	case "enter":
+		return m.saveLevel()
+	case "esc":
+		// Not now: beginner is in force until a level is chosen.
+		m.overlay = overNone
+	}
+	return nil
+}
+
+func (m *Model) saveLevel() tea.Cmd {
+	m.overlay = overNone
+	level := config.Levels[m.levelSel]
+	if m.chosen && level == m.level {
+		m.say(false, "The experience level is already "+level+".")
+		return nil
+	}
+	save := m.o.SaveLevel
+	return func() tea.Msg {
+		if save == nil {
+			return levelSavedMsg{level, errors.New("there is no configuration file to save it in")}
+		}
+		return levelSavedMsg{level, save(level)}
+	}
+}
+
+func (m *Model) paletteKey(k tea.KeyPressMsg, key string) tea.Cmd {
+	found := app.Palette(m.query)
+	switch key {
+	case "esc":
+		m.overlay = overNone
+	case "up", "ctrl+p":
+		m.palSel = max(m.palSel-1, 0)
+	case "down", "ctrl+n":
+		m.palSel = min(m.palSel+1, max(len(found)-1, 0))
+	case "enter":
+		if len(found) > 0 {
+			m.action, m.overlay = found[m.palSel], overAction
+		}
+	case "backspace":
+		if r := []rune(m.query); len(r) > 0 {
+			m.query, m.palSel = string(r[:len(r)-1]), 0
+		}
+	default:
+		if k.Text != "" && k.Mod&^tea.ModShift == 0 && len([]rune(m.query)) < 40 {
+			m.query, m.palSel = m.query+k.Text, 0
+		}
+	}
+	return nil
+}
+
+// Styles, by role. Colours come only from the theme (D-066).
+func (m *Model) base() theme.Style { return theme.Fg(theme.InkPrimary).On(theme.BgBase) }
+
+func (m *Model) bar() theme.Style {
+	if !m.pt.p.Paints() {
+		return theme.Style{Rev: true}
+	}
+	return theme.Fg(theme.InkPrimary).On(theme.BgRecessed)
+}
+
+var (
+	stPlain  = theme.Style{}
+	stStrong = theme.Style{Bold: true}
+	stSecond = theme.Fg(theme.InkSecondary)
+	stAccent = theme.Fg(theme.AccentPrimary)
+	stWarn   = theme.Fg(theme.StateWarn).Strong()
+	stDanger = theme.Fg(theme.StateDanger).Strong()
+	stOk     = theme.Fg(theme.StateOk)
+)
+
+// selected marks the row with focus: a marker and weight, and the hover
+// surface where the terminal paints (never colour alone, D-066).
+func (m *Model) selected() theme.Style {
+	st := theme.Fg(theme.InkPrimary).On(theme.BgHover).Strong()
+	if !m.pt.p.Paints() {
+		st.Rev = true
+	}
+	return st
+}
+
+// View draws the whole screen.
+func (m *Model) View() tea.View {
+	v := tea.NewView(m.screen())
+	v.AltScreen = true
+	return v
+}
+
+func (m *Model) screen() string {
+	w, h := m.pt.w, m.h
+	if w <= 0 || h <= 0 {
+		return ""
+	}
+	if w < theme.MinWidth || h < theme.MinHeight {
+		return m.tooSmall()
+	}
+	lines := []string{m.topBar()}
+	body := m.body()
+	room := h - 3
+	for i := 0; i < room; i++ {
+		if i < len(body) {
+			lines = append(lines, body[i])
+		} else {
+			lines = append(lines, m.pt.line(m.base()))
+		}
+	}
+	lines = append(lines, m.noticeLine(), m.hintBar())
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) tooSmall() string {
+	msg := fmt.Sprintf("Gitbox needs at least %d×%d; this terminal is %d×%d.", theme.MinWidth, theme.MinHeight, m.pt.w, m.h)
+	var lines []string
+	for i := 0; i < m.h; i++ {
+		if i == m.h/2 {
+			lines = append(lines, m.pt.line(m.base(), s(stPlain, msg)))
+		} else if i == m.h/2+1 {
+			lines = append(lines, m.pt.line(m.base(), s(stSecond, "Make it larger, or press q to quit.")))
+		} else {
+			lines = append(lines, m.pt.line(m.base()))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) topBar() string {
+	// The tabs and the level keep their place; a long name is cut.
+	left := []seg{s(stStrong, " gitbox")}
+	for i, n := range tabNames {
+		st := stPlain
+		if i == m.tab && m.overlay == overNone {
+			st = stStrong.Under()
+		}
+		left = append(left, s(stPlain, " "), s(st, fmt.Sprintf("%d %s", i+1, n)))
+	}
+	left = append(left, s(stPlain, "  "+m.o.Repo))
+	lvl := "level " + m.level
+	if !m.chosen {
+		lvl += ", not chosen"
+	}
+	return m.pt.split(m.bar(), left, []seg{s(stPlain, lvl+" ")})
+}
+
+func (m *Model) noticeLine() string {
+	if m.notice == "" {
+		return m.pt.line(m.base())
+	}
+	st := stPlain
+	if m.noticeWarn {
+		st = stWarn
+	}
+	return m.pt.line(m.base(), s(stPlain, " "), s(st, m.notice))
+}
+
+func (m *Model) hintBar() string {
+	var keys []string
+	switch m.overlay {
+	case overLevel:
+		keys = []string{"↑↓ choose", "enter save", "esc not now"}
+	case overHelp, overAction:
+		keys = []string{"esc close"}
+	case overPalette:
+		keys = []string{"type to find", "↑↓ choose", "enter open", "esc close"}
+	default:
+		keys = []string{"1-3 tabs", "↑↓ move", "r reread", ": actions", "L level", "? keys", "q quit"}
+	}
+	return m.pt.line(m.bar(), s(stPlain, " "+strings.Join(keys, "   ")))
+}
+
+func (m *Model) body() []string {
+	var b []string
+	switch m.overlay {
+	case overLevel:
+		b = m.levelBody()
+	case overHelp:
+		b = m.helpBody()
+	case overPalette:
+		b = m.paletteBody()
+	case overAction:
+		b = m.actionBody()
+	default:
+		switch m.tab {
+		case tabWork:
+			b = m.workBody()
+		case tabActivity:
+			b = m.activityBody()
+		case tabInspector:
+			b = m.inspectorBody()
+		}
+	}
+	return append([]string{m.pt.line(m.base())}, b...)
+}
+
+// text draws one indented line of the body.
+func (m *Model) text(segs ...seg) string {
+	return m.pt.line(m.base(), append([]seg{s(stPlain, "  ")}, segs...)...)
+}
+
+// prose draws wrapped text, indented.
+func (m *Model) prose(st theme.Style, text string) []string {
+	var out []string
+	for _, l := range wrap(text, m.pt.w-4) {
+		out = append(out, m.text(s(st, l)))
+	}
+	return out
+}
+
+// row draws a list row; the row with focus has a marker, weight and the
+// hover surface across the whole line (never colour alone, D-066).
+func (m *Model) row(sel bool, segs ...seg) string {
+	if !sel {
+		return m.pt.line(m.base(), append([]seg{s(stPlain, "    ")}, segs...)...)
+	}
+	return m.pt.line(m.selected(), append([]seg{s(stStrong, "  › ")}, segs...)...)
+}
+
+func (m *Model) levelBody() []string {
+	b := []string{m.text(s(stStrong, "How much should Gitbox show?")), m.pt.line(m.base())}
+	for i, l := range config.Levels {
+		b = append(b, m.row(i == m.levelSel, s(stStrong, fmt.Sprintf("%d %-9s", i+1, l)), s(stSecond, "  "+app.LevelSummary[l])))
+	}
+	b = append(b, m.pt.line(m.base()))
+	b = append(b, m.prose(stSecond, "The level changes what Gitbox shows and how it explains it. It never changes what the sandbox allows, what is checked, or what needs your yes. Change it later with L.")...)
+	return b
+}
+
+func (m *Model) helpBody() []string {
+	b := []string{m.text(s(stStrong, "Keys")), m.pt.line(m.base())}
+	for _, k := range [][2]string{
+		{"1 2 3, tab", "switch between Workbench, Activity and Inspector"},
+		{"↑ ↓, j k", "move through a list"},
+		{"r", "read the workspace again"},
+		{": or ctrl+k", "find any action, at every level"},
+		{"L", "change the experience level"},
+		{"?", "show these keys"},
+		{"q, ctrl+c", "quit"},
+	} {
+		b = append(b, m.text(s(stStrong, fmt.Sprintf("%-12s", k[0])), s(stPlain, "  "+k[1])))
+	}
+	return b
+}
+
+func (m *Model) paletteBody() []string {
+	b := []string{m.text(s(stStrong, "Find an action: "), s(stPlain, m.query), s(stAccent, "_")), m.pt.line(m.base())}
+	found := app.Palette(m.query)
+	if len(found) == 0 {
+		return append(b, m.text(s(stSecond, "No action matches. Backspace to widen the search.")))
+	}
+	room := max(m.h-8, 1)
+	first := max(0, m.palSel-room+1)
+	for i := first; i < len(found) && i < first+room; i++ {
+		o := found[i]
+		segs := []seg{s(stPlain, o.Name)}
+		if !o.ShownAt(m.level) {
+			segs = append(segs, s(stSecond, "  (more options)"))
+		}
+		if o.CommandShownAt(m.level) {
+			segs = append(segs, s(stSecond, "  "+o.Command))
+		}
+		b = append(b, m.row(i == m.palSel, segs...))
+	}
+	return b
+}
+
+func (m *Model) actionBody() []string {
+	o := m.action
+	b := []string{m.text(s(stStrong, o.Name)), m.pt.line(m.base())}
+	if ex := app.Explain(o.ID, m.o.Explain); ex != "" {
+		st := stPlain
+		if o.Warns {
+			st = theme.Fg(theme.StateWarn)
+		}
+		b = append(b, m.prose(st, ex)...)
+		b = append(b, m.pt.line(m.base()))
+	}
+	if o.CommandShownAt(m.level) {
+		b = append(b, m.text(s(stSecond, "Git: "), s(stPlain, o.Command)))
+		b = append(b, m.prose(stSecond, o.Technical)...)
+		b = append(b, m.pt.line(m.base()))
+	}
+	b = append(b, m.prose(stSecond, "This screen does not run it yet. From the command line:")...)
+	b = append(b, m.text(s(stStrong, "  "+CommandFor(o.ID, m.o.Repo))))
+	return b
+}
+
+func (m *Model) workBody() []string {
+	switch {
+	case m.status == nil && m.statusErr == nil:
+		return []string{m.text(s(stSecond, "Reading the workspace…"))}
+	case m.statusErr != nil:
+		return m.problem(m.statusErr)
+	}
+	st := m.status
+	var b []string
+	switch {
+	case st.Branch == "":
+		b = append(b, m.text(s(stPlain, "Not on a branch, at checkpoint "), s(stStrong, short(st.Head))))
+	case st.Head == "":
+		b = append(b, m.text(s(stPlain, "On branch "), s(stStrong, st.Branch), s(stPlain, ", with no checkpoint yet.")))
+	default:
+		b = append(b, m.text(s(stPlain, "On branch "), s(stStrong, st.Branch)))
+	}
+	if st.Upstream != "" {
+		b = append(b, m.text(s(stSecond, "Uploads go to "+st.Upstream+": "+app.AheadBehind(st.Ahead, st.Behind)+".")))
+	}
+	if m.loading {
+		b = append(b, m.text(s(stSecond, "Reading the workspace again…")))
+	}
+	b = append(b, m.pt.line(m.base()))
+	if len(st.Files) == 0 {
+		return append(b, m.text(s(stOk, "No changes since the last checkpoint.")))
+	}
+	b = append(b, m.text(s(stStrong, fmt.Sprintf("Changed files (%d)", len(st.Files)))))
+	room := max(m.h-3-1-len(b)-1, 1)
+	first := max(0, m.fileSel-room+1)
+	for i := first; i < len(st.Files) && i < first+room; i++ {
+		f := st.Files[i]
+		name := f.Path
+		if f.Kind == gitop.KindRenamed {
+			name = f.Orig + " → " + f.Path
+		}
+		stt := stPlain
+		if f.Kind == gitop.KindConflict {
+			stt = stDanger
+		}
+		b = append(b, m.row(i == m.fileSel, s(stt, fmt.Sprintf("%-22s", app.FileState(f))), s(stPlain, "  "+name)))
+	}
+	return b
+}
+
+func (m *Model) problem(err error) []string {
+	var p *app.Problem
+	if !errors.As(err, &p) {
+		return append([]string{m.text(s(stDanger, "Gitbox could not read the workspace."))}, m.prose(stPlain, err.Error())...)
+	}
+	b := []string{m.text(s(stDanger, p.What))}
+	for _, t := range []string{p.Safe, p.Next} {
+		if t != "" {
+			b = append(b, m.prose(stPlain, t)...)
+		}
+	}
+	if p.Details != "" {
+		b = append(b, m.prose(stSecond, "Details: "+p.Details)...)
+	}
+	return b
+}
+
+func (m *Model) activityBody() []string {
+	b := []string{m.text(s(stStrong, "Activity"))}
+	b = append(b, m.prose(stSecond, "The history of changes, work areas, recovery snapshots and kept checkpoints are shown here in a later build. Until then, from the command line:")...)
+	return append(b, m.text(s(stStrong, "  "+CommandFor("activity", m.o.Repo))))
+}
+
+func (m *Model) inspectorBody() []string {
+	expl := "on"
+	if !m.o.Explain {
+		expl = "off, warnings still shown"
+	}
+	b := []string{m.text(s(stStrong, "This session")), m.pt.line(m.base())}
+	for _, kv := range [][2]string{
+		{"Repository", m.o.Repo},
+		{"Experience level", m.level},
+		{"Explanations", expl},
+		{"Colours", m.pt.p.String()},
+		{"Gitbox", m.o.Version},
+	} {
+		b = append(b, m.text(s(stSecond, fmt.Sprintf("%-18s", kv[0])), s(stPlain, kv[1])))
+	}
+	if m.o.Notes != nil {
+		if all := m.o.Notes.All(); len(all) > 0 {
+			b = append(b, m.pt.line(m.base()), m.text(s(stStrong, "What the sandbox reported")))
+			for _, n := range all {
+				b = append(b, m.prose(stPlain, n)...)
+			}
+		}
+	}
+	return b
+}
+
+func short(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+// CommandFor is the command line that runs operation id for repo.
+func CommandFor(id, repo string) string {
+	switch {
+	case id == "activity":
+		return "gitbox activity " + repo
+	case id == "recover-list":
+		return "gitbox recover list " + repo
+	case strings.HasPrefix(id, "recover-"):
+		return "gitbox recover " + strings.TrimPrefix(id, "recover-") + " ID"
+	case id == "replace":
+		return "gitbox git " + repo + " upload --replace"
+	}
+	return "gitbox git " + repo + " " + id
+}
