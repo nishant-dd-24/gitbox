@@ -133,7 +133,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | ID | Task | Status |
 |----|------|--------|
 | 11.1 | Bootstrap `install.sh` with checksum + signature verification (D-051) | done; signing key pending (Nishant) |
-| 11.2 | Release workflow (build matrix, SHA256SUMS, signing) | todo |
+| 11.2 | Release workflow (build matrix, SHA256SUMS, signing; D-051, docs/RELEASING.md) | done; first tag and key pending (Nishant) |
 | 11.3 | User guide, troubleshooting by `--check` finding | todo |
 | 11.4 | `gitbox --list` workspaces (and `--destroy` wired to the CLI) | done |
 

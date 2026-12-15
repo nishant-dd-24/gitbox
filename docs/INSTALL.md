@@ -44,6 +44,9 @@ tar -xzf "gitbox-$v-linux-$a.tar.gz" gitbox
 install -m 0755 gitbox ~/.local/bin/gitbox
 ```
 
+GitHub also records where each archive was built:
+`gh attestation verify gitbox-$v-linux-$a.tar.gz --repo nishant-dd-24/gitbox`.
+
 ## From source
 
 With Go 1.22 or newer: `make build` writes `bin/gitbox`.

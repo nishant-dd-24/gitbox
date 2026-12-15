@@ -1,0 +1,52 @@
+name: release
+
+# A v* tag makes a draft release (D-051): archives for linux/amd64 and
+# linux/arm64, SHA256SUMS, install.sh and build provenance. It never
+# publishes and holds no signing key: the maintainer signs SHA256SUMS on
+# their own machine with scripts/sign-release.sh, then publishes.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write      # create the draft release
+      id-token: write      # build provenance
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .go-version
+      - name: check the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+      - name: make check
+        run: make check
+      - name: build the archives
+        env:
+          TAG: ${{ github.ref_name }}
+        run: sh scripts/build-release.sh "$TAG" dist
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/gitbox-*.tar.gz
+      - name: create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > dist/NOTES.md <<NOTES
+          Install: see [docs/INSTALL.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/INSTALL.md).
+          Built from ${GITHUB_SHA} with Go $(go env GOVERSION).
+          NOTES
+          gh release create "$TAG" --draft --verify-tag --title "Gitbox $TAG" \
+            --notes-file dist/NOTES.md dist/gitbox-*.tar.gz dist/SHA256SUMS install.sh
