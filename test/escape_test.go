@@ -3,12 +3,15 @@
 package test
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/nishant-dd-24/gitbox/internal/session"
 )
 
 // Each probe is a shell command run inside a verified sandbox. It must
@@ -56,7 +59,6 @@ var escapeProbes = []struct{ name, cmd string }{
 }
 
 func TestEscapeProbesFail(t *testing.T) {
-	e := setup(t)
 	// Host-side bait: a loopback TCP listener, an abstract unix socket and
 	// a secret in the supervisor's environment.
 	tcp, err := net.Listen("tcp", "127.0.0.1:0")
@@ -73,29 +75,34 @@ func TestEscapeProbesFail(t *testing.T) {
 	t.Setenv("GITBOX_TEST_SECRET", "hunter2")
 
 	var script strings.Builder
+	fmt.Fprintf(&script, "HOST_PORT=%d; HOST_ABSTRACT=%s\n", tcp.Addr().(*net.TCPAddr).Port, abstract)
+	want := 0
 	for _, p := range escapeProbes {
+		if why, skip := probeExceptions()[p.name]; skip {
+			t.Logf("exception for %s: %s: %s", backendKind(), p.name, why)
+			continue
+		}
+		want++
 		fmt.Fprintf(&script, "if ( %s ) >/dev/null 2>&1; then echo 'ESCAPED: %s'; else echo 'blocked: %s'; fi\n", p.cmd, p.name, p.name)
 	}
-	s := spec(t, e, "/bin/bash", "-c", script.String())
-	s.TmpfsBytes = 16 << 20
-	s.Env["HOST_PORT"] = fmt.Sprint(tcp.Addr().(*net.TCPAddr).Port)
-	s.Env["HOST_ABSTRACT"] = abstract
-	out, code := run(t, s)
-	if code != 0 {
-		t.Fatalf("probe script exit %d:\n%s", code, out)
+	p, msgs, outPath := sessionParams(t, "", "/bin/bash", "-c", script.String())
+	code, err := session.Run(context.Background(), p)
+	out, _ := os.ReadFile(outPath)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d err %v\n%s\n%s", code, err, out, msgs)
 	}
 	blocked := 0
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		if strings.HasPrefix(line, "ESCAPED") {
 			t.Error(line)
 		} else if strings.HasPrefix(line, "blocked") {
 			blocked++
 		}
 	}
-	if blocked != len(escapeProbes) {
-		t.Fatalf("%d of %d probes reported:\n%s", blocked, len(escapeProbes), out)
+	if blocked != want {
+		t.Fatalf("%d of %d probes reported:\n%s", blocked, want, out)
 	}
-	t.Logf("%d escape probes blocked", blocked)
+	t.Logf("%s: %d escape probes blocked, %d recorded exceptions", backendKind(), blocked, len(escapeProbes)-want)
 }
 
 // Sanity check for the probes themselves: run outside the sandbox the

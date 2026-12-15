@@ -82,7 +82,8 @@ jobs:
           ./bin/gitbox --config /tmp/gitbox.json --check || true
           # What the engine mounts on its own, for reading a refused session.
           podman run --rm --pull=never --read-only --read-only-tmpfs=false --userns keep-id "$GITBOX_TEST_IMAGE" cat /proc/self/mountinfo || true
-      - name: container conformance tests
+      # The whole session suite, against Podman instead of bwrap (D-037).
+      - name: conformance suite on podman
         env:
-          GITBOX_TEST_ENGINE: podman
-        run: GITBOX_BIN=$PWD/bin/gitbox go test -tags integration -count=1 -v -run Container ./test/
+          GITBOX_TEST_BACKEND: podman
+        run: GITBOX_BIN=$PWD/bin/gitbox go test -tags integration -count=1 -v ./test/

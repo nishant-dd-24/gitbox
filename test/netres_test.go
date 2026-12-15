@@ -92,6 +92,16 @@ probe '[::1]:%[1]d'
 // cgroupParams returns session parameters with resource limits enforced,
 // or skips when this host cannot enforce them for the test user.
 func cgroupParams(t *testing.T, cmd ...string) (session.Params, string) {
+	if isContainer() {
+		// The engine applies the limits; sessionParams requests them.
+		p, msgs, out := sessionParams(t, "", cmd...)
+		t.Cleanup(func() {
+			if t.Failed() {
+				t.Log(msgs)
+			}
+		})
+		return p, out
+	}
 	info, err := cgroup.Discover()
 	if err != nil {
 		t.Skip("UNVERIFIED here: cgroup discovery failed: ", err)

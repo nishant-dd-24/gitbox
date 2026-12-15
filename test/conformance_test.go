@@ -57,6 +57,7 @@ func runChildSupervisor() int {
 // PDEATHSIG, then the PID namespace), release the workspace lock, and
 // leave only runtime state that the next start or --cleanup removes.
 func TestSupervisorSIGKILLTakesSandboxDown(t *testing.T) {
+	onlyBwrap(t, "known gap until Phase 9: a container outlives a killed supervisor and is removed at the next start (D-034 k)")
 	e := setup(t)
 	base, _, err := runtimedir.Base()
 	if err != nil {

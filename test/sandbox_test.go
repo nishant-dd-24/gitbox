@@ -45,6 +45,7 @@ func setup(t *testing.T) env {
 }
 
 func spec(t *testing.T, e env, cmd ...string) bwrap.Spec {
+	onlyBwrap(t, "drives the bwrap package directly; the session tests cover every backend")
 	t.Helper()
 	etc, err := sandboxfs.WriteEtc(filepath.Join(e.rt, "etc"), os.Getuid(), os.Getgid(), sandboxfs.ShellFor("/usr"))
 	if err != nil {
