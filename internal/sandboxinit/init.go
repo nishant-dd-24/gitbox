@@ -13,11 +13,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/fdguard"
 	"github.com/nishant-dd-24/gitbox/internal/pty"
 	"github.com/nishant-dd-24/gitbox/internal/shim"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
@@ -140,7 +140,7 @@ func Main(args []string) int {
 		return ExitExec
 	}
 	// The command inherits exactly stdin, stdout and stderr.
-	if err := cloexecAbove(2); err != nil {
+	if err := fdguard.CloseOnExecAbove(2); err != nil {
 		fmt.Fprintln(os.Stderr, "gitbox __init: descriptors:", err)
 		return ExitAborted
 	}
@@ -215,27 +215,6 @@ func attachPTY() error {
 		if err := syscall.Dup3(int(slave.Fd()), fd, 0); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// cloexecAbove marks every open descriptor above max close-on-exec.
-func cloexecAbove(max int) error {
-	d, err := os.Open("/proc/self/fd")
-	if err != nil {
-		return err
-	}
-	names, err := d.Readdirnames(-1)
-	d.Close()
-	if err != nil {
-		return err
-	}
-	for _, n := range names {
-		fd, err := strconv.Atoi(n)
-		if err != nil || fd <= max {
-			continue
-		}
-		syscall.CloseOnExec(fd)
 	}
 	return nil
 }
