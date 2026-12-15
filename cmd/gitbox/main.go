@@ -2,17 +2,32 @@
 package main
 
 import (
-	"fmt"
+	"encoding/json"
 	"os"
 
+	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
+	"github.com/nishant-dd-24/gitbox/internal/verify"
 	"github.com/nishant-dd-24/gitbox/internal/version"
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "--version" {
-		fmt.Println(version.String())
-		return
+	// Internal subcommands run inside the sandbox. They are not part of the
+	// public CLI and take no user input beyond their fixed arguments.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "__noop":
+			return
+		case "__probe":
+			rep := verify.Collect(os.Args[2:], bwrap.InsideBinary)
+			if err := json.NewEncoder(os.Stdout).Encode(rep); err != nil {
+				os.Exit(1)
+			}
+			return
+		case "--version":
+			os.Stdout.WriteString(version.String() + "\n")
+			return
+		}
 	}
-	fmt.Fprintln(os.Stderr, "gitbox: not implemented yet")
+	os.Stderr.WriteString("gitbox: not implemented yet\n")
 	os.Exit(2)
 }
