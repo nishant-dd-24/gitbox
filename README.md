@@ -144,7 +144,7 @@ gitbox recover diff ID [--with ID2] [--files] [--sensitive]
 gitbox recover restore ID [--to DIR]
 gitbox recover discard ID [--yes]
 gitbox recover upload ID
-gitbox git OWNER/REPO status | log | branches | diff | save | upload | get
+gitbox git OWNER/REPO status | log | branches | diff | save | upload [--replace] | get
 gitbox git OWNER/REPO new-branch NAME | switch NAME | delete-branch NAME
 gitbox git OWNER/REPO combine REV | conflicts [PATH] | resolve --keep mine|theirs|edited -- PATH... | finish | abort
 gitbox git OWNER/REPO discard [-- PATH...] | revert REV [--parent N] | reset REV [--soft|--mixed|--hard]
@@ -163,6 +163,10 @@ gitbox git OWNER/REPO discard [-- PATH...] | revert REV [--parent N] | reset REV
   GitHub, through the broker after sign-in. Every change asks first or is
   a plain fast-forward, takes a recovery snapshot before Git runs, and
   never overwrites newer work on GitHub or merges anything silently.
+  Replacing GitHub's copy of a branch is a separate action: it lists what
+  would leave GitHub, keeps it on your computer, needs the branch name
+  typed, and changes nothing if GitHub moved since the review or protects
+  the branch.
 
 - **Profiles.** `strict` requires every control, including resource
   limits. `standard` runs when limits are unavailable and prints exactly
@@ -251,7 +255,7 @@ owner.
 | 10 | Emergency protocols: `--panic`, time limits | Done |
 | 11 | Installer, signed releases, documentation | Done; first signed release pending |
 | 12 | Recovery review, compare and upload (`recover diff`, `recover upload`) | Done in the CLI; screens come with 15–16 |
-| 13 | Guided Git operations (`gitbox git`) | In progress: status, history, branches, changes, checkpoints, upload, get latest, branches, combining and undo done |
+| 13 | Guided Git operations (`gitbox git`) | In progress: status, history, branches, changes, checkpoints, upload, get latest, branches, combining, undo and replacing a branch done |
 | 14 | Experience levels | Planned |
 | 15–17 | Terminal UI (Bubbletea), local web UI, external editors | Planned |
 

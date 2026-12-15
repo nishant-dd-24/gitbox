@@ -160,7 +160,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 13.5 | Branch create/switch/delete with uncommitted-change warnings | done (D-055) |
 | 13.6 | Merge and guided conflict resolution | done (D-056) |
 | 13.7 | Undo, revert (incl. merge commits), reset soft/mixed/hard with recovery checkpoint first; block when no checkpoint is possible | done (D-057) |
-| 13.8 | Force push: with-lease preferred, displaced commits shown, protected workflow per level, respects server protection | todo |
+| 13.8 | Force push: with-lease preferred, displaced commits shown, protected workflow per level, respects server protection | done (D-058; the level only places the action, Phase 14) |
 | 13.9 | Amend, cherry-pick, interactive rebase (advanced/expert) | todo |
 | 13.10 | Plain explanation when a build fails because install scripts were skipped, with the per-session toggle (D-044) | todo |
 

@@ -104,6 +104,7 @@ gitbox git OWNER/REPO branches            # branches here and on GitHub
 gitbox git OWNER/REPO diff [-- FILE...]   # changes since the last checkpoint
 gitbox git OWNER/REPO save [-m TEXT] [-- FILE...]
 gitbox git OWNER/REPO upload               # send checkpoints to GitHub
+gitbox git OWNER/REPO upload --replace     # make GitHub's copy match yours
 gitbox git OWNER/REPO get                  # get the latest from GitHub
 gitbox git OWNER/REPO new-branch NAME [--from REV]
 gitbox git OWNER/REPO switch NAME
@@ -131,6 +132,18 @@ branch and lists it. It only adds their checkpoints on top of yours: if
 you both have new work, or your unsaved changes would be overwritten, it
 stops, changes nothing and says why. Both take a recovery snapshot first,
 and each asks you to sign in to GitHub once.
+
+Sometimes you do mean to replace what is on GitHub, for example after
+moving a branch back with `reset` past checkpoints you had uploaded.
+`upload --replace` checks GitHub first and lists the checkpoints that
+would leave GitHub's copy of the branch and the ones that would arrive.
+Anyone who already has the leaving checkpoints will find their copy no
+longer matches, so it says when the branch is the project's main branch.
+Type the branch name to go ahead. Gitbox keeps the leaving checkpoints on
+your computer and prints the commands to look at them or combine them
+back. If someone uploaded after you looked, nothing is replaced: review
+it again. If GitHub protects the branch, GitHub refuses and Gitbox says
+so; it never works around that.
 
 A branch is a separate work area. `new-branch` starts one and switches to
 it. `switch` moves between branches; changes you have not saved come
