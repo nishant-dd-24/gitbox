@@ -223,7 +223,10 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	if err := term.attach(sb, func(t *Terminated) { cancel(t) }); err != nil {
 		return -1, err
 	}
+	stopTimeouts := watchTimeouts(time.Duration(lim.TimeoutMinutes)*time.Minute,
+		time.Duration(lim.IdleTimeoutMinutes)*time.Minute, term.activity(), func(t *Terminated) { cancel(t) })
 	code, err = sb.Wait()
+	stopTimeouts()
 	term.detach()
 	var t *Terminated
 	if errors.As(context.Cause(ctx), &t) {

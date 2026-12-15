@@ -107,6 +107,16 @@ type terminal struct {
 	master  *os.File
 	outDone chan struct{}
 	stopRun func()
+	act     activity // terminal input/output, for the idle limit
+}
+
+// activity returns the terminal's activity record, or nil when the session
+// has no terminal (the idle limit then does not apply).
+func (t *terminal) activity() *activity {
+	if !t.interactive {
+		return nil
+	}
+	return &t.act
 }
 
 func newTerminal(stdin, stdout *os.File, stderr io.Writer) (*terminal, error) {
@@ -218,6 +228,7 @@ func (t *terminal) attach(sb *bwrap.Sandbox, end func(*Terminated)) error {
 		for {
 			n, rerr := master.Read(buf)
 			if n > 0 {
+				t.act.touch()
 				if _, werr := t.stdout.Write(buf[:n]); werr != nil {
 					end(terminalClosed)
 					return
@@ -233,6 +244,7 @@ func (t *terminal) attach(sb *bwrap.Sandbox, end func(*Terminated)) error {
 		for {
 			n, rerr := t.stdin.Read(buf)
 			if n > 0 {
+				t.act.touch()
 				if _, werr := master.Write(buf[:n]); werr != nil {
 					return // sandbox side gone
 				}
