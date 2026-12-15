@@ -359,3 +359,86 @@ func TestGetLatestKeepsLocalChanges(t *testing.T) {
 		t.Fatal("local change lost")
 	}
 }
+
+// Journey "Work in a separate area" (addendum §5.4): create a branch,
+// switch with unsaved changes (warned), and delete with safeguards.
+func TestJourneyBranches(t *testing.T) {
+	a, l := project(t)
+	ctx := context.Background()
+	other := shared(t, l)
+
+	m, err := a.NewBranch(ctx, "idea", "")
+	if err != nil || m.Branch != "idea" || m.Old != m.New {
+		t.Fatalf("new branch: %+v %v", m, err)
+	}
+	if _, err := a.NewBranch(ctx, "idea", ""); problemKind(t, err) != ProblemExists {
+		t.Fatalf("new branch twice: %v", err)
+	}
+	for _, bad := range []string{"-x", "a b", "x.lock", ""} {
+		if _, err := a.NewBranch(ctx, bad, ""); problemKind(t, err) != ProblemInput {
+			t.Fatalf("new branch %q: %v", bad, err)
+		}
+	}
+	commitFile(t, l.dir, "idea.txt", "idea\n", "Idea")
+
+	// Unsaved changes are listed before switching, and come along.
+	os.WriteFile(filepath.Join(l.dir, "notes.txt"), []byte("one\nmore\n"), 0o644)
+	p, err := a.PlanSwitch(ctx, "main")
+	if err != nil || len(p.Unsaved) != 1 || p.Unsaved[0].Path != "notes.txt" || p.FromGitHub {
+		t.Fatalf("plan switch: %+v %v", p, err)
+	}
+	if _, err := a.Switch(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(l.dir, "notes.txt")); string(b) != "one\nmore\n" {
+		t.Fatal("unsaved change lost")
+	}
+	if _, err := a.PlanSwitch(ctx, "main"); problemKind(t, err) != ProblemInput {
+		t.Fatalf("switch to the current branch: %v", err)
+	}
+	if _, err := a.PlanSwitch(ctx, "nowhere"); problemKind(t, err) != ProblemInput {
+		t.Fatalf("switch to nothing: %v", err)
+	}
+	// A change Git would overwrite stops the switch, and nothing changes.
+	git(t, l.dir, "checkout", "-q", "--", "notes.txt")
+	os.WriteFile(filepath.Join(l.dir, "idea.txt"), []byte("mine\n"), 0o644)
+	p, _ = a.PlanSwitch(ctx, "idea")
+	if _, err := a.Switch(ctx, p); problemKind(t, err) != ProblemLocalChanges {
+		t.Fatalf("switch over an untracked file: %v", err)
+	}
+	os.Remove(filepath.Join(l.dir, "idea.txt"))
+
+	// A branch on GitHub only is made here.
+	git(t, other, "checkout", "-q", "-b", "theirs")
+	commitFile(t, other, "t.txt", "t\n", "Theirs")
+	git(t, other, "push", "-q", "origin", "theirs")
+	if _, err := a.PlanGetLatest(ctx); err != nil { // fetches
+		t.Fatal(err)
+	}
+	if p, err = a.PlanSwitch(ctx, "theirs"); err != nil || !p.FromGitHub {
+		t.Fatalf("plan switch to theirs: %+v %v", p, err)
+	}
+	if _, err := a.Switch(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+
+	// Delete: not the current branch; unmerged work needs force and is kept.
+	if _, err := a.DeleteBranch(ctx, "theirs", false); problemKind(t, err) != ProblemCurrent {
+		t.Fatalf("delete current: %v", err)
+	}
+	p, _ = a.PlanSwitch(ctx, "main")
+	a.Switch(ctx, p)
+	_, err = a.DeleteBranch(ctx, "idea", false)
+	var pr *Problem
+	if !errors.As(err, &pr) || pr.Kind != ProblemUnmerged || !strings.Contains(pr.What, "1 checkpoint") {
+		t.Fatalf("delete unmerged: %v", err)
+	}
+	m, err = a.DeleteBranch(ctx, "idea", true)
+	if err != nil || m.Old == "" {
+		t.Fatalf("delete: %+v %v", m, err)
+	}
+	// It can be made a branch again from the kept checkpoint.
+	if m2, err := a.NewBranch(ctx, "idea-again", m.Old); err != nil || m2.New != m.Old {
+		t.Fatalf("bring back: %+v %v", m2, err)
+	}
+}

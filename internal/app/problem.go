@@ -25,6 +25,9 @@ const (
 	ProblemDiverged      = "diverged"       // both sides have new work: combine them
 	ProblemLocalChanges  = "local-changes"  // unsaved changes would be overwritten
 	ProblemSignIn        = "sign-in"        // GitHub sign-in did not complete
+	ProblemExists        = "exists"         // a branch with that name exists
+	ProblemCurrent       = "current-branch" // the current branch cannot be deleted
+	ProblemUnmerged      = "unmerged"       // the branch has work no other branch has
 )
 
 // Problem is a failure in plain language (addendum §9): what happened,
@@ -93,9 +96,17 @@ func (a *App) translate(req gitop.Request, err error) error {
 		case gitop.ErrDiverged:
 			return divergedProblem(req.Branch).with(err, ge.Detail)
 		case gitop.ErrLocalChanges:
-			p.Kind, p.What = ProblemLocalChanges, "Getting the latest would overwrite changes you have not saved."
+			p.Kind, p.What = ProblemLocalChanges, fmt.Sprintf("Git would have to overwrite changes you have not saved to %s.", describe(op))
 			p.Safe = "Nothing was changed, and your files are as they were."
-			p.Next = "Save a checkpoint of them first, then get the latest."
+			p.Next = "Save a checkpoint of them first, then try again."
+		case gitop.ErrExists:
+			p.Kind, p.What = ProblemExists, fmt.Sprintf("There is already a branch called %s.", req.Branch)
+			p.Next = "Switch to it, or choose another name."
+		case gitop.ErrCurrent:
+			p.Kind, p.What = ProblemCurrent, fmt.Sprintf("You are on %s, so it cannot be deleted.", req.Branch)
+			p.Next = "Switch to another branch first."
+		case gitop.ErrUnmerged:
+			return unmergedProblem(req.Branch, ge.Detail).with(err, "")
 		case gitop.ErrNoUpstream:
 			p.Kind, p.What = ProblemInput, "This branch is only on this computer, so there is nothing to get."
 			p.Next = "Upload it to share it."
@@ -152,6 +163,10 @@ func describe(op string) string {
 		return "upload"
 	case gitop.OpPull:
 		return "get the latest"
+	case gitop.OpSwitch:
+		return "switch branches"
+	case gitop.OpDeleteBranch:
+		return "delete the branch"
 	}
 	return "do that"
 }
