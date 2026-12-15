@@ -31,8 +31,13 @@ type fakeGitHub struct {
 	projects string
 	mu       sync.Mutex
 	private  map[string]bool
-	authSeen []string // Authorization header of each Git request
+	ids      map[string]int64 // repository numbers, as GitHub's API gives them
+	authSeen []string         // Authorization header of each Git request
 	polls    int
+	// repoAsked is the repository_id of the last token request ("" if none).
+	repoAsked string
+	// installed lists the repositories the app reaches for the user.
+	installed []string
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -40,7 +45,7 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	if err != nil {
 		t.Skip("git not installed")
 	}
-	f := &fakeGitHub{t: t, projects: t.TempDir(), private: map[string]bool{}}
+	f := &fakeGitHub{t: t, projects: t.TempDir(), private: map[string]bool{}, ids: map[string]int64{}}
 	backend := &cgi.Handler{Path: gitPath, Args: []string{"http-backend"},
 		Env: []string{"GIT_PROJECT_ROOT=" + f.projects, "GIT_HTTP_EXPORT_ALL=1"}}
 	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+fakeToken))
@@ -50,15 +55,21 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 			fmt.Fprintf(w, `{"device_code":"dc","user_code":"ABCD-1234","verification_uri":"%s/login/device","expires_in":900,"interval":5}`, f.srv.URL)
 			return
 		case "/login/oauth/access_token":
+			_ = r.ParseForm()
 			f.mu.Lock()
 			f.polls++
 			n := f.polls
+			f.repoAsked = r.PostForm.Get("repository_id")
 			f.mu.Unlock()
 			if n == 1 {
 				fmt.Fprint(w, `{"error":"authorization_pending"}`)
 				return
 			}
 			fmt.Fprintf(w, `{"access_token":"%s","token_type":"bearer","scope":"repo","expires_in":28800,"refresh_token":"ghr_refreshTOKENrefreshTOKEN0123"}`, fakeToken)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			f.api(w, r)
 			return
 		}
 		a := r.Header.Get("Authorization")
@@ -105,8 +116,54 @@ func (f *fakeGitHub) addRepo(full string, private bool) string {
 	f.git(bare, "config", "http.receivepack", "true")
 	f.mu.Lock()
 	f.private[full] = private
+	f.ids[full] = int64(1000 + len(f.ids))
+	f.installed = append(f.installed, full)
 	f.mu.Unlock()
 	return bare
+}
+
+// api serves the REST calls Gitbox makes under /api: a repository's
+// number (public repositories only, without a credential), and the
+// repositories the app reaches (with the fake token).
+func (f *fakeGitHub) api(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	path := strings.TrimPrefix(r.URL.Path, "/api")
+	if strings.HasPrefix(path, "/repos/") {
+		full := strings.TrimPrefix(path, "/repos/")
+		id, ok := f.ids[full]
+		if !ok || f.private[full] || r.Header.Get("Authorization") != "" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintf(w, `{"id":%d,"full_name":%q}`, id, full)
+		return
+	}
+	if r.Header.Get("Authorization") != "Bearer "+fakeToken {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	reach := f.installed
+	if f.repoAsked != "" {
+		reach = nil
+		for _, full := range f.installed {
+			if fmt.Sprint(f.ids[full]) == f.repoAsked {
+				reach = []string{full}
+			}
+		}
+	}
+	switch path {
+	case "/user/installations":
+		fmt.Fprint(w, `{"total_count":1,"installations":[{"id":1}]}`)
+	case "/user/installations/1/repositories":
+		var out []string
+		for _, full := range reach {
+			out = append(out, fmt.Sprintf(`{"id":%d,"full_name":%q}`, f.ids[full], full))
+		}
+		fmt.Fprintf(w, `{"total_count":%d,"repositories":[%s]}`, len(out), strings.Join(out, ","))
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 // flow is a device flow against the fake that does not really sleep.
@@ -117,7 +174,7 @@ func (f *fakeGitHub) flow(t *testing.T) *auth.Flow {
 	}
 	return &auth.Flow{
 		ClientID: "Iv1.fake", Scopes: []string{"repo"}, HTTP: hc,
-		Endpoints: auth.Endpoints{DeviceCode: f.srv.URL + "/login/device/code", AccessToken: f.srv.URL + "/login/oauth/access_token"},
+		Endpoints: auth.Endpoints{DeviceCode: f.srv.URL + "/login/device/code", AccessToken: f.srv.URL + "/login/oauth/access_token", API: f.srv.URL + "/api"},
 		Sleep:     func(context.Context, time.Duration) error { return nil },
 	}
 }

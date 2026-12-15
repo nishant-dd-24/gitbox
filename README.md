@@ -125,7 +125,12 @@ gitbox [options] [OWNER/REPO] [-- COMMAND [ARGS...]]
   `workspace_root`) and survive sessions; nothing else does.
 - **Sign-in.** Private repositories and push need a GitHub App or OAuth
   App client ID with device flow enabled, set as `auth.client_id`. Without
-  one, sessions can fetch public repositories only.
+  one, sessions can fetch public repositories only. A GitHub App with
+  `contents: write` and `metadata: read` and expiring user tokens is the
+  recommended kind: for a public repository Gitbox asks GitHub for a
+  credential that reaches that repository only, and for any repository it
+  asks GitHub afterwards what the credential reaches and tells you, with
+  the time it stops working.
 
 Configuration (`~/.config/gitbox/config.json`, optional; credentials are
 never accepted here):
@@ -155,7 +160,10 @@ it, can reach. It does not make an untrusted machine trustworthy. Read the
 - During a session, code in the sandbox can push to the session's
   repository through the broker (that is the point) and reach allowlisted
   hosts.
-- The token cannot be revoked remotely; it is wiped locally and expires.
+- The token cannot be revoked remotely; it is wiped locally, and a GitHub
+  App's token expires after 8 hours. An OAuth App's token reaches every
+  repository your account can reach and does not expire on its own;
+  Gitbox says so when you sign in that way.
 
 ## Roadmap
 

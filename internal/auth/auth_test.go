@@ -138,7 +138,7 @@ func TestDeviceFlowSuccess(t *testing.T) {
 	}
 	var got string
 	tok.Secret.Use(func(b []byte) error { got = string(b); return nil })
-	if got != fakeToken || tok.Expires.IsZero() || len(tok.Scopes) != 1 {
+	if got != fakeToken || tok.Expires.IsZero() || len(tok.Scopes) != 1 || tok.Kind != KindApp {
 		t.Fatalf("token %q %+v", got, tok)
 	}
 	if !strings.Contains(f.forms[0], "client_id=Iv1.test") || !strings.Contains(f.forms[0], "scope=repo") {
@@ -146,6 +146,30 @@ func TestDeviceFlowSuccess(t *testing.T) {
 	}
 	if !strings.Contains(f.forms[1], "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code") || !strings.Contains(f.forms[1], "device_code=dc-123") {
 		t.Errorf("token request %s", f.forms[1])
+	}
+	if strings.Contains(f.forms[1], "repository_id") {
+		t.Errorf("repository_id sent without one: %s", f.forms[1])
+	}
+}
+
+func TestDeviceFlowAsksForOneRepository(t *testing.T) {
+	f := newFake(t, `{"access_token":"gho_0123456789abcdefghijABCDEFGHIJ0123","token_type":"bearer","scope":"repo"}`)
+	fl, _ := f.flow(t)
+	fl.RepositoryID = 4242
+	c, err := fl.Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := fl.Wait(context.Background(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tok.Secret.Wipe()
+	if !strings.Contains(f.forms[1], "repository_id=4242") {
+		t.Errorf("token request %s", f.forms[1])
+	}
+	if tok.Kind != KindOAuth || !tok.Expires.IsZero() {
+		t.Errorf("token %+v", tok)
 	}
 }
 

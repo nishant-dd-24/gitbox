@@ -153,7 +153,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		_ = m.To(Authenticating, "skipped: default workspace has no repository")
 	} else {
 		_ = m.To(Authenticating, "")
-		if tok, err = signIn(ctx, p.Config, p.SignIn, p.Stderr, log); err != nil {
+		if tok, err = signIn(ctx, p.Config, p.SignIn, wid, p.Stderr, log); err != nil {
 			return -1, err
 		}
 		if tok != nil {
@@ -163,7 +163,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 				if !tok.Expires.IsZero() {
 					when = "at " + tok.Expires.Format(expiryClock)
 				}
-				fmt.Fprintf(p.Stderr, "gitbox: GitHub credential wiped from memory; remote revocation SKIPPED (not available to a public client, D-012); it stops working %s.\n", when)
+				fmt.Fprintf(p.Stderr, "gitbox: GitHub credential wiped from memory; remote revocation SKIPPED (not available to a public client, D-012); it stops working %s%s.\n", when, revokeAdvice(tok.Kind))
 				return skip("not available to a public client (D-012)")
 			})
 		}

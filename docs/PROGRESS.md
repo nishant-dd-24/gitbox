@@ -124,6 +124,8 @@ Also verified in CI on rootless Podman: the whole session conformance suite pass
 
 Push policy (D-039): the broker reads each push's commands before forwarding and refuses deletions, tag changes, `refs/gitbox/` and other namespaces, and updates whose old value is stale, answering git itself so the push fails with a reason. One-use grants exist as an API; the screen that issues them comes with the UI phases. Verified with unit tests, fuzzing of both parsers (about 3.6 million inputs, no failure) and real git through the fake GitHub (allowed branch push and new tag; refused tag move, deletion, notes ref and `refs/gitbox/`, nothing reaching the fake repository). NOT enforced: a force push of a branch (non-fast-forward) still goes through; the test documents it.
 
+GitHub App sign-in (D-040): a public repository's number is read before sign-in and the credential is asked for that repository only; after sign-in Gitbox asks GitHub what a GitHub App credential reaches and says so, with the time it stops working, and cleanup names where to withdraw the app's access. Verified against the fake GitHub (repository number sent for a public repository, not for a private one; the message names two repositories when the App is installed on two) and with unit tests of every lookup and check answer. UNVERIFIED against real GitHub until a GitHub App is registered (D-011). The OAuth App path is kept until Nishant confirms its removal; it is named as account-wide when used.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

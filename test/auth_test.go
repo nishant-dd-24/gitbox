@@ -4,6 +4,7 @@ package test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,10 @@ echo done
 	gh.mu.Lock()
 	gh.private["octo/secret"] = true
 	gh.mu.Unlock()
+	// The app is installed on a second repository, and the private
+	// repository's number cannot be read before sign-in: the user must be
+	// told that the credential reaches both (D-040).
+	gh.addRepo("octo/extra", false)
 	bare := filepath.Join(gh.projects, "octo/secret.git")
 	p.SignIn = gh.flow(t)
 	code, err := session.Run(context.Background(), p)
@@ -71,13 +76,18 @@ echo done
 		t.Fatal("credential in output or log")
 	}
 	for _, want := range []string{"Sign in to GitHub on your phone", "ABCD-1234", "signed in to GitHub",
-		"remote revocation SKIPPED", "cleanup: wipe GitHub credential: done", "cleanup: revoke GitHub credential: SKIPPED"} {
+		"remote revocation SKIPPED", "cleanup: wipe GitHub credential: done", "cleanup: revoke GitHub credential: SKIPPED",
+		"It reaches 2 repositories where the app is installed, not only octo/secret: GitHub does not show this repository before sign-in",
+		"It stops working at ", "https://github.com/settings/apps/authorizations"} {
 		if !strings.Contains(msgs.String(), want) {
 			t.Errorf("missing %q in messages:\n%s", want, msgs)
 		}
 	}
 	if got := gh.git(bare, "log", "-1", "--format=%s", "main"); got != "change" {
 		t.Errorf("push did not reach the fake GitHub: head is %q", got)
+	}
+	if gh.repoAsked != "" {
+		t.Errorf("repository_id %q sent for a repository whose number is not visible", gh.repoAsked)
 	}
 }
 
@@ -162,5 +172,13 @@ try force git push -f origin feature
 	}
 	if !strings.Contains(msgs.String(), "git broker: refused push refs/heads/feature") {
 		t.Errorf("refusal not logged:\n%s", msgs)
+	}
+	// A public repository's number is read before sign-in and the
+	// credential is asked for that repository only (D-040).
+	if want := fmt.Sprint(gh.ids["octo/policy"]); gh.repoAsked != want {
+		t.Errorf("repository_id %q, want %s", gh.repoAsked, want)
+	}
+	if !strings.Contains(msgs.String(), "It reaches octo/policy only.") {
+		t.Errorf("credential reach not reported:\n%s", msgs)
 	}
 }

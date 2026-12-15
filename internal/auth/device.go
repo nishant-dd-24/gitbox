@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,12 +21,16 @@ import (
 type Endpoints struct {
 	DeviceCode  string
 	AccessToken string
+	// API is GitHub's REST API root, used to look up the repository's
+	// number before sign-in and what the credential reaches after it.
+	API string
 }
 
 // GitHub is the production endpoint set.
 var GitHub = Endpoints{
 	DeviceCode:  "https://github.com/login/device/code",
 	AccessToken: "https://github.com/login/oauth/access_token",
+	API:         "https://api.github.com",
 }
 
 // Errors the caller can tell apart.
@@ -37,9 +42,12 @@ var (
 
 // Flow runs one device authorization.
 type Flow struct {
-	ClientID  string
-	Scopes    []string
-	Endpoints Endpoints
+	ClientID string
+	Scopes   []string
+	// RepositoryID, when not zero, is sent with the token request so a
+	// GitHub App's credential reaches that repository only (D-040).
+	RepositoryID int64
+	Endpoints    Endpoints
 	// HTTP must not follow redirects; NewHTTPClient builds a suitable one.
 	HTTP *http.Client
 	// Sleep waits between polls; tests replace it.
@@ -60,8 +68,28 @@ type Code struct {
 type Token struct {
 	Secret  *Secret
 	Type    string
+	Kind    Kind
 	Scopes  []string
 	Expires time.Time // zero when the token does not expire
+}
+
+// Kind says what kind of app issued a token, read from its prefix.
+type Kind string
+
+const (
+	KindApp     Kind = "github-app" // ghu_: GitHub App user token
+	KindOAuth   Kind = "oauth-app"  // gho_: OAuth App token
+	KindUnknown Kind = "unknown"
+)
+
+func kindOf(tok []byte) Kind {
+	switch {
+	case bytes.HasPrefix(tok, []byte("ghu_")):
+		return KindApp
+	case bytes.HasPrefix(tok, []byte("gho_")):
+		return KindOAuth
+	}
+	return KindUnknown
 }
 
 var (
@@ -241,6 +269,9 @@ func (f *Flow) Wait(ctx context.Context, c *Code) (*Token, error) {
 		"device_code": {c.deviceCode},
 		"grant_type":  {"urn:ietf:params:oauth:grant-type:device_code"},
 	}
+	if f.RepositoryID > 0 {
+		form.Set("repository_id", strconv.FormatInt(f.RepositoryID, 10))
+	}
 	for {
 		if !f.now().Add(interval).Before(c.Expires) {
 			return nil, ErrExpired
@@ -311,7 +342,7 @@ func parseTokenResponse(status int, body []byte, interval time.Duration) (*Token
 	if err != nil {
 		return nil, 0, err
 	}
-	t := &Token{Secret: sec, Type: "bearer"}
+	t := &Token{Secret: sec, Type: "bearer", Kind: kindOf(raw[1 : len(raw)-1])}
 	if r.Scope != "" {
 		t.Scopes = strings.Split(r.Scope, ",")
 	}
