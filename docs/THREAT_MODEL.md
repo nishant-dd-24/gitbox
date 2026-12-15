@@ -86,7 +86,7 @@ Verification inspects actual state, never the requested configuration:
 
 - **Kernel**: a kernel bug in namespaces, cgroups or any reachable syscall breaks B1. v0.1 has no seccomp filter beyond bwrap's TIOCSTI/TIOCLINUX protection; a syscall denylist is planned (DESIGN §9).
 - **Root / admin**: can read supervisor memory, attach debuggers, read workspaces. Out of scope.
-- **Swap / hibernation / crash dumps**: the token lives in heap memory; the kernel may write it to swap or a hibernation image. `PR_SET_DUMPABLE=0` blocks core dumps of the supervisor only. Gitbox does not call `mlock` in v0.1.
+- **Swap / hibernation / crash dumps**: the token lives in its own `mlock`ed mapping excluded from core dumps (D-033), and the supervisor is non-dumpable. Copies outside Gitbox's control remain in the Go heap and TLS buffers while requests are made (the `Authorization` header string built per broker request); the kernel may write those to swap or a hibernation image. If `RLIMIT_MEMLOCK` prevents locking, the mapping itself is swappable; this is logged.
 - **SSD remanence / backups**: workspace data is ordinary files; no secure deletion.
 - **Host keyloggers, screen capture**: the device code and terminal I/O pass through the host.
 - **Allowed egress is an exfiltration path**: anything reachable through the allowlist (a package registry, GitHub via the broker for that repo) can receive data the sandbox can read, i.e. the workspace.

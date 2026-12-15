@@ -15,9 +15,12 @@ import (
 	"os"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
+	"github.com/nishant-dd-24/gitbox/internal/broker"
 	"github.com/nishant-dd-24/gitbox/internal/cgroup"
 	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/gitprep"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxfs"
@@ -53,6 +56,11 @@ type Params struct {
 	// the system resolver. Only tests set it, to name hosts that resolve
 	// to forbidden addresses.
 	EgressResolve func(ctx context.Context, host string) ([]netip.Addr, error)
+	// SignIn replaces the device flow built from the configuration, and
+	// GitHubURL the broker's upstream (default https://github.com). Only
+	// tests set them, to use a fake GitHub.
+	SignIn    *auth.Flow
+	GitHubURL string
 }
 
 // ErrCleanup reports that the session ended but cleanup was incomplete.
@@ -108,8 +116,31 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	if err != nil {
 		return -1, err
 	}
-	// No GitHub authentication in this build (Phase 5).
-	_ = m.To(Authenticating, "skipped: not implemented in this build")
+	// The supervisor will hold a credential: keep other processes of this
+	// user from reading its memory or dumping it (DESIGN §10).
+	if err := setNonDumpable(); err != nil {
+		return -1, err
+	}
+	var tok *auth.Token
+	if wid.IsDefault() {
+		_ = m.To(Authenticating, "skipped: default workspace has no repository")
+	} else {
+		_ = m.To(Authenticating, "")
+		if tok, err = signIn(ctx, p.Config, p.SignIn, p.Stderr, log); err != nil {
+			return -1, err
+		}
+		if tok != nil {
+			cleanup.add("wipe GitHub credential", func() error { return wipeToken(tok) })
+			cleanup.add("revoke GitHub credential", func() error {
+				when := "when it expires"
+				if !tok.Expires.IsZero() {
+					when = "at " + tok.Expires.Format(expiryClock)
+				}
+				fmt.Fprintf(p.Stderr, "gitbox: GitHub credential wiped from memory; remote revocation SKIPPED (not available to a public client, D-012); it stops working %s.\n", when)
+				return skip("not available to a public client (D-012)")
+			})
+		}
+	}
 	_ = m.To(Preparing, "")
 	release, err := mgr.Lock(wid)
 	if err != nil {
@@ -151,6 +182,24 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, fmt.Errorf("egress proxy: %w", err)
 	}
 	cleanup.add("close egress proxy", proxy.Close)
+	sockets := map[string]string{egressInside: rt.Join(egressSocket)}
+	forward := []string{egressPort + "=" + egressInside}
+	env := map[string]string{}
+	for k, v := range proxyEnv {
+		env[k] = v
+	}
+	var gitBroker *broker.Broker
+	if !wid.IsDefault() {
+		if gitBroker, err = startBroker(wid, tok, p.GitHubURL, rt.Join(gitSocket), p.Config, log); err != nil {
+			return -1, fmt.Errorf("git broker: %w", err)
+		}
+		cleanup.add("stop git broker", gitBroker.Close)
+		sockets[gitInside] = rt.Join(gitSocket)
+		forward = append(forward, gitPort+"="+gitInside)
+		for k, v := range gitEnv {
+			env[k] = v
+		}
+	}
 
 	shell := sandboxfs.ShellFor("/usr")
 	etc, err := sandboxfs.WriteEtc(rt.Join("etc"), os.Getuid(), os.Getgid(), shell)
@@ -160,6 +209,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	cmd := p.Command
 	if len(cmd) == 0 {
 		cmd = []string{shell}
+	}
+	if !wid.IsDefault() {
+		cmd = gitprep.Args(bwrap.InsideBinary, remoteURL(wid), cmd)
 	}
 	term, err := newTerminal(p.Stdin, p.Stdout, p.Stderr)
 	if err != nil {
@@ -176,13 +228,13 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		Etc:        etc,
 		ExtraRO:    p.Config.Toolchain.ExtraROPaths,
 		TmpfsBytes: int64(lim.TmpfsMiB) << 20,
-		Env:        bwrap.SandboxEnv(id, shell, os.Getenv("TERM"), proxyEnv),
-		Sockets:    map[string]string{egressInside: rt.Join(egressSocket)},
+		Env:        bwrap.SandboxEnv(id, shell, os.Getenv("TERM"), env),
+		Sockets:    sockets,
 		Command:    cmd,
 	}
 	sc := bwrap.StartConfig{
 		Bwrap: p.Bwrap, Spec: spec, NoFile: uint64(lim.OpenFiles),
-		Forward: []string{egressPort + "=" + egressInside},
+		Forward: forward,
 	}
 	if cg != nil {
 		sc.Cgroup = cg.Dir()
@@ -211,6 +263,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	// Runs first in cleanup (DESIGN §7 step 1); the later step above is
 	// a no-op by then.
 	cleanup.add("stop accepting egress connections", proxy.Close)
+	if gitBroker != nil {
+		cleanup.add("stop accepting git broker connections", gitBroker.Close)
+	}
 	_ = m.To(Verifying, "")
 	findings, err := sb.Verify()
 	if ierr := interrupted(ctx); ierr != nil {
@@ -296,13 +351,27 @@ type step struct {
 	fn   func() error
 }
 
+// skipped marks a cleanup step that could not apply; it is reported as
+// SKIPPED, never as done, and does not fail the cleanup.
+type skipped struct{ reason string }
+
+func (s skipped) Error() string { return "skipped: " + s.reason }
+
+func skip(reason string) error { return skipped{reason} }
+
 func (s *steps) add(name string, fn func() error) { s.list = append(s.list, step{name, fn}) }
 
 func (s *steps) run() error {
 	var errs []error
 	for i := len(s.list) - 1; i >= 0; i-- {
 		st := s.list[i]
-		if err := st.fn(); err != nil {
+		err := st.fn()
+		var sk skipped
+		if errors.As(err, &sk) {
+			s.log.Infof("cleanup: %s: SKIPPED (%s)", st.name, sk.reason)
+			continue
+		}
+		if err != nil {
 			s.log.Errorf("cleanup: %s: %v", st.name, err)
 			errs = append(errs, fmt.Errorf("%s: %w", st.name, err))
 		} else {

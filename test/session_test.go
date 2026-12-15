@@ -18,6 +18,13 @@ import (
 )
 
 func sessionParams(t *testing.T, repo string, cmd ...string) (session.Params, *bytes.Buffer, string) {
+	p, msgs, out, _ := sessionParamsGH(t, repo, cmd...)
+	return p, msgs, out
+}
+
+// sessionParamsGH also returns the fake GitHub that serves repo (a public
+// repository with one commit), or nil for the default workspace.
+func sessionParamsGH(t *testing.T, repo string, cmd ...string) (session.Params, *bytes.Buffer, string, *fakeGitHub) {
 	e := setup(t)
 	base, _, err := runtimedir.Base()
 	if err != nil {
@@ -34,11 +41,18 @@ func sessionParams(t *testing.T, repo string, cmd ...string) (session.Params, *b
 	devnull, _ := os.Open(os.DevNull)
 	t.Cleanup(func() { devnull.Close() })
 	msgs := &bytes.Buffer{}
-	return session.Params{
+	p := session.Params{
 		Bwrap: setupBwrap(t), Self: e.self, Config: cfg, Repo: repo, Command: cmd,
 		RuntimeBase: base, Stdin: devnull, Stdout: out, Stderr: msgs,
 		Log: logx.New(msgs, logx.LevelDebug),
-	}, msgs, out.Name()
+	}
+	var gh *fakeGitHub
+	if repo != "" {
+		gh = newFakeGitHub(t)
+		gh.addRepo(repo, false)
+		p.GitHubURL = gh.srv.URL
+	}
+	return p, msgs, out.Name(), gh
 }
 
 func TestSessionLifecycle(t *testing.T) {

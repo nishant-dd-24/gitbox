@@ -44,6 +44,7 @@ func runChildSupervisor() int {
 		Bwrap: os.Getenv("GBT_BWRAP"), Self: os.Getenv("GBT_SELF"), Config: cfg, Repo: "octo/crash",
 		Command: []string{"/bin/sh", "-c", os.Getenv("GBT_SCRIPT")}, RuntimeBase: os.Getenv("GBT_BASE"),
 		Stdin: devnull, Stdout: out, Stderr: io.Discard, Log: logx.New(io.Discard, logx.LevelError),
+		GitHubURL: os.Getenv("GBT_GITHUB"),
 	})
 	if err != nil {
 		return 98
@@ -66,11 +67,13 @@ func TestSupervisorSIGKILLTakesSandboxDown(t *testing.T) {
 	mark := strconv.Itoa(os.Getpid())
 	script := fmt.Sprintf("sleep 3007.%s & setsid sleep 3008.%s & echo ready; sleep 3009.%s", mark, mark, mark)
 	before, _ := runtimedir.List(base)
+	gh := newFakeGitHub(t)
+	gh.addRepo("octo/crash", false)
 
 	sup := exec.Command(os.Args[0])
 	sup.Env = append(os.Environ(), "GBT_SUPERVISOR=1", "GBT_ROOT="+root, "GBT_OUT="+outPath,
 		"GBT_BWRAP="+setupBwrap(t), "GBT_SELF="+e.self, "GBT_BASE="+base,
-		"GBT_SCRIPT="+script)
+		"GBT_SCRIPT="+script, "GBT_GITHUB="+gh.srv.URL)
 	if err := sup.Start(); err != nil {
 		t.Fatal(err)
 	}
