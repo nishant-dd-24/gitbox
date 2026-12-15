@@ -851,7 +851,11 @@ func (g *gitRunner) merge(rev string, id *Identity) (*Combined, *Error) {
 	if c.Old == "" || theirs == "" {
 		return nil, &Error{Kind: ErrBadRevision}
 	}
-	args := append(g.identity(id), "-c", "submodule.recurse=false", "merge", "--quiet", "--no-edit", "--no-stat", "--no-verify-signatures", theirs)
+	args := append(g.identity(id), "-c", "submodule.recurse=false", "merge", "--quiet", "--no-edit", "--no-stat", "--no-verify-signatures")
+	if msg := g.mergeMessage(rev, theirs, c.Branch); msg != "" {
+		args = append(args, "-m", msg)
+	}
+	args = append(args, theirs)
 	if _, merr := g.run(MaxDetailBytes, args...); merr != nil {
 		conflicts, err := g.conflicts()
 		if err != nil {
@@ -876,6 +880,22 @@ func (g *gitRunner) merge(rev string, id *Identity) (*Combined, *Error) {
 		return nil, err
 	}
 	return c, nil
+}
+
+// mergeMessage is Git's usual message for combining the branch rev,
+// which git cannot write itself because the helper merges by id (so a
+// rev is never read as an option). "" for anything that is not a branch:
+// git then names the commit.
+func (g *gitRunner) mergeMessage(rev, id, into string) string {
+	if !ValidRefName(rev) {
+		return ""
+	}
+	for _, k := range []struct{ prefix, kind string }{{"refs/heads/", "branch"}, {"refs/remotes/", "remote-tracking branch"}} {
+		if got, err := g.revID(k.prefix + rev); err == nil && got == id {
+			return fmt.Sprintf("Merge %s '%s' into %s", k.kind, rev, into)
+		}
+	}
+	return ""
 }
 
 // stages returns the index entries of a conflicted path by stage (1 base,

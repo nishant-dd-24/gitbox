@@ -653,6 +653,15 @@ func TestMergeAndResolve(t *testing.T) {
 	if parents := git(t, dir, "log", "-1", "--format=%P"); len(strings.Fields(parents)) != 2 {
 		t.Fatalf("not a merge commit: %s", parents)
 	}
+	if msg := git(t, dir, "log", "-1", "--format=%s"); msg != "Merge branch 'idea' into main" {
+		t.Fatalf("message: %q", msg)
+	}
+	git(t, dir, "reset", "-q", "--hard", main2)
+	idea := git(t, dir, "rev-parse", "idea")
+	do(t, dir, Request{Op: OpMerge, Rev: idea, Identity: &Identity{Name: "Ada", Email: "ada@example.com"}})
+	if msg := git(t, dir, "log", "-1", "--format=%s"); msg != "Merge commit '"+idea+"'" {
+		t.Fatalf("message by id: %q", msg)
+	}
 
 	// A conflicting one stops, lists the files and reports the state.
 	git(t, dir, "reset", "-q", "--hard", main2)
