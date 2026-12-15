@@ -49,7 +49,14 @@ const (
 	OpFetch = "fetch" // update the remote-tracking branches
 	OpPush  = "push"  // upload a branch, never forced
 	OpPull  = "pull"  // get latest: fetch, then fast-forward only
+	// Branches (PLAN 13.5).
+	OpSwitch       = "switch"        // switch to a branch, or create one and switch
+	OpDeleteBranch = "delete-branch" // delete a local branch, keeping its commits
 )
+
+// KeptRef is where a deleted branch's last commit is kept, so deleting a
+// branch never loses work (D-055).
+func KeptRef(branch, id string) string { return "refs/gitbox/deleted/" + branch + "/" + id }
 
 var remoteRE = regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]{1,5}/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\.git$`)
 
@@ -64,7 +71,9 @@ func Network(op string) bool { return op == OpFetch || op == OpPush || op == OpP
 const MaxMessageBytes = 16 << 10
 
 // Writes says whether op changes the workspace or the repository.
-func Writes(op string) bool { return op == OpCommit || Network(op) }
+func Writes(op string) bool {
+	return op == OpCommit || op == OpSwitch || op == OpDeleteBranch || Network(op)
+}
 
 // Request is one operation.
 type Request struct {
@@ -75,8 +84,12 @@ type Request struct {
 	Rev   string `json:"rev,omitempty"`
 	Since string `json:"since,omitempty"`
 	Limit int    `json:"limit,omitempty"`
-	// Push, pull: the local branch.
+	// Push, pull, switch, delete-branch: the local branch.
 	Branch string `json:"branch,omitempty"`
+	// Switch: create the branch, at Rev or HEAD.
+	Create bool `json:"create,omitempty"`
+	// Delete-branch: delete even with commits no other branch has.
+	Force bool `json:"force,omitempty"`
 	// Diff: the staged changes instead of the working tree's, or the
 	// working tree against Rev, and the paths to limit it to (none is all).
 	Staged bool     `json:"staged,omitempty"`
@@ -125,6 +138,9 @@ const (
 	ErrDiverged      = "diverged"        // both sides have new work: combine them
 	ErrLocalChanges  = "local_changes"   // local changes would be overwritten
 	ErrNoUpstream    = "no_upstream"     // the branch is not on GitHub
+	ErrExists        = "exists"          // a branch with that name exists
+	ErrCurrent       = "current_branch"  // the current branch cannot be deleted
+	ErrUnmerged      = "unmerged"        // only this branch has some commits; Detail is how many
 )
 
 // Error is a failed operation.
@@ -312,10 +328,20 @@ func (r *Request) Check() error {
 	if r.Since != "" && (r.Op != OpLog || !ValidRev(r.Since)) {
 		return errors.New("since is a revision, for log")
 	}
-	if r.Branch != "" && r.Op != OpPush && r.Op != OpPull {
-		return errors.New("branch is for push and pull")
+	if r.Branch != "" && r.Op != OpPush && r.Op != OpPull && r.Op != OpSwitch && r.Op != OpDeleteBranch {
+		return errors.New("branch is for push, pull, switch and delete-branch")
+	}
+	if r.Create && r.Op != OpSwitch || r.Force && r.Op != OpDeleteBranch {
+		return errors.New("create is for switch, force for delete-branch")
 	}
 	switch r.Op {
+	case OpSwitch, OpDeleteBranch:
+		if !ValidRefName(r.Branch) || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" || r.Identity != nil {
+			return fmt.Errorf("%s takes a branch", r.Op)
+		}
+		if r.Rev != "" && (!r.Create || !ValidRev(r.Rev)) {
+			return errors.New("a start revision is only for creating a branch")
+		}
 	case OpPush, OpPull:
 		if !ValidRefName(r.Branch) || r.Rev != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" || r.Identity != nil {
 			return fmt.Errorf("%s takes a branch", r.Op)
@@ -424,7 +450,8 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		}
 		switch r.Error.Kind {
 		case ErrNotRepository, ErrNoGit, ErrBadRequest, ErrBadRevision, ErrGitFailed, ErrTooLarge,
-			ErrNoIdentity, ErrNothingToSave, ErrConflict, ErrRejected, ErrDiverged, ErrLocalChanges, ErrNoUpstream:
+			ErrNoIdentity, ErrNothingToSave, ErrConflict, ErrRejected, ErrDiverged, ErrLocalChanges, ErrNoUpstream,
+			ErrExists, ErrCurrent, ErrUnmerged:
 		default:
 			return nil, bad("unknown error kind")
 		}
@@ -444,10 +471,16 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		err = checkLog(r.Log, req.Limit)
 	case OpBranches, OpFetch:
 		err = checkBranches(r.Branches)
-	case OpPush, OpPull:
+	case OpPush, OpPull, OpSwitch:
 		m := r.Moved
 		if m == nil || m.Branch != req.Branch || !ValidID(m.New) || (m.Old != "" && !ValidID(m.Old)) {
 			err = errors.New("bad moved branch")
+		}
+	case OpDeleteBranch:
+		// The branch is gone: New is empty and Old is the kept commit.
+		m := r.Moved
+		if m == nil || m.Branch != req.Branch || m.New != "" || !ValidID(m.Old) {
+			err = errors.New("bad deleted branch")
 		}
 	case OpDiff:
 		err = checkDiff(r.Diff)

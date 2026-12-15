@@ -524,3 +524,110 @@ func TestNetworkRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchAndDeleteBranch(t *testing.T) {
+	dir, remote := repo(t)
+	head := git(t, dir, "rev-parse", "HEAD")
+	first := git(t, dir, "rev-parse", "HEAD~1")
+
+	// Create at an older checkpoint, carrying an unsaved change along.
+	write(t, dir, "notes.txt", "unsaved\n")
+	r, err := do(t, dir, Request{Op: OpSwitch, Branch: "idea", Create: true, Rev: "HEAD~1"})
+	if err != nil || *r.Moved != (Moved{Branch: "idea", Old: head, New: first}) {
+		t.Fatalf("create: %+v %v", r, err)
+	}
+	if got := git(t, dir, "symbolic-ref", "--short", "HEAD"); got != "idea" {
+		t.Fatalf("on %s", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "notes.txt")); string(b) != "unsaved\n" {
+		t.Fatal("unsaved change lost")
+	}
+	if _, err := do(t, dir, Request{Op: OpSwitch, Branch: "idea", Create: true}); !isKind(err, ErrExists) {
+		t.Fatalf("create twice: %v", err)
+	}
+	if _, err := do(t, dir, Request{Op: OpSwitch, Branch: "nope"}); !isKind(err, ErrBadRevision) {
+		t.Fatalf("switch to nothing: %v", err)
+	}
+
+	// A change git would overwrite stops the switch.
+	write(t, dir, "a.txt", "edited on idea\n")
+	if _, err := do(t, dir, Request{Op: OpSwitch, Branch: "main"}); !isKind(err, ErrLocalChanges) {
+		t.Fatalf("switch over a change: %v", err)
+	}
+	if got := git(t, dir, "symbolic-ref", "--short", "HEAD"); got != "idea" {
+		t.Fatal("switched anyway")
+	}
+	git(t, dir, "checkout", "-q", "--", "a.txt")
+	if r, err = do(t, dir, Request{Op: OpSwitch, Branch: "main"}); err != nil || r.Moved.New != head {
+		t.Fatalf("switch back: %+v %v", r, err)
+	}
+
+	// A branch only on GitHub (as last fetched) becomes a tracking branch.
+	other := clone(t, remote)
+	git(t, other, "checkout", "-q", "-b", "theirs")
+	write(t, other, "t.txt", "t\n")
+	git(t, other, "add", "t.txt")
+	git(t, other, "commit", "-q", "-m", "theirs")
+	git(t, other, "push", "-q", "origin", "theirs")
+	if _, err := doAt(t, dir, remote, Request{Op: OpFetch}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = do(t, dir, Request{Op: OpSwitch, Branch: "theirs"}); err != nil || r.Moved.New != git(t, other, "rev-parse", "HEAD") {
+		t.Fatalf("switch to theirs: %+v %v", r, err)
+	}
+	if got := git(t, dir, "config", "--get", "branch.theirs.merge"); got != "refs/heads/theirs" {
+		t.Fatalf("theirs tracks %q", got)
+	}
+	git(t, dir, "checkout", "-q", "main")
+
+	// Delete: never the current branch; work only on the branch needs force
+	// and is kept.
+	if _, err := do(t, dir, Request{Op: OpDeleteBranch, Branch: "main"}); !isKind(err, ErrCurrent) {
+		t.Fatalf("delete current: %v", err)
+	}
+	git(t, dir, "checkout", "-q", "idea")
+	write(t, dir, "i.txt", "idea\n")
+	git(t, dir, "add", "i.txt")
+	git(t, dir, "commit", "-q", "-m", "idea work")
+	idea := git(t, dir, "rev-parse", "HEAD")
+	git(t, dir, "checkout", "-q", "main")
+	_, err = do(t, dir, Request{Op: OpDeleteBranch, Branch: "idea"})
+	var e *Error
+	if !errors.As(err, &e) || e.Kind != ErrUnmerged || e.Detail != "1" {
+		t.Fatalf("delete unmerged: %v", err)
+	}
+	if r, err = do(t, dir, Request{Op: OpDeleteBranch, Branch: "idea", Force: true}); err != nil || r.Moved.Old != idea || r.Moved.New != "" {
+		t.Fatalf("delete with force: %+v %v", r, err)
+	}
+	if got := git(t, dir, "rev-parse", KeptRef("idea", idea)); got != idea {
+		t.Fatal("deleted work not kept")
+	}
+	if out := git(t, dir, "branch", "--list", "idea"); out != "" {
+		t.Fatal("not deleted")
+	}
+	// theirs is on GitHub too, so no force is needed; its settings go.
+	if _, err := do(t, dir, Request{Op: OpDeleteBranch, Branch: "theirs"}); err != nil {
+		t.Fatal(err)
+	}
+	if c := exec.Command("git", "-C", dir, "config", "--get", "branch.theirs.merge"); c.Run() == nil {
+		t.Fatal("settings left behind")
+	}
+	if got := git(t, remote, "rev-parse", "theirs"); got == "" {
+		t.Fatal("GitHub's copy touched")
+	}
+	if _, err := do(t, dir, Request{Op: OpDeleteBranch, Branch: "gone"}); !isKind(err, ErrBadRevision) {
+		t.Fatalf("delete missing: %v", err)
+	}
+	for _, r := range []Request{
+		{Op: OpSwitch, Branch: "x", Rev: "HEAD"},
+		{Op: OpSwitch, Branch: "x", Force: true},
+		{Op: OpDeleteBranch, Branch: "x", Create: true},
+		{Op: OpDeleteBranch, Branch: "-x"},
+		{Op: OpStatus, Create: true},
+	} {
+		r.Version = Version
+		if r.Check() == nil {
+			t.Errorf("%+v accepted", r)
+		}
+	}
+}

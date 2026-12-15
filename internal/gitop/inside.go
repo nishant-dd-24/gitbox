@@ -86,6 +86,10 @@ func Run(dir, remote string, in io.Reader) *Result {
 		r.Moved, oerr = g.push(remote, req.Branch)
 	case OpPull:
 		r.Moved, oerr = g.pull(remote, req.Branch)
+	case OpSwitch:
+		r.Moved, oerr = g.switchTo(req.Branch, req.Rev, req.Create)
+	case OpDeleteBranch:
+		r.Moved, oerr = g.deleteBranch(req.Branch, req.Force)
 	}
 	if oerr != nil {
 		return &Result{Version: Version, Error: oerr}
@@ -583,17 +587,26 @@ func (g *gitRunner) push(remote, branch string) (*Moved, *Error) {
 		return nil, err
 	}
 	// A first upload sets where the branch is tracked, as push -u would.
-	if _, err := g.run(4096, "config", "--get", "branch."+branch+".merge"); err != nil {
-		if _, err := g.run(4096, "remote", "get-url", "origin"); err == nil {
-			if _, err := g.run(4096, "config", "branch."+branch+".remote", "origin"); err != nil {
-				return nil, err
-			}
-			if _, err := g.run(4096, "config", "branch."+branch+".merge", local); err != nil {
-				return nil, err
-			}
-		}
+	if err := g.track(branch); err != nil {
+		return nil, err
 	}
 	return m, nil
+}
+
+// track makes branch track the same name on origin, unless it tracks
+// something already or there is no origin.
+func (g *gitRunner) track(branch string) *Error {
+	if _, err := g.run(4096, "config", "--get", "branch."+branch+".merge"); err == nil {
+		return nil
+	}
+	if _, err := g.run(4096, "remote", "get-url", "origin"); err != nil {
+		return nil
+	}
+	if _, err := g.run(4096, "config", "branch."+branch+".remote", "origin"); err != nil {
+		return err
+	}
+	_, err := g.run(4096, "config", "branch."+branch+".merge", "refs/heads/"+branch)
+	return err
 }
 
 // pushLine finds ref's line in git push --porcelain output:
@@ -658,4 +671,119 @@ func (g *gitRunner) pull(remote, branch string) (*Moved, *Error) {
 func (g *gitRunner) ancestor(a, b string) bool {
 	_, err := g.run(4096, "merge-base", "--is-ancestor", a, b)
 	return err == nil
+}
+
+// conflicted says whether the index has unresolved conflicts.
+func (g *gitRunner) conflicted() (bool, *Error) {
+	out, err := g.run(MaxResultBytes/4, "diff", "--name-only", "-z", "--diff-filter=U")
+	if err != nil {
+		return false, err
+	}
+	return len(out) > 0, nil
+}
+
+// switchTo switches to branch: a local one, or GitHub's copy as last
+// fetched, made local; with create, a new one at start (HEAD when "").
+// Unsaved changes come along unless git would overwrite them, when it
+// refuses with ErrLocalChanges and nothing changes. Submodules are not
+// touched.
+func (g *gitRunner) switchTo(branch, start string, create bool) (*Moved, *Error) {
+	if c, err := g.conflicted(); err != nil {
+		return nil, err
+	} else if c {
+		return nil, &Error{Kind: ErrConflict}
+	}
+	old, err := g.revID("HEAD")
+	if err != nil {
+		return nil, err
+	}
+	local := "refs/heads/" + branch
+	have, err := g.revID(local)
+	if err != nil {
+		return nil, err
+	}
+	// checkout rather than switch, which needs git 2.23 (D-049 only warns
+	// about old versions); "--" keeps a branch name from being a path.
+	args := []string{"checkout", "--quiet", "--no-recurse-submodules"}
+	from := ""
+	switch {
+	case create:
+		if have != "" {
+			return nil, &Error{Kind: ErrExists}
+		}
+		if start == "" {
+			start = "HEAD"
+		}
+		if from, err = g.revID(start); err != nil {
+			return nil, err
+		} else if from == "" {
+			return nil, &Error{Kind: ErrBadRevision}
+		}
+		args = append(args, "--no-track", "-b", branch, from, "--")
+	case have != "":
+		args = append(args, branch, "--")
+	default:
+		if from, err = g.revID("refs/remotes/origin/" + branch); err != nil {
+			return nil, err
+		} else if from == "" {
+			return nil, &Error{Kind: ErrBadRevision}
+		}
+		args = append(args, "--no-track", "-b", branch, from, "--")
+	}
+	if _, err := g.run(MaxDetailBytes, args...); err != nil {
+		if strings.Contains(err.Detail, "would be overwritten") || strings.Contains(err.Detail, "Please commit your changes or stash them") {
+			return nil, &Error{Kind: ErrLocalChanges, Detail: err.Detail}
+		}
+		return nil, err
+	}
+	if !create && have == "" {
+		if err := g.track(branch); err != nil {
+			return nil, err
+		}
+	}
+	head, err := g.revID("HEAD")
+	if err != nil {
+		return nil, err
+	}
+	return &Moved{Branch: branch, Old: old, New: head}, nil
+}
+
+// deleteBranch deletes a local branch, never the current one and never
+// GitHub's copy. Its last commit is kept at KeptRef, so its work can be
+// brought back; without force, a branch with commits no other branch (or
+// GitHub's copy of one, as last fetched) has is refused with ErrUnmerged.
+// (--exclude takes the name without refs/heads/ before --branches; ref
+// names cannot hold glob characters.)
+func (g *gitRunner) deleteBranch(branch string, force bool) (*Moved, *Error) {
+	local := "refs/heads/" + branch
+	if cur, _ := g.run(4096, "symbolic-ref", "-q", "HEAD"); strings.TrimSpace(string(cur)) == local {
+		return nil, &Error{Kind: ErrCurrent}
+	}
+	id, err := g.revID(local)
+	if err != nil {
+		return nil, err
+	}
+	if id == "" {
+		return nil, &Error{Kind: ErrBadRevision}
+	}
+	out, err := g.run(4096, "rev-list", "--count", local, "--not", "--exclude="+branch, "--branches", "--remotes")
+	if err != nil {
+		return nil, err
+	}
+	n, perr := strconv.Atoi(strings.TrimSpace(string(out)))
+	if perr != nil {
+		return nil, &Error{Kind: ErrGitFailed, Detail: "unexpected git rev-list output"}
+	}
+	if n > 0 && !force {
+		return nil, &Error{Kind: ErrUnmerged, Detail: strconv.Itoa(n)}
+	}
+	if _, err := g.run(4096, "update-ref", KeptRef(branch, id), id); err != nil {
+		return nil, err
+	}
+	if _, err := g.run(4096, "update-ref", "-d", local, id); err != nil {
+		return nil, err
+	}
+	// Its settings (what it tracks) go with it; there may be none.
+	_, _ = g.run(4096, "config", "--remove-section", "branch."+branch)
+	return &Moved{Branch: branch, Old: id}, nil
 }
