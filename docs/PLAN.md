@@ -47,7 +47,7 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 | 3.2 | pty allocation, raw mode, resize, relay | done |
 | 3.3 | Signal handling (HUP/INT/TERM), terminal-closure detection | done |
 | 3.4 | Cleanup orchestration with verified steps and explicit failure report | todo |
-| 3.5 | Stale-session sweep and `--cleanup` | todo |
+| 3.5 | Stale-session sweep and `--cleanup` | done |
 | 3.6 | Conformance: detached processes, terminal closure, supervisor SIGKILL | todo |
 | 3.R | Phase 3 review | todo |
 

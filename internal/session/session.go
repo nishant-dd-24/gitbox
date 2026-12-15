@@ -112,11 +112,19 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	log.Infof("workspace %s at %s (existing: %v)", wid, ws.Path, ws.Existed)
 
+	sweepStale(p.RuntimeBase, log)
 	rt, err := runtimedir.Create(p.RuntimeBase, id)
 	if err != nil {
 		return -1, fmt.Errorf("runtime directory: %w", err)
 	}
 	cleanup.add("remove runtime directory", rt.Remove)
+	meta, err := runtimedir.NewMeta(id, wid.String(), "bwrap")
+	if err == nil {
+		err = rt.WriteMeta(meta)
+	}
+	if err != nil {
+		return -1, fmt.Errorf("session metadata: %w", err)
+	}
 
 	shell := sandboxfs.ShellFor("/usr")
 	etc, err := sandboxfs.WriteEtc(rt.Join("etc"), os.Getuid(), os.Getgid(), shell)
@@ -183,6 +191,23 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	log.Infof("command exited with status %d", code)
 	return code, err
+}
+
+// sweepStale removes runtime directories left by crashed supervisors
+// (DESIGN §7). Failures are logged; they do not affect this session.
+func sweepStale(base string, log *logx.Logger) {
+	stale, err := runtimedir.Sweep(base, false)
+	if err != nil {
+		log.Errorf("stale session sweep: %v", err)
+		return
+	}
+	for _, st := range stale {
+		if st.Err != nil {
+			log.Errorf("stale session %s (%s) not removed: %v", st.ID, st.Reason, st.Err)
+		} else {
+			log.Infof("removed stale session %s (%s)", st.ID, st.Reason)
+		}
+	}
 }
 
 // interrupted returns the termination cause once the session's context

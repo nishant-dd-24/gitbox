@@ -53,6 +53,8 @@ func Main(args []string, env Env) int {
 		return runCheck(context.Background(), opts, cfg, env)
 	case CmdRun:
 		return runSession(context.Background(), opts, cfg, env)
+	case CmdCleanup:
+		return runCleanup(env)
 	}
 	fmt.Fprintf(env.Stderr, "gitbox: %s is not implemented in this build yet\n", opts.Command)
 	return ExitNotBuiltYet
