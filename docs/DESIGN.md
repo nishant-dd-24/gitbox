@@ -152,7 +152,7 @@ Session (`internal/cgroup`, D-030): the supervisor moves itself into `<base>/git
 
 tmpfs sizes use bwrap `--size`. `RLIMIT_NOFILE` is set on the bwrap process.
 
-Planned hardening (post v0.1): seccomp denylist (`ptrace` outside the sandbox is already impossible; deny `keyctl`, `bpf`, `perf_event_open`, `userfaultfd`, `kexec_*`, `add_key`, `request_key`, `mount`-family).
+System call filter (Phase 7, D-035): `__init` installs a seccomp denylist on every thread before anything is probed or run, in both backends; the verification requires it. `ptrace` stays allowed, since only sandbox processes are visible.
 
 ## 10. Authentication (SRS §6.5, §6.6)
 

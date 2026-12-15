@@ -85,7 +85,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 ## Phase 7 — Hardening
 | ID | Task | Status |
 |----|------|--------|
-| 7.1 | seccomp denylist (classic BPF, x86_64) passed via `--seccomp` | todo |
+| 7.1 | seccomp denylist (classic BPF, amd64 and arm64), installed by `__init` in both backends and verified (D-035) | done |
 | 7.2 | Optional `mlock` of token buffer; RLIMIT_CORE=0 | todo |
 | 7.3 | Broker request size and rate limits; proxy connection limits | todo |
 | 7.4 | Review of every host-side input parser | todo |

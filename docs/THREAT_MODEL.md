@@ -84,7 +84,7 @@ Verification inspects actual state, never the requested configuration:
 
 ## 6. Residual risks and documented limitations (SRS §8.4, §15)
 
-- **Kernel**: a kernel bug in namespaces, cgroups or any reachable syscall breaks B1. v0.1 has no seccomp filter beyond bwrap's TIOCSTI/TIOCLINUX protection; a syscall denylist is planned (DESIGN §9).
+- **Kernel**: a kernel bug in namespaces, cgroups or any reachable syscall breaks B1. Since Phase 7 a seccomp denylist (D-035) removes the kernel interfaces with the worst record that a development sandbox does not need (keyrings, BPF, perf events, userfaultfd, io_uring, module and kexec loading, the mount API, file handles); everything else stays reachable, so kernel bugs in allowed syscalls remain a residual risk.
 - **Root / admin**: can read supervisor memory, attach debuggers, read workspaces. Out of scope.
 - **Swap / hibernation / crash dumps**: the token lives in its own `mlock`ed mapping excluded from core dumps (D-033), and the supervisor is non-dumpable. Copies outside Gitbox's control remain in the Go heap and TLS buffers while requests are made (the `Authorization` header string built per broker request); the kernel may write those to swap or a hibernation image. If `RLIMIT_MEMLOCK` prevents locking, the mapping itself is swappable; this is logged.
 - **SSD remanence / backups**: workspace data is ordinary files; no secure deletion.
