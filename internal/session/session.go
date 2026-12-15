@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/auth"
@@ -131,9 +132,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		}
 		m.Terminate(reason)
 		_ = m.To(Cleaning, "")
-		if cerr := cleanup.run(); cerr != nil {
+		if results, cerr := cleanup.run(); cerr != nil {
 			_ = m.To(Failed, cerr.Error())
-			fmt.Fprintf(p.Stderr, "gitbox: session NOT fully destroyed: %s\n", textsafe.Text(cerr.Error(), 0, "  "))
+			fmt.Fprint(p.Stderr, cleanupReport(results))
 			if err == nil {
 				err = cerr
 			}
@@ -407,6 +408,9 @@ func interrupted(ctx context.Context) error {
 type steps struct {
 	log  *logx.Logger
 	list []step
+	// Zero values select the cleanup* constants; tests set them.
+	tries                  int
+	pause, timeout, budget time.Duration
 }
 
 type step struct {
@@ -424,26 +428,118 @@ func skip(reason string) error { return skipped{reason} }
 
 func (s *steps) add(name string, fn func() error) { s.list = append(s.list, step{name, fn}) }
 
-func (s *steps) run() error {
+// Cleanup bounds (PLAN 9.3). A failed step is tried again, a few times
+// with a short pause, because many failures are momentary (a process not
+// yet reaped, a directory still busy). A step that does not return is
+// abandoned after stepTimeout so the others still run.
+const (
+	cleanupTries       = 3
+	cleanupPause       = 200 * time.Millisecond
+	cleanupStepTimeout = 20 * time.Second
+	cleanupBudget      = 60 * time.Second
+)
+
+// stepResult is one line of the cleanup report.
+type stepResult struct {
+	name  string
+	state string // "done", "SKIPPED", "FAILED", "TIMED OUT"
+	tries int
+	err   error
+}
+
+// run runs every step, last added first, and returns one result per
+// step. Every step runs even when an earlier one fails.
+func (s *steps) run() ([]stepResult, error) {
+	tries, pause, timeout, budget := s.tries, s.pause, s.timeout, s.budget
+	if tries < 1 {
+		tries = cleanupTries
+	}
+	if pause <= 0 {
+		pause = cleanupPause
+	}
+	if timeout <= 0 {
+		timeout = cleanupStepTimeout
+	}
+	if budget <= 0 {
+		budget = cleanupBudget
+	}
+	deadline := time.Now().Add(budget)
 	var errs []error
+	var out []stepResult
 	for i := len(s.list) - 1; i >= 0; i-- {
 		st := s.list[i]
-		err := st.fn()
-		var sk skipped
-		if errors.As(err, &sk) {
+		r := stepResult{name: st.name}
+		for {
+			r.tries++
+			err, ok := runBounded(st.fn, timeout)
+			var sk skipped
+			switch {
+			case !ok:
+				r.state, r.err = "TIMED OUT", fmt.Errorf("did not finish within %s", timeout)
+			case errors.As(err, &sk):
+				r.state, r.err = "SKIPPED", err
+			case err != nil:
+				r.state, r.err = "FAILED", err
+			default:
+				r.state, r.err = "done", nil
+			}
+			// A timed-out step may still be running; never start it twice.
+			if r.state != "FAILED" || r.tries >= tries || time.Now().Add(pause).After(deadline) {
+				break
+			}
+			s.log.Infof("cleanup: %s: %v; trying again", st.name, err)
+			time.Sleep(pause)
+		}
+		switch r.state {
+		case "SKIPPED":
+			var sk skipped
+			errors.As(r.err, &sk)
 			s.log.Infof("cleanup: %s: SKIPPED (%s)", st.name, sk.reason)
-			continue
-		}
-		if err != nil {
-			s.log.Errorf("cleanup: %s: %v", st.name, err)
-			errs = append(errs, fmt.Errorf("%s: %w", st.name, err))
-		} else {
+		case "done":
 			s.log.Debugf("cleanup: %s: done", st.name)
+		default:
+			s.log.Errorf("cleanup: %s: %s after %d tries: %v", st.name, r.state, r.tries, r.err)
+			errs = append(errs, fmt.Errorf("%s: %w", st.name, r.err))
 		}
+		out = append(out, r)
 	}
 	s.list = nil
 	if len(errs) > 0 {
-		return fmt.Errorf("%w: %w", ErrCleanup, errors.Join(errs...))
+		return out, fmt.Errorf("%w: %w", ErrCleanup, errors.Join(errs...))
 	}
-	return nil
+	return out, nil
+}
+
+// runBounded runs fn and waits at most timeout for it. ok is false if it
+// had not returned by then; it keeps running on its own.
+func runBounded(fn func() error, timeout time.Duration) (err error, ok bool) {
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return err, true
+	case <-t.C:
+		return nil, false
+	}
+}
+
+// cleanupReport is what the user is shown when cleanup is incomplete:
+// every step and its result, then what to do.
+func cleanupReport(rs []stepResult) string {
+	var b strings.Builder
+	b.WriteString("gitbox: session NOT fully destroyed. Cleanup steps:\n")
+	for _, r := range rs {
+		line := fmt.Sprintf("  %-9s %s", r.state, r.name)
+		if r.tries > 1 {
+			line += fmt.Sprintf(" (%d tries)", r.tries)
+		}
+		if r.err != nil && r.state != "done" && r.state != "SKIPPED" {
+			line += ": " + textsafe.Line(r.err.Error(), 200)
+		}
+		b.WriteString(line + "\n")
+	}
+	b.WriteString("Run 'gitbox --cleanup' to remove what is left; it is also swept at the next start.\n")
+	return b.String()
 }

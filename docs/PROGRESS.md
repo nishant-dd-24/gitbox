@@ -158,6 +158,8 @@ Exit status is now stable and documented (D-050): Gitbox's own refusals and fail
 
 If the egress proxy or the Git broker stops serving, or one of their handlers panics, the session now ends with 125 and names the component, instead of running on without network or Git access (before, the failure was only logged, and the broker's HTTP server would have kept serving after a panic). Unit tests for both components; an integration test makes the proxy's resolver panic mid-session and checks the command is stopped.
 
+Cleanup now retries a failed step (3 tries, 200 ms apart), abandons a step that hangs for 20 s so the others still run, stops retrying after 60 s, and, when anything is left, prints every step with its result and tries and points to `gitbox --cleanup`. Unit tests cover a step that succeeds on the third try, one that always fails, one that hangs, a skipped one and the overall budget. Not tried against a real stuck kernel resource.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

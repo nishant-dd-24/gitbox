@@ -120,7 +120,7 @@ The sandbox user keeps the caller's UID/GID (bwrap default) and is named `gitbox
 
 States: `INITIALIZING → PREFLIGHT → AUTHENTICATING → PREPARING → VERIFYING → RUNNING → TERMINATING → CLEANING → DESTROYED`, plus `FAILED`. Transitions are validated by `session.Machine`; any error before `RUNNING` jumps to `TERMINATING`.
 
-Cleanup steps, each recorded with a result; the final report lists failures and the process exits non-zero if any step failed:
+Cleanup steps, each recorded with a result. A failed step is tried up to 3 times, 200 ms apart; a step that has not returned after 20 s is abandoned (never started twice) so the rest still run; retries stop once cleanup has taken 60 s, but every step runs at least once. If any step failed or timed out, Gitbox prints every step with its result and number of tries, points to `gitbox --cleanup`, and exits 125 (PLAN 9.3):
 
 1. stop accepting broker/proxy connections (close listeners);
 2. terminate sandbox: SIGKILL bwrap → kernel kills PID namespace; with cgroups also `cgroup.kill`;
