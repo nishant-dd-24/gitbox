@@ -89,6 +89,18 @@ type Params struct {
 	// command runs: 0 selects every 5 minutes (D-046), a negative value
 	// turns them off. Only tests set it.
 	SnapshotEvery time.Duration
+	// Upload makes this a recovery upload session (PLAN 12.7, D-052).
+	Upload *Upload
+}
+
+// Upload is a recovery upload. The sandbox gets Dir, staged by
+// recovery.Upload.Stage, read-only as /workspace in place of the user's
+// workspace, and runs __recoverpush instead of a command; the broker
+// allows Grant, once. No journal is written and no snapshot is taken.
+// The exit status is __recoverpush's (recovery.PushDone and the rest).
+type Upload struct {
+	Dir   string
+	Grant broker.Grant
 }
 
 // BackendLimits are the configured limits a backend can apply itself:
@@ -206,11 +218,19 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		}
 	}
 	_ = m.To(Preparing, "")
-	ws, err := mgr.Open(wid)
-	if err != nil {
-		return -1, err
+	ws := &workspace.Workspace{}
+	if p.Upload != nil {
+		if wid.IsDefault() {
+			return -1, errors.New("the default workspace has no repository to upload to")
+		}
+		ws.Path = p.Upload.Dir
+		log.Infof("recovery upload from %s", ws.Path)
+	} else {
+		if ws, err = mgr.Open(wid); err != nil {
+			return -1, err
+		}
+		log.Infof("workspace %s at %s (existing: %v)", wid, ws.Path, ws.Existed)
 	}
-	log.Infof("workspace %s at %s (existing: %v)", wid, ws.Path, ws.Existed)
 
 	sweepStale(p.RuntimeBase, p.StaleRemovers, log)
 	rt, err := runtimedir.Create(p.RuntimeBase, id)
@@ -277,6 +297,11 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 			return -1, fmt.Errorf("git broker: %w", err)
 		}
 		cleanup.add("stop git broker", gitBroker.Close)
+		if p.Upload != nil {
+			if err := gitBroker.AddGrant(p.Upload.Grant); err != nil {
+				return -1, fmt.Errorf("git broker: %w", err)
+			}
+		}
 		sockets[gitInside] = rt.Join(gitSocket)
 		forward = append(forward, gitPort+"="+gitInside)
 		for k, v := range gitEnv {
@@ -293,7 +318,10 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	if len(cmd) == 0 {
 		cmd = []string{shell}
 	}
-	if !wid.IsDefault() {
+	switch {
+	case p.Upload != nil:
+		cmd = []string{insideBin, "__recoverpush", remoteURL(wid), "/workspace"}
+	case !wid.IsDefault():
 		cmd = gitprep.Args(insideBin, remoteURL(wid), cmd)
 	}
 	// Added before the terminal and the sandbox, so it runs after both
@@ -315,7 +343,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	lim := p.Config.Limits
 	sio := term.configure()
 	launch := backend.Launch{
-		ID: id, RunDir: rt.Path, Workspace: ws.Path, Etc: etc,
+		ID: id, RunDir: rt.Path, Workspace: ws.Path, WorkspaceReadOnly: p.Upload != nil, Etc: etc,
 		ExtraRO: p.Config.Toolchain.ExtraROPaths, Sockets: sockets, Forward: forward,
 		Env:     backend.SandboxEnv(id, shell, os.Getenv("TERM"), env),
 		Command: cmd, TmpfsBytes: int64(lim.TmpfsMiB) << 20, NoFile: uint64(lim.OpenFiles),

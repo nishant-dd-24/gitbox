@@ -153,6 +153,7 @@ try move-tag git push -f origin v1
 try delete git push origin :feature
 try notes git push origin HEAD:refs/notes/x
 try gitbox-ref git push origin HEAD:refs/gitbox/recovery/x
+try recovery-branch git push origin HEAD:refs/heads/gitbox/recovery/x
 c commit -q --amend -m amended
 try force git push -f origin feature
 `
@@ -170,6 +171,7 @@ try force git push -f origin feature
 		"move-tag: refused", "[remote rejected] v1 -> v1 (gitbox: changing an existing tag",
 		"delete: refused", "[remote rejected] feature (gitbox: deleting a ref",
 		"notes: refused", "gitbox-ref: refused",
+		"recovery-branch: refused", "(gitbox: recovery branches are created only by 'gitbox recover upload'",
 		// Not detected by design until D-039's non-fast-forward check
 		// exists: a force push whose old id is current goes through.
 		"force: pushed",
