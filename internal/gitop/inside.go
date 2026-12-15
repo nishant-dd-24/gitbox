@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // gitConfig keeps git from running commands the repository configures
@@ -28,12 +29,19 @@ var gitConfig = []string{
 // Main is `gitbox __gitop`, run inside a sandbox at /workspace: one
 // request on standard input, one result on standard output. It exits 0
 // whenever it wrote a result, failed operations included.
+//
+// The one optional argument is the session broker's URL for the
+// repository, given only to network operations.
 func Main(args []string) int {
-	if len(args) != 0 {
-		fmt.Fprintln(os.Stderr, "gitbox __gitop: no arguments are taken")
+	remote := ""
+	switch {
+	case len(args) == 1 && RemoteOK(args[0]):
+		remote = args[0]
+	case len(args) != 0:
+		fmt.Fprintln(os.Stderr, "gitbox __gitop: the only argument is the broker's URL")
 		return 125
 	}
-	res := Run("/workspace", os.Stdin)
+	res := Run("/workspace", remote, os.Stdin)
 	w := bufio.NewWriter(os.Stdout)
 	if err := json.NewEncoder(w).Encode(res); err != nil {
 		return 125
@@ -45,10 +53,15 @@ func Main(args []string) int {
 }
 
 // Run reads one request and carries it out in the repository at dir.
-func Run(dir string, in io.Reader) *Result {
+// remote is where network operations fetch from and push to; "" refuses
+// them.
+func Run(dir, remote string, in io.Reader) *Result {
 	req, err := ParseRequest(in)
 	if err != nil {
 		return fail(ErrBadRequest, err.Error())
+	}
+	if Network(req.Op) && remote == "" {
+		return fail(ErrBadRequest, req.Op+" needs the broker")
 	}
 	g, res := open(dir)
 	if res != nil {
@@ -60,13 +73,19 @@ func Run(dir string, in io.Reader) *Result {
 	case OpStatus:
 		r.Status, oerr = g.status()
 	case OpLog:
-		r.Log, oerr = g.log(req.Rev, req.Limit)
+		r.Log, oerr = g.log(req.Rev, req.Since, req.Limit)
 	case OpBranches:
 		r.Branches, oerr = g.branches()
 	case OpDiff:
 		r.Diff, oerr = g.diff(req.Staged, req.Rev, req.Paths)
 	case OpCommit:
 		r.Commit, oerr = g.commit(req.Message, req.Paths, req.Identity)
+	case OpFetch:
+		r.Branches, oerr = g.fetch(remote)
+	case OpPush:
+		r.Moved, oerr = g.push(remote, req.Branch)
+	case OpPull:
+		r.Moved, oerr = g.pull(remote, req.Branch)
 	}
 	if oerr != nil {
 		return &Result{Version: Version, Error: oerr}
@@ -74,10 +93,20 @@ func Run(dir string, in io.Reader) *Result {
 	return r
 }
 
-func fail(kind, detail string) *Result {
-	if len(detail) > MaxDetailBytes {
-		detail = detail[:MaxDetailBytes]
+// cut keeps a detail within MaxDetailBytes, on a UTF-8 boundary.
+func cut(detail string) string {
+	if len(detail) <= MaxDetailBytes {
+		return detail
 	}
+	detail = detail[:MaxDetailBytes]
+	for len(detail) > 0 && !utf8.ValidString(detail) {
+		detail = detail[:len(detail)-1]
+	}
+	return detail
+}
+
+func fail(kind, detail string) *Result {
+	detail = cut(detail)
 	return &Result{Version: Version, Error: &Error{Kind: kind, Detail: detail}}
 }
 
@@ -116,6 +145,15 @@ func (g *gitRunner) run(max int, args ...string) ([]byte, *Error) {
 // runCut runs git and keeps the first max bytes of its output, saying
 // whether there was more.
 func (g *gitRunner) runCut(max int, args ...string) ([]byte, bool, *Error) {
+	out, over, err := g.runAll(max, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	return out, over, nil
+}
+
+// runAll is runCut that also returns the output of a failed command.
+func (g *gitRunner) runAll(max int, args ...string) ([]byte, bool, *Error) {
 	c := exec.Command(g.bin, append(append(append([]string(nil), gitConfig...), "-C", g.dir), args...)...)
 	c.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_PAGER=cat",
 		// A path is a name, never pathspec magic such as ":(glob)" or ":!".
@@ -129,7 +167,7 @@ func (g *gitRunner) runCut(max int, args ...string) ([]byte, bool, *Error) {
 		if detail == "" {
 			detail = err.Error()
 		}
-		return nil, false, &Error{Kind: ErrGitFailed, Detail: "git " + opName(args) + ": " + detail}
+		return out.Bytes(), lim.over, &Error{Kind: ErrGitFailed, Detail: cut("git " + opName(args) + ": " + detail)}
 	}
 	return out.Bytes(), lim.over, nil
 }
@@ -242,7 +280,7 @@ func parseStatus(out []byte) (*Status, error) {
 	return s, nil
 }
 
-func (g *gitRunner) log(rev string, limit int) (*Log, *Error) {
+func (g *gitRunner) log(rev, since string, limit int) (*Log, *Error) {
 	if rev == "" {
 		rev = "HEAD"
 	}
@@ -252,8 +290,15 @@ func (g *gitRunner) log(rev string, limit int) (*Log, *Error) {
 		}
 		return nil, &Error{Kind: ErrBadRevision}
 	}
-	out, err := g.run(MaxResultBytes/2, "log", "-z", "--no-color", "--max-count="+strconv.Itoa(limit+1),
-		"--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%s", "--end-of-options", rev, "--")
+	revs := []string{rev}
+	if since != "" {
+		if _, err := g.run(4096, "rev-parse", "--verify", "-q", "--end-of-options", since+"^{commit}"); err != nil {
+			return nil, &Error{Kind: ErrBadRevision}
+		}
+		revs = append(revs, "^"+since)
+	}
+	out, err := g.run(MaxResultBytes/2, append(append([]string{"log", "-z", "--no-color", "--max-count=" + strconv.Itoa(limit+1),
+		"--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%s", "--end-of-options"}, revs...), "--")...)
 	if err != nil {
 		return nil, err
 	}
@@ -463,4 +508,154 @@ func (g *gitRunner) commit(message string, paths []string, id *Identity) (*Saved
 		s.Branch = strings.TrimSpace(string(b))
 	}
 	return s, nil
+}
+
+// fetch updates the remote-tracking branches from remote: tags and
+// submodules are left alone, and branches gone from GitHub are pruned.
+// Only refs/remotes/origin/* changes; the user's own branches never do.
+func (g *gitRunner) fetch(remote string) (*Branches, *Error) {
+	if _, err := g.run(MaxDetailBytes, "-c", "fetch.recurseSubmodules=false", "fetch", "--quiet", "--no-tags",
+		"--no-recurse-submodules", "--prune", remote, "+refs/heads/*:refs/remotes/origin/*"); err != nil {
+		return nil, err
+	}
+	return g.branches()
+}
+
+// revID is the commit id of ref, or "" when it does not exist.
+func (g *gitRunner) revID(ref string) (string, *Error) {
+	out, err := g.run(4096, "rev-parse", "--verify", "-q", "--end-of-options", ref+"^{commit}")
+	if err != nil {
+		if _, e := g.run(4096, "rev-parse", "--git-dir"); e != nil {
+			return "", e
+		}
+		return "", nil
+	}
+	id := strings.TrimSpace(string(out))
+	if !ValidID(id) {
+		return "", &Error{Kind: ErrGitFailed, Detail: "unexpected git rev-parse output"}
+	}
+	return id, nil
+}
+
+// push uploads branch to the same name on remote. It is never forced: a
+// branch with newer work on GitHub is refused with ErrRejected.
+func (g *gitRunner) push(remote, branch string) (*Moved, *Error) {
+	local := "refs/heads/" + branch
+	id, err := g.revID(local)
+	if err != nil {
+		return nil, err
+	}
+	if id == "" {
+		return nil, &Error{Kind: ErrBadRevision}
+	}
+	out, _, perr := g.runAll(MaxDetailBytes, "push", "--porcelain", "--recurse-submodules=no", "--no-signed", remote, local+":"+local)
+	flag, summary, ok := pushLine(out, local)
+	switch {
+	case !ok && perr != nil:
+		return nil, perr
+	case !ok:
+		return nil, &Error{Kind: ErrGitFailed, Detail: "unexpected git push output"}
+	case flag == '!' && (strings.Contains(summary, "non-fast-forward") || strings.Contains(summary, "fetch first") || strings.Contains(summary, "[rejected]")):
+		return nil, &Error{Kind: ErrRejected}
+	case flag == '!':
+		return nil, &Error{Kind: ErrGitFailed, Detail: cut("GitHub or Gitbox refused the upload: " + summary)}
+	case perr != nil:
+		return nil, perr
+	}
+	m := &Moved{Branch: branch, New: id}
+	switch flag {
+	case '=':
+		m.Old = id
+	case '*':
+	case ' ':
+		// "abc123..def456": the old tip is an ancestor, so it is here.
+		if i := strings.Index(summary, ".."); i > 0 {
+			old, err := g.revID(summary[:i])
+			if err != nil {
+				return nil, err
+			}
+			m.Old = old
+		}
+	default:
+		return nil, &Error{Kind: ErrGitFailed, Detail: "unexpected git push result " + strconv.QuoteRune(flag)}
+	}
+	if _, err := g.run(4096, "update-ref", "refs/remotes/origin/"+branch, id); err != nil {
+		return nil, err
+	}
+	// A first upload sets where the branch is tracked, as push -u would.
+	if _, err := g.run(4096, "config", "--get", "branch."+branch+".merge"); err != nil {
+		if _, err := g.run(4096, "remote", "get-url", "origin"); err == nil {
+			if _, err := g.run(4096, "config", "branch."+branch+".remote", "origin"); err != nil {
+				return nil, err
+			}
+			if _, err := g.run(4096, "config", "branch."+branch+".merge", local); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return m, nil
+}
+
+// pushLine finds ref's line in git push --porcelain output:
+// "<flag>\t<from>:<to>\t<summary>".
+func pushLine(out []byte, ref string) (rune, string, bool) {
+	want := "\t" + ref + ":" + ref + "\t"
+	for _, l := range strings.Split(string(out), "\n") {
+		if len(l) > len(want) && strings.HasPrefix(l[1:], want) {
+			return rune(l[0]), l[len(want)+1:], true
+		}
+	}
+	return 0, "", false
+}
+
+// pull gets the latest of branch from remote, fast-forward only: a branch
+// with work of its own is refused with ErrDiverged, and local changes git
+// would overwrite with ErrLocalChanges. Nothing is ever merged here.
+func (g *gitRunner) pull(remote, branch string) (*Moved, *Error) {
+	if _, err := g.fetch(remote); err != nil {
+		return nil, err
+	}
+	local := "refs/heads/" + branch
+	old, err := g.revID(local)
+	if err != nil {
+		return nil, err
+	}
+	if old == "" {
+		return nil, &Error{Kind: ErrBadRevision}
+	}
+	theirs, err := g.revID("refs/remotes/origin/" + branch)
+	if err != nil {
+		return nil, err
+	}
+	if theirs == "" {
+		return nil, &Error{Kind: ErrNoUpstream}
+	}
+	m := &Moved{Branch: branch, Old: old, New: old}
+	if theirs == old || g.ancestor(theirs, old) {
+		return m, nil // nothing new on GitHub
+	}
+	if !g.ancestor(old, theirs) {
+		return nil, &Error{Kind: ErrDiverged}
+	}
+	cur, _ := g.run(4096, "symbolic-ref", "-q", "HEAD")
+	if strings.TrimSpace(string(cur)) == local {
+		if _, err := g.run(MaxDetailBytes, "merge", "--ff-only", "--quiet", "--no-edit", "--no-verify-signatures", theirs); err != nil {
+			d := err.Detail
+			if strings.Contains(d, "would be overwritten") || strings.Contains(d, "Please commit your changes or stash them") ||
+				strings.Contains(d, "untracked working tree files") {
+				return nil, &Error{Kind: ErrLocalChanges, Detail: d}
+			}
+			return nil, err
+		}
+	} else if _, err := g.run(4096, "update-ref", local, theirs, old); err != nil {
+		return nil, err
+	}
+	m.New = theirs
+	return m, nil
+}
+
+// ancestor says whether a is an ancestor of b.
+func (g *gitRunner) ancestor(a, b string) bool {
+	_, err := g.run(4096, "merge-base", "--is-ancestor", a, b)
+	return err == nil
 }

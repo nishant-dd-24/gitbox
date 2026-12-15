@@ -18,22 +18,27 @@ import (
 // against /workspace. It records what was asked.
 type local struct {
 	dir    string
+	remote string // a bare repository standing in for GitHub
 	writes []string
 	err    error
 	answer []byte
 }
 
-func (l *local) RunGit(ctx context.Context, name string, req []byte, write bool) ([]byte, error) {
+func (l *local) RunGit(ctx context.Context, c Call) ([]byte, error) {
 	if l.err != nil {
 		return nil, l.err
 	}
 	if l.answer != nil {
 		return l.answer, nil
 	}
-	if write {
-		l.writes = append(l.writes, name)
+	if c.Write {
+		l.writes = append(l.writes, c.Name)
 	}
-	return json.Marshal(gitop.Run(l.dir, strings.NewReader(string(req))))
+	remote := ""
+	if c.Network {
+		remote = l.remote
+	}
+	return json.Marshal(gitop.Run(l.dir, remote, strings.NewReader(string(c.Request))))
 }
 
 func git(t *testing.T, dir string, args ...string) {

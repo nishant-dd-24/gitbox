@@ -108,6 +108,10 @@ type GitOp struct {
 	Name    string // for the log, e.g. "status"
 	Request []byte
 	Write   bool
+	// Network gives the operation the session's Git broker, after
+	// sign-in, and passes its URL to the helper. Not for the default
+	// workspace, which has no repository on GitHub.
+	Network bool
 	Result  *[]byte
 }
 
@@ -222,7 +226,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	var tok *auth.Token
 	if wid.IsDefault() {
 		_ = m.To(Authenticating, "skipped: default workspace has no repository")
-	} else if p.GitOp != nil {
+	} else if p.GitOp != nil && !p.GitOp.Network {
 		_ = m.To(Authenticating, "skipped: a local Git operation needs no credential")
 	} else {
 		_ = m.To(Authenticating, "")
@@ -327,7 +331,10 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		}
 	}
 	var gitBroker *broker.Broker
-	if !wid.IsDefault() && p.GitOp == nil {
+	if p.GitOp != nil && p.GitOp.Network && wid.IsDefault() {
+		return -1, errors.New("the default workspace has no repository on GitHub")
+	}
+	if !wid.IsDefault() && (p.GitOp == nil || p.GitOp.Network) {
 		if gitBroker, err = startBroker(wid, tok, p.GitHubURL, rt.Join(gitSocket), p.Config, log, failed("the Git broker")); err != nil {
 			return -1, fmt.Errorf("git broker: %w", err)
 		}
@@ -354,6 +361,8 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		cmd = []string{shell}
 	}
 	switch {
+	case p.GitOp != nil && p.GitOp.Network:
+		cmd = []string{insideBin, "__gitop", remoteURL(wid)}
 	case p.GitOp != nil:
 		cmd = []string{insideBin, "__gitop"}
 	case p.Upload != nil:

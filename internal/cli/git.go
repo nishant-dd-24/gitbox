@@ -23,10 +23,10 @@ type sessionRunner struct {
 	p *session.Params
 }
 
-func (r *sessionRunner) RunGit(ctx context.Context, name string, req []byte, write bool) ([]byte, error) {
+func (r *sessionRunner) RunGit(ctx context.Context, c app.Call) ([]byte, error) {
 	var out []byte
 	p := *r.p
-	p.GitOp = &session.GitOp{Name: name, Request: req, Write: write, Result: &out}
+	p.GitOp = &session.GitOp{Name: c.Name, Request: c.Request, Write: c.Write, Network: c.Network, Result: &out}
 	code, err := session.Run(ctx, p)
 	if err != nil {
 		return nil, err

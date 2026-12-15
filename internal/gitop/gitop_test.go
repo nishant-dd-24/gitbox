@@ -37,12 +37,18 @@ func write(t *testing.T, dir, name, body string) {
 // do runs req through the helper and the host's parser, as a session does.
 func do(t *testing.T, dir string, req Request) (*Result, error) {
 	t.Helper()
+	return doAt(t, dir, "", req)
+}
+
+// doAt is do with remote as the broker's URL.
+func doAt(t *testing.T, dir, remote string, req Request) (*Result, error) {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
 	req.Version = Version
 	b, _ := json.Marshal(req)
-	out, err := json.Marshal(Run(dir, strings.NewReader(string(b))))
+	out, err := json.Marshal(Run(dir, remote, strings.NewReader(string(b))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,5 +366,161 @@ func TestDiffAgainstRev(t *testing.T) {
 	}
 	if (&Request{Version: 1, Op: OpDiff, Rev: "HEAD", Staged: true}).Check() == nil {
 		t.Fatal("accepted staged with a revision")
+	}
+}
+
+// clone makes a second working copy of remote, standing for someone else.
+func clone(t *testing.T, remote string) string {
+	other := t.TempDir()
+	git(t, other, "clone", "-q", remote, ".")
+	return other
+}
+
+func TestNetwork(t *testing.T) {
+	dir, remote := repo(t) // main is one commit ahead of remote
+	if _, err := do(t, dir, Request{Op: OpFetch}); !isKind(err, ErrBadRequest) {
+		t.Fatalf("fetch without a remote: %v", err)
+	}
+
+	// Commits to upload: main since origin/main.
+	r, err := doAt(t, dir, remote, Request{Op: OpLog, Rev: "main", Since: "origin/main", Limit: 10})
+	if err != nil || len(r.Log.Commits) != 1 || !strings.HasPrefix(r.Log.Commits[0].Subject, "second") {
+		t.Fatalf("log since: %+v %v", r, err)
+	}
+	if _, err := do(t, dir, Request{Op: OpLog, Since: "nope", Limit: 10}); !isKind(err, ErrBadRevision) {
+		t.Fatalf("log since a missing rev: %v", err)
+	}
+
+	head := git(t, dir, "rev-parse", "HEAD")
+	old := git(t, dir, "rev-parse", "origin/main")
+	r, err = doAt(t, dir, remote, Request{Op: OpPush, Branch: "main"})
+	if err != nil || *r.Moved != (Moved{Branch: "main", Old: old, New: head}) {
+		t.Fatalf("push: %+v %v", r, err)
+	}
+	if got := git(t, remote, "rev-parse", "main"); got != head {
+		t.Fatalf("remote main %s, want %s", got, head)
+	}
+	r, err = doAt(t, dir, remote, Request{Op: OpPush, Branch: "main"})
+	if err != nil || r.Moved.Old != head || r.Moved.New != head {
+		t.Fatalf("push again: %+v %v", r, err)
+	}
+
+	// A new branch is created and tracked.
+	git(t, dir, "branch", "feature")
+	r, err = doAt(t, dir, remote, Request{Op: OpPush, Branch: "feature"})
+	if err != nil || r.Moved.Old != "" || r.Moved.New != head {
+		t.Fatalf("push new branch: %+v %v", r, err)
+	}
+	if got := git(t, dir, "config", "--get", "branch.feature.merge"); got != "refs/heads/feature" {
+		t.Fatalf("feature tracks %q", got)
+	}
+	if _, err := doAt(t, dir, remote, Request{Op: OpPush, Branch: "nope"}); !isKind(err, ErrBadRevision) {
+		t.Fatalf("push a missing branch: %v", err)
+	}
+
+	// Someone else uploads: ours is refused, never forced.
+	other := clone(t, remote)
+	write(t, other, "b.txt", "theirs\n")
+	git(t, other, "add", "b.txt")
+	git(t, other, "commit", "-q", "-m", "theirs")
+	git(t, other, "push", "-q", "origin", "main")
+	theirs := git(t, other, "rev-parse", "HEAD")
+	write(t, dir, "c.txt", "ours\n")
+	git(t, dir, "add", "c.txt")
+	git(t, dir, "commit", "-q", "-m", "ours")
+	if _, err := doAt(t, dir, remote, Request{Op: OpPush, Branch: "main"}); !isKind(err, ErrRejected) {
+		t.Fatalf("push behind: %v", err)
+	}
+	if got := git(t, remote, "rev-parse", "main"); got != theirs {
+		t.Fatal("their work was overwritten")
+	}
+	// Both have new work: get latest refuses to merge.
+	if _, err := doAt(t, dir, remote, Request{Op: OpPull, Branch: "main"}); !isKind(err, ErrDiverged) {
+		t.Fatalf("pull diverged: %v", err)
+	}
+	// Fetch shows how far apart they are.
+	r, err = doAt(t, dir, remote, Request{Op: OpFetch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range r.Branches.Branches {
+		if b.Name == "main" && !b.Remote && (b.Ahead != 1 || b.Behind != 1) {
+			t.Fatalf("main after fetch: %+v", b)
+		}
+	}
+
+	// Only GitHub moved: get latest fast-forwards.
+	git(t, dir, "reset", "-q", "--hard", "HEAD~1")
+	r, err = doAt(t, dir, remote, Request{Op: OpPull, Branch: "main"})
+	if err != nil || r.Moved.Old != head || r.Moved.New != theirs {
+		t.Fatalf("pull: %+v %v", r, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "b.txt")); err != nil {
+		t.Fatal("working tree not updated")
+	}
+	r, err = doAt(t, dir, remote, Request{Op: OpPull, Branch: "main"})
+	if err != nil || r.Moved.Old != theirs || r.Moved.New != theirs {
+		t.Fatalf("pull again: %+v %v", r, err)
+	}
+
+	// A local change git would overwrite stops it.
+	write(t, other, "b.txt", "theirs, changed\n")
+	git(t, other, "commit", "-q", "-am", "theirs again")
+	git(t, other, "push", "-q", "origin", "main")
+	write(t, dir, "b.txt", "my edit\n")
+	if _, err := doAt(t, dir, remote, Request{Op: OpPull, Branch: "main"}); !isKind(err, ErrLocalChanges) {
+		t.Fatalf("pull over local changes: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "b.txt")); string(b) != "my edit\n" {
+		t.Fatal("local change lost")
+	}
+	git(t, dir, "checkout", "-q", "--", "b.txt")
+
+	// A branch that is not checked out is moved without touching files.
+	git(t, other, "fetch", "-q", "origin", "feature:feature")
+	git(t, other, "checkout", "-q", "feature")
+	write(t, other, "f.txt", "f\n")
+	git(t, other, "add", "f.txt")
+	git(t, other, "commit", "-q", "-m", "feature work")
+	git(t, other, "push", "-q", "origin", "feature")
+	r, err = doAt(t, dir, remote, Request{Op: OpPull, Branch: "feature"})
+	if err != nil || r.Moved.New != git(t, other, "rev-parse", "HEAD") {
+		t.Fatalf("pull feature: %+v %v", r, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "f.txt")); err == nil {
+		t.Fatal("pulling another branch touched the working tree")
+	}
+
+	// A branch never uploaded has nothing to get.
+	git(t, dir, "branch", "local-only")
+	if _, err := doAt(t, dir, remote, Request{Op: OpPull, Branch: "local-only"}); !isKind(err, ErrNoUpstream) {
+		t.Fatalf("pull local-only: %v", err)
+	}
+}
+
+func TestNetworkRequests(t *testing.T) {
+	for _, r := range []Request{
+		{Op: OpPush},
+		{Op: OpPush, Branch: "-x"},
+		{Op: OpPush, Branch: "main", Rev: "HEAD"},
+		{Op: OpPull, Branch: "main", Paths: []string{"a"}},
+		{Op: OpFetch, Branch: "main"},
+		{Op: OpStatus, Since: "HEAD"},
+		{Op: OpLog, Limit: 1, Since: "-x"},
+	} {
+		r.Version = Version
+		if r.Check() == nil {
+			t.Errorf("%+v accepted", r)
+		}
+	}
+	for _, u := range []string{"http://127.0.0.1:1/o/r.git"} {
+		if !RemoteOK(u) {
+			t.Errorf("%s refused", u)
+		}
+	}
+	for _, u := range []string{"", "file:///tmp/r", "http://127.0.0.1:1/o/r.git ", "http://evil/o/r.git", "--upload-pack=x"} {
+		if RemoteOK(u) {
+			t.Errorf("%q accepted", u)
+		}
 	}
 }

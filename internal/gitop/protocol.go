@@ -45,21 +45,38 @@ const (
 	// OpCommit changes the repository; the host runs it as a writing
 	// operation, after a recovery snapshot.
 	OpCommit = "commit"
+	// Network ops: they reach GitHub through the session's broker.
+	OpFetch = "fetch" // update the remote-tracking branches
+	OpPush  = "push"  // upload a branch, never forced
+	OpPull  = "pull"  // get latest: fetch, then fast-forward only
 )
+
+var remoteRE = regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]{1,5}/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\.git$`)
+
+// RemoteOK says whether u is a session broker's repository URL, the only
+// remote the helper takes.
+func RemoteOK(u string) bool { return remoteRE.MatchString(u) }
+
+// Network says whether op needs the broker.
+func Network(op string) bool { return op == OpFetch || op == OpPush || op == OpPull }
 
 // MaxMessageBytes bounds a commit message.
 const MaxMessageBytes = 16 << 10
 
 // Writes says whether op changes the workspace or the repository.
-func Writes(op string) bool { return op == OpCommit }
+func Writes(op string) bool { return op == OpCommit || Network(op) }
 
 // Request is one operation.
 type Request struct {
 	Version int    `json:"version"`
 	Op      string `json:"op"`
-	// Log: the revision to start from ("" is HEAD) and how many commits.
+	// Log: the revision to start from ("" is HEAD), one whose history is
+	// left out, and how many commits.
 	Rev   string `json:"rev,omitempty"`
+	Since string `json:"since,omitempty"`
 	Limit int    `json:"limit,omitempty"`
+	// Push, pull: the local branch.
+	Branch string `json:"branch,omitempty"`
 	// Diff: the staged changes instead of the working tree's, or the
 	// working tree against Rev, and the paths to limit it to (none is all).
 	Staged bool     `json:"staged,omitempty"`
@@ -104,6 +121,10 @@ const (
 	ErrNoIdentity    = "no_identity"     // git has no name and email to record
 	ErrNothingToSave = "nothing_to_save" // the files have no changes
 	ErrConflict      = "conflict"        // unresolved conflicts stop the operation
+	ErrRejected      = "rejected"        // GitHub has newer work: get it first
+	ErrDiverged      = "diverged"        // both sides have new work: combine them
+	ErrLocalChanges  = "local_changes"   // local changes would be overwritten
+	ErrNoUpstream    = "no_upstream"     // the branch is not on GitHub
 )
 
 // Error is a failed operation.
@@ -129,6 +150,15 @@ type Result struct {
 	Branches *Branches `json:"branches,omitempty"`
 	Diff     *Diff     `json:"diff,omitempty"`
 	Commit   *Saved    `json:"commit,omitempty"`
+	Moved    *Moved    `json:"moved,omitempty"`
+}
+
+// Moved is a branch that an upload or a get-latest moved; Old equals New
+// when there was nothing to do.
+type Moved struct {
+	Branch string `json:"branch"`
+	Old    string `json:"old,omitempty"` // "" for a branch that did not exist
+	New    string `json:"new"`
 }
 
 // Saved is a new commit.
@@ -279,8 +309,18 @@ func (r *Request) Check() error {
 	if r.Version != Version {
 		return fmt.Errorf("protocol version %d, want %d", r.Version, Version)
 	}
+	if r.Since != "" && (r.Op != OpLog || !ValidRev(r.Since)) {
+		return errors.New("since is a revision, for log")
+	}
+	if r.Branch != "" && r.Op != OpPush && r.Op != OpPull {
+		return errors.New("branch is for push and pull")
+	}
 	switch r.Op {
-	case OpStatus, OpBranches:
+	case OpPush, OpPull:
+		if !ValidRefName(r.Branch) || r.Rev != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" || r.Identity != nil {
+			return fmt.Errorf("%s takes a branch", r.Op)
+		}
+	case OpStatus, OpBranches, OpFetch:
 		if r.Rev != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" || r.Identity != nil {
 			return fmt.Errorf("%s takes no arguments", r.Op)
 		}
@@ -373,7 +413,7 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		return nil, bad("protocol version %d", r.Version)
 	}
 	set := 0
-	for _, p := range []bool{r.Status != nil, r.Log != nil, r.Branches != nil, r.Diff != nil, r.Commit != nil} {
+	for _, p := range []bool{r.Status != nil, r.Log != nil, r.Branches != nil, r.Diff != nil, r.Commit != nil, r.Moved != nil} {
 		if p {
 			set++
 		}
@@ -384,7 +424,7 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		}
 		switch r.Error.Kind {
 		case ErrNotRepository, ErrNoGit, ErrBadRequest, ErrBadRevision, ErrGitFailed, ErrTooLarge,
-			ErrNoIdentity, ErrNothingToSave, ErrConflict:
+			ErrNoIdentity, ErrNothingToSave, ErrConflict, ErrRejected, ErrDiverged, ErrLocalChanges, ErrNoUpstream:
 		default:
 			return nil, bad("unknown error kind")
 		}
@@ -402,8 +442,13 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		err = checkStatus(r.Status)
 	case OpLog:
 		err = checkLog(r.Log, req.Limit)
-	case OpBranches:
+	case OpBranches, OpFetch:
 		err = checkBranches(r.Branches)
+	case OpPush, OpPull:
+		m := r.Moved
+		if m == nil || m.Branch != req.Branch || !ValidID(m.New) || (m.Old != "" && !ValidID(m.Old)) {
+			err = errors.New("bad moved branch")
+		}
 	case OpDiff:
 		err = checkDiff(r.Diff)
 	case OpCommit:

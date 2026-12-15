@@ -62,8 +62,8 @@ func TestGitOutputEscapes(t *testing.T) {
 
 type inProcess struct{ dir string }
 
-func (r inProcess) RunGit(ctx context.Context, name string, req []byte, write bool) ([]byte, error) {
-	return json.Marshal(gitop.Run(r.dir, bytes.NewReader(req)))
+func (r inProcess) RunGit(ctx context.Context, c app.Call) ([]byte, error) {
+	return json.Marshal(gitop.Run(r.dir, "", bytes.NewReader(c.Request)))
 }
 
 func TestSaveAsksFirst(t *testing.T) {

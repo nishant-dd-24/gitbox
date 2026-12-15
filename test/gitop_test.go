@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
@@ -76,5 +77,86 @@ func TestGitOpInSandbox(t *testing.T) {
 	after, _ := st.List()
 	if len(after) != len(before)+1 || after[len(after)-1].Manifest == nil || after[len(after)-1].Manifest.Reason != "before-git-op" {
 		t.Fatalf("snapshots before %d after %+v", len(before), after)
+	}
+}
+
+// PLAN 13.4 (D-054): a network operation signs in and reaches GitHub only
+// through the session's broker: an upload is never forced, the broker's
+// push policy still holds, and getting the latest only fast-forwards.
+func TestGitOpNetwork(t *testing.T) {
+	p, msgs, _, gh := sessionParamsGH(t, "octo/net")
+	p.SignIn = gh.flow(t)
+	bare := filepath.Join(gh.projects, "octo/net.git")
+	mgr, _ := workspace.NewManager(p.Config.WorkspaceRoot)
+	os.MkdirAll(mgr.StateDir, 0o700)
+	ws := filepath.Join(mgr.Root, "net")
+	os.MkdirAll(filepath.Dir(ws), 0o700)
+	hostGit := func(dir string, args ...string) string {
+		c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	hostGit(filepath.Dir(ws), "clone", "-q", bare, ws)
+
+	op := func(req gitop.Request) (*gitop.Result, error) {
+		t.Helper()
+		req.Version = gitop.Version
+		b, _ := json.Marshal(req)
+		var out []byte
+		p.GitOp = &session.GitOp{Name: req.Op, Request: b, Write: true, Network: true, Result: &out}
+		code, err := session.Run(context.Background(), p)
+		if err != nil || code != 0 {
+			t.Fatalf("%s: code %d err %v\n%s", req.Op, code, err, msgs)
+		}
+		return gitop.ParseResult(&req, out)
+	}
+
+	os.WriteFile(filepath.Join(ws, "ours.txt"), []byte("ours\n"), 0o644)
+	hostGit(ws, "add", "ours.txt")
+	hostGit(ws, "commit", "-q", "-m", "ours")
+	ours := hostGit(ws, "rev-parse", "HEAD")
+	if r, err := op(gitop.Request{Op: gitop.OpPush, Branch: "main"}); err != nil || r.Moved.New != ours {
+		t.Fatalf("upload: %+v %v\n%s", r, err, msgs)
+	}
+	if got := gh.git(bare, "rev-parse", "main"); got != ours {
+		t.Fatalf("GitHub main %s, want %s", got, ours)
+	}
+
+	// Someone else uploads; ours is refused, theirs is fetched and taken.
+	other := t.TempDir()
+	hostGit(other, "clone", "-q", bare, ".")
+	os.WriteFile(filepath.Join(other, "theirs.txt"), []byte("theirs\n"), 0o644)
+	hostGit(other, "add", "theirs.txt")
+	hostGit(other, "commit", "-q", "-m", "theirs")
+	hostGit(other, "push", "-q", "origin", "main")
+	theirs := hostGit(other, "rev-parse", "HEAD")
+	if r, err := op(gitop.Request{Op: gitop.OpFetch}); err != nil || len(r.Branches.Branches) == 0 {
+		t.Fatalf("fetch: %+v %v", r, err)
+	}
+	if got := hostGit(ws, "rev-parse", "origin/main"); got != theirs {
+		t.Fatalf("origin/main %s after fetch, want %s", got, theirs)
+	}
+	if r, err := op(gitop.Request{Op: gitop.OpPull, Branch: "main"}); err != nil || r.Moved.New != theirs {
+		t.Fatalf("get latest: %+v %v\n%s", r, err, msgs)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "theirs.txt")); err != nil {
+		t.Fatal("their file did not arrive")
+	}
+
+	// The broker's policy still holds for the helper's uploads.
+	hostGit(ws, "branch", "gitbox/recovery/x")
+	if _, err := op(gitop.Request{Op: gitop.OpPush, Branch: "gitbox/recovery/x"}); !errors.Is(err, gitop.ErrMalformed) {
+		var e *gitop.Error
+		if !errors.As(err, &e) || e.Kind != gitop.ErrGitFailed || !strings.Contains(e.Detail, "refused") {
+			t.Fatalf("push to a recovery branch: %v", err)
+		}
+	} else {
+		t.Fatalf("push to a recovery branch: %v", err)
+	}
+	if out := gh.git(bare, "branch", "--list", "gitbox/*"); out != "" {
+		t.Fatalf("a recovery branch was created: %q", out)
 	}
 }

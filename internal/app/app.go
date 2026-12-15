@@ -16,11 +16,21 @@ import (
 
 // Runner runs one `__gitop` request for the App's repository and returns
 // the helper's raw answer. In Gitbox it is a session in a verified
-// sandbox (session.GitOp); write says the operation may change the
-// workspace, so the runner takes a recovery snapshot first and fails
-// when it cannot. Tests may run the helper in process.
+// sandbox (session.GitOp). Tests may run the helper in process.
 type Runner interface {
-	RunGit(ctx context.Context, name string, request []byte, write bool) ([]byte, error)
+	RunGit(ctx context.Context, c Call) ([]byte, error)
+}
+
+// Call is one operation for a Runner.
+type Call struct {
+	Name    string // the op, for logs
+	Request []byte
+	// Write: the operation may change the workspace, so the runner takes
+	// a recovery snapshot first and fails when it cannot.
+	Write bool
+	// Network: the operation reaches GitHub through the session's broker
+	// (sign-in included); the helper is given the broker's URL.
+	Network bool
 }
 
 // App runs operations on one repository's workspace.
@@ -34,6 +44,10 @@ type App struct {
 
 // call runs req and returns the checked result.
 func (a *App) call(ctx context.Context, req gitop.Request, write bool) (*gitop.Result, error) {
+	return a.callNet(ctx, req, write, false)
+}
+
+func (a *App) callNet(ctx context.Context, req gitop.Request, write, network bool) (*gitop.Result, error) {
 	req.Version = gitop.Version
 	if err := req.Check(); err != nil {
 		return nil, fmt.Errorf("app: %s: %w", req.Op, err) // a bug in App, not a user problem
@@ -42,7 +56,7 @@ func (a *App) call(ctx context.Context, req gitop.Request, write bool) (*gitop.R
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.Runner.RunGit(ctx, req.Op, b, write)
+	out, err := a.Runner.RunGit(ctx, Call{Name: req.Op, Request: b, Write: write, Network: network})
 	if err != nil {
 		return nil, a.translate(req.Op, err)
 	}
