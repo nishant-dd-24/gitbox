@@ -1,0 +1,176 @@
+package workspace
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestParseID(t *testing.T) {
+	good := map[string]ID{
+		"":                                    {Repo: DefaultName},
+		"octo/hello":                          {"octo", "hello"},
+		"nishant-dd-24/course-management-api": {"nishant-dd-24", "course-management-api"},
+		"a/b.git":                             {"a", "b"},
+		"A1/.github":                          {"A1", ".github"},
+		"o/x_y.z":                             {"o", "x_y.z"},
+	}
+	for in, want := range good {
+		got, err := ParseID(in)
+		if err != nil || got != want {
+			t.Errorf("ParseID(%q) = %v, %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"noslash", "a/b/c", "../x", "a/..", "a/.", "-a/b", "a-/b", "a--b/c",
+		"a/b c", "a/", "/b", "a/b;rm", "a/" + string(make([]byte, 101)), "a\x00/b", "a/..hidden"} {
+		if _, err := ParseID(in); err == nil {
+			t.Errorf("ParseID(%q) accepted", in)
+		}
+	}
+}
+
+func newMgr(t *testing.T) *Manager {
+	t.Helper()
+	base := t.TempDir()
+	os.Chmod(base, 0o700)
+	m, err := NewManager(filepath.Join(base, "gitbox", "workspaces"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestOpenCreatesAndReopens(t *testing.T) {
+	m := newMgr(t)
+	id, _ := ParseID("octo/hello")
+	ws, err := m.Open(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws.Existed || ws.IsRepo || filepath.Base(ws.Path) != "hello" {
+		t.Fatalf("%+v", ws)
+	}
+	fi, _ := os.Stat(ws.Path)
+	if fi.Mode().Perm() != 0o700 {
+		t.Fatalf("mode %o", fi.Mode().Perm())
+	}
+	os.Mkdir(filepath.Join(ws.Path, ".git"), 0o700)
+	os.WriteFile(filepath.Join(ws.Path, "uncommitted.txt"), []byte("keep"), 0o600)
+	ws2, err := m.Open(id)
+	if err != nil || !ws2.Existed || !ws2.IsRepo {
+		t.Fatalf("reopen: %+v %v", ws2, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(ws2.Path, "uncommitted.txt")); string(b) != "keep" {
+		t.Fatal("uncommitted work lost")
+	}
+}
+
+func TestConflicts(t *testing.T) {
+	m := newMgr(t)
+	a, _ := ParseID("alice/tool")
+	b, _ := ParseID("bob/tool")
+	if _, err := m.Open(a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Open(b); !errors.Is(err, ErrConflict) {
+		t.Fatalf("same name, other owner: %v", err)
+	}
+	def, _ := ParseID("")
+	if _, err := m.Open(def); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := ParseID("carol/default")
+	if _, err := m.Open(c); !errors.Is(err, ErrConflict) {
+		t.Fatalf("repo named default must conflict with default workspace: %v", err)
+	}
+}
+
+func TestRefusesForeignDirectoryAndSymlink(t *testing.T) {
+	m := newMgr(t)
+	os.MkdirAll(m.Root, 0o700)
+	os.Mkdir(filepath.Join(m.Root, "preexisting"), 0o700)
+	id, _ := ParseID("x/preexisting")
+	if _, err := m.Open(id); !errors.Is(err, ErrConflict) {
+		t.Fatalf("directory not created by gitbox must not be adopted: %v", err)
+	}
+	// A symlink planted where a workspace would be created.
+	target := t.TempDir()
+	os.Symlink(target, filepath.Join(m.Root, "evil"))
+	ev, _ := ParseID("x/evil")
+	if _, err := m.Open(ev); err == nil {
+		t.Fatal("symlinked workspace accepted")
+	}
+}
+
+func TestRefusesSymlinkInsideStateForExistingWorkspace(t *testing.T) {
+	m := newMgr(t)
+	id, _ := ParseID("x/repo")
+	ws, err := m.Open(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replace the workspace with a symlink to elsewhere after registration.
+	os.Remove(ws.Path)
+	os.Symlink(t.TempDir(), ws.Path)
+	if _, err := m.Open(id); err == nil {
+		t.Fatal("workspace replaced by symlink accepted on reopen")
+	}
+}
+
+func TestRefusesWorldWritableRoot(t *testing.T) {
+	m := newMgr(t)
+	os.MkdirAll(m.Root, 0o777)
+	os.Chmod(m.Root, 0o777)
+	id, _ := ParseID("x/y")
+	if _, err := m.Open(id); err == nil {
+		t.Fatal("world-writable root accepted")
+	}
+}
+
+func TestLockIsExclusive(t *testing.T) {
+	m := newMgr(t)
+	id, _ := ParseID("x/y")
+	rel, err := m.Lock(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Lock(id); err == nil {
+		t.Fatal("second lock succeeded")
+	}
+	rel()
+	rel2, err := m.Lock(id)
+	if err != nil {
+		t.Fatal("lock not released")
+	}
+	rel2()
+}
+
+func TestDestroyRequiresExactConfirmation(t *testing.T) {
+	m := newMgr(t)
+	id, _ := ParseID("x/proj")
+	ws, _ := m.Open(id)
+	os.WriteFile(filepath.Join(ws.Path, "f"), []byte("x"), 0o600)
+	for _, wrong := range []string{"", "yes", "x/proj", "proj2"} {
+		err := m.Destroy(id, func(string) (string, error) { return wrong, nil })
+		if err == nil {
+			t.Fatalf("answer %q destroyed the workspace", wrong)
+		}
+		if _, err := os.Stat(ws.Path); err != nil {
+			t.Fatalf("workspace gone after wrong answer %q", wrong)
+		}
+	}
+	if err := m.Destroy(id, func(string) (string, error) { return "proj\n", nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(ws.Path); !os.IsNotExist(err) {
+		t.Fatal("workspace survived destroy")
+	}
+	other, _ := ParseID("y/proj")
+	if _, err := m.Open(other); err != nil {
+		t.Fatalf("name should be free after destroy: %v", err)
+	}
+	if err := m.Destroy(ID{Owner: "nobody", Repo: "none"}, func(string) (string, error) { return "none", nil }); err == nil {
+		t.Fatal("destroy of unknown workspace succeeded")
+	}
+}

@@ -30,7 +30,7 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 | ID | Task | Status |
 |----|------|--------|
 | 2.1 | Backend interface, registry, selection (explicit never substitutes) — pulled into Phase 1 for `--check` | done |
-| 2.2 | Workspace manager: id validation, path safety, ownership, metadata, conflict detection | todo |
+| 2.2 | Workspace manager: id validation, path safety, ownership, metadata, conflict detection | done |
 | 2.3 | Runtime dir (memory-backed, 0700, fs-type check) and generated `/etc` | todo |
 | 2.4 | bwrap argument builder (layout §5 of DESIGN) | todo |
 | 2.5 | `__init`: control pipes, in-sandbox verifier, shell launch | todo |
