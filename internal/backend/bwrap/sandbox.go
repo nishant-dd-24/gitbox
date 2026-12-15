@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -52,6 +53,7 @@ type Sandbox struct {
 	proceed  *os.File
 	waitErr  chan error
 	verified bool
+	nsInfo   *Info // set once bwrap reported its namespaces
 }
 
 // Descriptor numbers inside bwrap: ExtraFiles start at 3.
@@ -95,6 +97,7 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 	// If the supervisor dies, the kernel kills bwrap, which kills the
 	// whole sandbox (--die-with-parent inside).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	becomeSubreaper()
 	err = cmd.Start()
 	reportW.Close()
 	proceedR.Close()
@@ -266,6 +269,7 @@ func (s *Sandbox) Verify() (verify.Findings, error) {
 	if err := json.Unmarshal(bytes.TrimSpace(infoB), &info); err != nil {
 		return fail(fmt.Errorf("bwrap did not start the sandbox (no namespace info): %w", err))
 	}
+	s.nsInfo = &info
 	repB, err := readAllTimeout(s.report, 1<<20, s.cfg.ReportTimeout)
 	s.report.Close()
 	if err != nil {
@@ -348,4 +352,93 @@ func Describe(f verify.Findings) string {
 		}
 	}
 	return b.String()
+}
+
+// becomeSubreaper makes orphaned sandbox processes (bwrap's in-sandbox
+// init outlives the outer bwrap briefly) children of the supervisor, so
+// VerifyGone can reap them instead of waiting for the host's init.
+func becomeSubreaper() {
+	const prSetChildSubreaper = 36
+	_, _, _ = syscall.RawSyscall(syscall.SYS_PRCTL, prSetChildSubreaper, 1, 0)
+}
+
+// VerifyGone waits up to timeout for bwrap to be reaped and for every
+// process of the sandbox's PID namespace to have exited. It must be called
+// after Kill.
+func (s *Sandbox) VerifyGone(timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		left, err := s.remaining()
+		if err == nil && len(left) == 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("sandbox processes still running: %v", left)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// remaining lists host pids of the sandbox that have not exited. Exited
+// processes (zombies) are reaped when they are the supervisor's children
+// and otherwise ignored: they hold no resources and run no code.
+func (s *Sandbox) remaining() ([]int, error) {
+	select {
+	case err := <-s.waitErr:
+		s.waitErr <- err
+	default:
+		return []int{s.PID()}, nil // bwrap not reaped yet
+	}
+	if s.nsInfo == nil {
+		return nil, nil // never got past bwrap setup: no namespace to scan
+	}
+	pids, err := pidsInNamespace("/proc", fmt.Sprintf("pid:[%d]", s.nsInfo.PID))
+	if err != nil {
+		return nil, err
+	}
+	var live []int
+	for _, pid := range pids {
+		if processState(pid) == "Z" {
+			var ws syscall.WaitStatus
+			_, _ = syscall.Wait4(pid, &ws, syscall.WNOHANG, nil)
+			continue
+		}
+		live = append(live, pid)
+	}
+	return live, nil
+}
+
+func processState(pid int) string {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return ""
+	}
+	// pid (comm) S ...: comm may contain spaces and parentheses.
+	i := bytes.LastIndexByte(b, ')')
+	if i < 0 || i+2 >= len(b) {
+		return ""
+	}
+	return string(b[i+2])
+}
+
+// pidsInNamespace scans proc for processes whose PID namespace is ns.
+func pidsInNamespace(proc, ns string) ([]int, error) {
+	ents, err := os.ReadDir(proc)
+	if err != nil {
+		return nil, err
+	}
+	var out []int
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		if l, err := os.Readlink(filepath.Join(proc, e.Name(), "ns", "pid")); err == nil && l == ns {
+			out = append(out, pid)
+		}
+	}
+	return out, nil
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +84,10 @@ func run(t *testing.T, s bwrap.Spec) (string, int) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sb.Kill()
+	if err := sb.VerifyGone(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
 	b, _ := os.ReadFile(out.Name())
 	return string(b), code
 }
@@ -113,5 +118,26 @@ func TestSandboxExitCodePropagates(t *testing.T) {
 	e := setup(t)
 	if _, code := run(t, spec(t, e, "/bin/sh", "-c", "exit 7")); code != 7 {
 		t.Fatalf("exit code %d", code)
+	}
+}
+
+// Background and daemonised processes die with the sandbox: the PID
+// namespace ends when the command exits.
+func TestSandboxBackgroundProcessesDie(t *testing.T) {
+	e := setup(t)
+	n := strconv.Itoa(os.Getpid())
+	cmd := "sleep 3001." + n + " & echo $! >/workspace/bg; setsid sleep 3002." + n + " & echo $! >/workspace/daemon; sleep 0.2; exit 0"
+	_, code := run(t, spec(t, e, "/bin/sh", "-c", cmd))
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	for _, f := range []string{"bg", "daemon"} {
+		if b, err := os.ReadFile(filepath.Join(e.ws, f)); err != nil || len(strings.TrimSpace(string(b))) == 0 {
+			t.Fatalf("%s process was not started: %v", f, err)
+		}
+	}
+	out, _ := exec.Command("pgrep", "-f", "sleep 300[12]\\."+n).Output()
+	if len(strings.TrimSpace(string(out))) > 0 {
+		t.Fatalf("sandbox process survived: %s", out)
 	}
 }
