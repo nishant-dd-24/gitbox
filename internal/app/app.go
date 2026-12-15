@@ -144,3 +144,17 @@ func FileState(f gitop.File) string {
 	}
 	return words[f.Worktree]
 }
+
+// AheadBehind says how a branch compares with GitHub's copy, as last
+// fetched.
+func AheadBehind(ahead, behind int) string {
+	switch {
+	case ahead == 0 && behind == 0:
+		return "up to date, as last fetched"
+	case behind == 0:
+		return count(ahead, "checkpoint") + " not uploaded"
+	case ahead == 0:
+		return count(behind, "checkpoint") + " to get"
+	}
+	return count(ahead, "checkpoint") + " not uploaded, " + count(behind, "checkpoint") + " to get"
+}

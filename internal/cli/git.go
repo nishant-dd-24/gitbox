@@ -164,7 +164,7 @@ func showStatus(w io.Writer, s *gitop.Status) {
 		sayf(w, "On branch %s.\n", oneLine(s.Branch))
 	}
 	if s.Upstream != "" {
-		sayf(w, "Uploads go to %s: %s.\n", oneLine(s.Upstream), aheadBehind(s.Ahead, s.Behind))
+		sayf(w, "Uploads go to %s: %s.\n", oneLine(s.Upstream), app.AheadBehind(s.Ahead, s.Behind))
 	}
 	if len(s.Files) == 0 {
 		sayln(w, "No changes since the last checkpoint.")
@@ -218,7 +218,7 @@ func showBranches(w io.Writer, b *gitop.Branches) {
 		case br.Gone:
 			track = fmt.Sprintf("  (was uploaded to %s, which is gone)", oneLine(br.Upstream))
 		case br.Upstream != "":
-			track = fmt.Sprintf("  -> %s: %s", oneLine(br.Upstream), aheadBehind(br.Ahead, br.Behind))
+			track = fmt.Sprintf("  -> %s: %s", oneLine(br.Upstream), app.AheadBehind(br.Ahead, br.Behind))
 		}
 		sayf(w, "%s %s  %s%s\n", mark, oneLine(br.Name), short(br.Head), track)
 	}
@@ -254,18 +254,6 @@ func showDiff(w io.Writer, d *gitop.Diff, staged bool) {
 }
 
 // aheadBehind is the upload state of a branch, as last fetched.
-func aheadBehind(ahead, behind int) string {
-	switch {
-	case ahead == 0 && behind == 0:
-		return "up to date, as last fetched"
-	case behind == 0:
-		return count(ahead, "checkpoint") + " not uploaded"
-	case ahead == 0:
-		return count(behind, "checkpoint") + " to get"
-	}
-	return count(ahead, "checkpoint") + " not uploaded, " + count(behind, "checkpoint") + " to get"
-}
-
 func short(id string) string {
 	if len(id) > 12 {
 		return id[:12]
