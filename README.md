@@ -144,7 +144,7 @@ gitbox recover diff ID [--with ID2] [--files] [--sensitive]
 gitbox recover restore ID [--to DIR]
 gitbox recover discard ID [--yes]
 gitbox recover upload ID
-gitbox git OWNER/REPO status | log | branches | diff | save
+gitbox git OWNER/REPO status | log | branches | diff | save | upload | get
 ```
 
 - **Recovery.** Each session keeps a snapshot of the workspace's files
@@ -154,9 +154,11 @@ gitbox git OWNER/REPO status | log | branches | diff | save
   pushes one, after review and without its sensitive files, to a new
   branch `gitbox/recovery/...` that Gitbox never merges.
 - **Git without Git on the host.** `gitbox git` shows the state, history,
-  branches and changes of a workspace and saves checkpoints, each in its
-  own sandbox with no network. Saving a checkpoint asks first and takes a
-  recovery snapshot before Git runs.
+  branches and changes of a workspace, saves checkpoints, uploads them and
+  gets the latest, each in its own sandbox. Only upload and get reach
+  GitHub, through the broker after sign-in. Every change asks first or is
+  a plain fast-forward, takes a recovery snapshot before Git runs, and
+  never overwrites newer work on GitHub or merges anything silently.
 
 - **Profiles.** `strict` requires every control, including resource
   limits. `standard` runs when limits are unavailable and prints exactly
@@ -245,7 +247,7 @@ owner.
 | 10 | Emergency protocols: `--panic`, time limits | Done |
 | 11 | Installer, signed releases, documentation | Done; first signed release pending |
 | 12 | Recovery review, compare and upload (`recover diff`, `recover upload`) | Done in the CLI; screens come with 15–16 |
-| 13 | Guided Git operations (`gitbox git`) | In progress: status, history, branches, changes and checkpoints done |
+| 13 | Guided Git operations (`gitbox git`) | In progress: status, history, branches, changes, checkpoints, upload and get latest done |
 | 14 | Experience levels | Planned |
 | 15–17 | Terminal UI (Bubbletea), local web UI, external editors | Planned |
 

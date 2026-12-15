@@ -156,7 +156,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 13.1 | Git runner inside a verified sandbox with structured, validated output | done |
 | 13.2 | Status, diff, log, branches (local/remote), ahead/behind | done |
 | 13.3 | Checkpoint (commit) with file selection and preview | done |
-| 13.4 | Upload (push) and get latest (pull) with previews, conflict detection, auth-expiry handling, no silent history change | todo |
+| 13.4 | Upload (push) and get latest (pull) with previews, conflict detection, auth-expiry handling, no silent history change | done (D-054) |
 | 13.5 | Branch create/switch/delete with uncommitted-change warnings | todo |
 | 13.6 | Merge and guided conflict resolution | todo |
 | 13.7 | Undo, revert (incl. merge commits), reset soft/mixed/hard with recovery checkpoint first; block when no checkpoint is possible | todo |

@@ -93,8 +93,9 @@ Restoring never touches the workspace; copy back what you need.
 ## Git operations
 
 `gitbox git` works on a workspace without a session and without running
-Git on your computer: each command runs Git in its own sandbox, with no
-network, and Gitbox checks its answer before showing it.
+Git on your computer: each command runs Git in its own sandbox and Gitbox
+checks its answer before showing it. Only `upload` and `get` reach
+GitHub, through the session's broker, after you sign in.
 
 ```sh
 gitbox git OWNER/REPO status              # changed files and the branch
@@ -102,12 +103,24 @@ gitbox git OWNER/REPO log [--limit N]     # the latest checkpoints
 gitbox git OWNER/REPO branches            # branches here and on GitHub
 gitbox git OWNER/REPO diff [-- FILE...]   # changes since the last checkpoint
 gitbox git OWNER/REPO save [-m TEXT] [-- FILE...]
+gitbox git OWNER/REPO upload               # send checkpoints to GitHub
+gitbox git OWNER/REPO get                  # get the latest from GitHub
 ```
 
 `save` shows what the checkpoint will hold and a suggested description,
 and saves only after you answer `y`. A recovery snapshot of the workspace
 is taken first. The checkpoint is recorded with the project's own name and
 email, or else with yours from `git config --global`.
+
+`upload` lists the checkpoints on the current branch that GitHub (as last
+checked) does not have, says which changed files are not in a checkpoint
+and stay behind, and uploads only after you answer `y`. It never replaces
+newer work on GitHub: if someone uploaded since, it stops and asks you to
+get the latest first. `get` brings in what others uploaded to the current
+branch and lists it. It only adds their checkpoints on top of yours: if
+you both have new work, or your unsaved changes would be overwritten, it
+stops, changes nothing and says why. Both take a recovery snapshot first,
+and each asks you to sign in to GitHub once.
 
 `gitbox recover upload ID` puts a snapshot on GitHub as a new branch,
 `gitbox/recovery/SESSION/ID`, so the work is safe even if this computer is
