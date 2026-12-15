@@ -112,6 +112,9 @@ gitbox git OWNER/REPO combine REV          # bring another branch in
 gitbox git OWNER/REPO conflicts [FILE]     # what is left, or both versions
 gitbox git OWNER/REPO resolve --keep mine|theirs|edited -- FILE...
 gitbox git OWNER/REPO finish | abort
+gitbox git OWNER/REPO discard [-- FILE...]  # back to the last checkpoint
+gitbox git OWNER/REPO revert REV           # undo a checkpoint, keep history
+gitbox git OWNER/REPO reset REV [--hard]   # move the branch back
 ```
 
 `save` shows what the checkpoint will hold and a suggested description,
@@ -144,6 +147,21 @@ version and theirs. Settle each file with `resolve --keep mine` or
 edited file that still has conflict markers in it. `finish` records the
 combination once nothing conflicts; `abort` goes back to how things were
 before. Both ask first, and a recovery snapshot is taken before each step.
+
+There are three ways to undo, and each shows what it will do and asks
+first. `discard` puts changed files back as they were at the last
+checkpoint; new files you name are deleted, but new files Git does not
+track yet are left alone unless you name them. `revert` records a new
+checkpoint that undoes an earlier one, so history is kept and it is safe
+for work already on GitHub; for a checkpoint that combined two branches,
+it lists them and you choose the one to keep with `--parent`. `reset`
+moves the branch back to an earlier checkpoint. By default your changes
+stay in the files; `--soft` keeps them ready to save; `--hard` throws
+unsaved changes away and needs the branch's name typed. Gitbox keeps the
+checkpoint you left and prints the command that goes back. If the
+checkpoints leaving the branch are already on GitHub, it says so: revert
+them instead. Every undo takes a recovery snapshot first and does not run
+if it cannot.
 
 `gitbox recover upload ID` puts a snapshot on GitHub as a new branch,
 `gitbox/recovery/SESSION/ID`, so the work is safe even if this computer is

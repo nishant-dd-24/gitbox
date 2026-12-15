@@ -147,6 +147,7 @@ gitbox recover upload ID
 gitbox git OWNER/REPO status | log | branches | diff | save | upload | get
 gitbox git OWNER/REPO new-branch NAME | switch NAME | delete-branch NAME
 gitbox git OWNER/REPO combine REV | conflicts [PATH] | resolve --keep mine|theirs|edited -- PATH... | finish | abort
+gitbox git OWNER/REPO discard [-- PATH...] | revert REV [--parent N] | reset REV [--soft|--mixed|--hard]
 ```
 
 - **Recovery.** Each session keeps a snapshot of the workspace's files
@@ -157,8 +158,8 @@ gitbox git OWNER/REPO combine REV | conflicts [PATH] | resolve --keep mine|their
   branch `gitbox/recovery/...` that Gitbox never merges.
 - **Git without Git on the host.** `gitbox git` shows the state, history,
   branches and changes of a workspace, saves checkpoints, uploads them,
-  gets the latest, manages branches and combines them with guided
-  conflicts, each in its own sandbox. Only upload and get reach
+  gets the latest, manages branches, combines them with guided conflicts
+  and undoes work (discard, revert, reset), each in its own sandbox. Only upload and get reach
   GitHub, through the broker after sign-in. Every change asks first or is
   a plain fast-forward, takes a recovery snapshot before Git runs, and
   never overwrites newer work on GitHub or merges anything silently.
@@ -250,7 +251,7 @@ owner.
 | 10 | Emergency protocols: `--panic`, time limits | Done |
 | 11 | Installer, signed releases, documentation | Done; first signed release pending |
 | 12 | Recovery review, compare and upload (`recover diff`, `recover upload`) | Done in the CLI; screens come with 15–16 |
-| 13 | Guided Git operations (`gitbox git`) | In progress: status, history, branches, changes, checkpoints, upload, get latest, branches and combining done |
+| 13 | Guided Git operations (`gitbox git`) | In progress: status, history, branches, changes, checkpoints, upload, get latest, branches, combining and undo done |
 | 14 | Experience levels | Planned |
 | 15–17 | Terminal UI (Bubbletea), local web UI, external editors | Planned |
 
