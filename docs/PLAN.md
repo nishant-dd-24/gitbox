@@ -64,9 +64,9 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 ## Phase 5 — Authentication
 | ID | Task | Status |
 |----|------|--------|
-| 5.1 | Device-flow client (cancel, slow_down, expiry, denial) | todo |
+| 5.1 | Device-flow client (cancel, slow_down, expiry, denial) | done |
 | 5.2 | In-memory token store, wipe, non-dumpable supervisor | todo |
-| 5.3 | Git smart-HTTP broker with strict request filter | todo |
+| 5.3 | Git smart-HTTP broker with strict request filter | done |
 | 5.4 | Clone/reopen through broker, remote rewrite | todo |
 | 5.5 | Conformance: cred-*, git-hooks; fake-GitHub integration test | todo |
 | 5.R | Phase 5 review | todo |
