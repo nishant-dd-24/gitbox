@@ -48,6 +48,17 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 	if opts.Verbose {
 		level = logx.LevelDebug
 	}
+	log := logx.New(env.Stderr, level)
+	if opts.LogFile != "" {
+		// Persistent logs only on explicit request (SRS §11).
+		lf, err := logx.OpenFile(opts.LogFile)
+		if err != nil {
+			fmt.Fprintf(env.Stderr, "gitbox: log file: %v\n", err)
+			return ExitFailure
+		}
+		defer lf.Close()
+		log.AddSink(lf, logx.LevelDebug)
+	}
 	stdin, _ := env.Stdin.(*os.File)
 	stdout, _ := env.Stdout.(*os.File)
 	if stdin == nil || stdout == nil {
@@ -58,7 +69,7 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 	code, err := session.Run(ctx, session.Params{
 		Bwrap: bw.Path(), Self: bw.Self(), Config: cfg, Repo: opts.Repo, Command: opts.ExecArgs,
 		RuntimeBase: f.RuntimeBase, Stdin: stdin, Stdout: stdout, Stderr: env.Stderr,
-		Log: logx.New(env.Stderr, level),
+		Log: log,
 	})
 	if err != nil {
 		var t *session.Terminated

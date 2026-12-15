@@ -19,7 +19,7 @@ Built: Go module (stdlib only), version stamping, `make check` gate; redacting l
 Verified on build host as unprivileged `gbtest`: `gitbox --check` launches the probe sandbox and confirms, from inside, separate user/mnt/pid/net/ipc/uts namespaces, NoNewPrivs=1, empty capability sets, nested userns blocked (ENOSPC), 1 MiB tmpfs limit; runtime dir `/dev/shm/gitbox-<uid>` (no XDG_RUNTIME_DIR under `su`). Verdict correctly reports strict and standard as NOT SATISFIED because egress, pty, rlimit and cgroup enforcement are not implemented yet; exit code 1.
 
 Review findings:
-- `--verbose` and `--log-file` are parsed but not wired yet → wire in Phase 3 with the session logger.
+- `--verbose` and `--log-file` are wired to the session logger (Phase 3).
 - `--check` runs the probe once per backend (cached); Select reuses the cache.
 - Probe needs `gitbox` to be a static binary readable by the user; `make build` uses CGO_ENABLED=0. Documented requirement for packaging (Phase 11).
 - Unit tests: cli, config, profile, backend selection, cgroup discovery (fake trees), runtimedir (real /dev/shm), verify (every violation has a negative case), logx.

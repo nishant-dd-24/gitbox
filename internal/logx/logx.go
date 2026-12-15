@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -22,17 +23,22 @@ const (
 	LevelDebug
 )
 
-// Logger writes redacted, timestamped lines.
+// Logger writes redacted, timestamped lines to one or more sinks, each
+// with its own level.
 type Logger struct {
-	mu    sync.Mutex
+	mu    *sync.Mutex
+	sinks []sink
+	sid   string
+}
+
+type sink struct {
 	out   io.Writer
 	level Level
-	sid   string
 }
 
 // New returns a logger writing to out at the given level.
 func New(out io.Writer, level Level) *Logger {
-	return &Logger{out: out, level: level}
+	return &Logger{mu: &sync.Mutex{}, sinks: []sink{{out, level}}}
 }
 
 // Default returns a stderr logger at LevelInfo.
@@ -40,13 +46,23 @@ func Default() *Logger { return New(os.Stderr, LevelInfo) }
 
 // WithSession returns a copy that prefixes lines with a session ID.
 func (l *Logger) WithSession(id string) *Logger {
-	return &Logger{out: l.out, level: l.level, sid: id}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return &Logger{mu: l.mu, sinks: append([]sink(nil), l.sinks...), sid: id}
 }
 
-// SetLevel changes the level.
+// SetLevel changes the level of the first sink.
 func (l *Logger) SetLevel(lv Level) {
 	l.mu.Lock()
-	l.level = lv
+	l.sinks[0].level = lv
+	l.mu.Unlock()
+}
+
+// AddSink adds another destination with its own level (the --log-file
+// sink). Loggers derived earlier with WithSession do not see it.
+func (l *Logger) AddSink(out io.Writer, level Level) {
+	l.mu.Lock()
+	l.sinks = append(l.sinks, sink{out, level})
 	l.mu.Unlock()
 }
 
@@ -56,15 +72,51 @@ func (l *Logger) logf(lv Level, tag, format string, args ...any) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if lv > l.level {
-		return
+	var line string
+	for _, s := range l.sinks {
+		if lv > s.level {
+			continue
+		}
+		if line == "" {
+			msg := Redact(fmt.Sprintf(format, args...))
+			prefix := time.Now().UTC().Format("15:04:05")
+			if l.sid != "" {
+				prefix += " [" + l.sid + "]"
+			}
+			line = fmt.Sprintf("%s %s %s\n", prefix, tag, msg)
+		}
+		io.WriteString(s.out, line)
 	}
-	msg := Redact(fmt.Sprintf(format, args...))
-	prefix := time.Now().UTC().Format("15:04:05")
-	if l.sid != "" {
-		prefix += " [" + l.sid + "]"
+}
+
+// OpenFile opens a log file chosen by the user (--log-file) for appending.
+// It is created 0600; an existing file must be a regular file owned by
+// the caller and not readable or writable by others, and symlinks are
+// refused, so a log cannot be redirected into someone else's file.
+func OpenFile(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600) // NONBLOCK: a FIFO without a reader fails instead of hanging
+	if err != nil {
+		return nil, err
 	}
-	fmt.Fprintf(l.out, "%s %s %s\n", prefix, tag, msg)
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	switch {
+	case !fi.Mode().IsRegular():
+		err = fmt.Errorf("%s is not a regular file", path)
+	case !ok || int(st.Uid) != os.Getuid():
+		err = fmt.Errorf("%s is not owned by you", path)
+	case fi.Mode().Perm()&0o077 != 0:
+		err = fmt.Errorf("%s has mode %o; logs must not be accessible to others (chmod 600)", path, fi.Mode().Perm())
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // Errorf logs at error level.

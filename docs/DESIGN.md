@@ -160,7 +160,7 @@ Root default `~/gitbox/workspaces`; workspace `<root>/<repo>` (D-007). Identity 
 
 ## 12. Logging (SRS §11)
 
-`logx` writes to stderr at `--verbose`; a session log file exists only with `--log-file` (explicit consent). Every message passes a redactor that masks GitHub token patterns (`gh[pousr]_…`, `github_pat_…`), `Authorization:` values, and userinfo in URLs. Auth response bodies are never handed to the logger.
+`logx` writes to stderr at `--verbose`; a session log file exists only with `--log-file` (explicit consent); it receives debug-level lines, is created 0600 and opened `O_APPEND|O_NOFOLLOW|O_NONBLOCK`, and an existing file must be a regular file owned by the user with no group/other permission bits. Every message passes a redactor that masks GitHub token patterns (`gh[pousr]_…`, `github_pat_…`), `Authorization:` values, and userinfo in URLs. Auth response bodies are never handed to the logger.
 
 ## 13. Kernel and host requirements
 
