@@ -213,6 +213,9 @@ never accepted here):
 }
 ```
 
+`gitbox ui OWNER/REPO` opens the terminal interface (being built: it
+shows the changed files and finds any operation, with the command that
+runs it).
 `gitbox level` shows the experience level and changes it. The level
 decides what Gitbox shows and how it explains it, never what the sandbox
 allows or what needs your yes.

@@ -22,6 +22,12 @@ it works and what it does not protect against.
 
 With no repository, `gitbox` opens an empty default workspace.
 
+`gitbox ui OWNER/REPO` (or `default`) opens the terminal interface: the
+changed files, a key list (`?`) and a finder (`:`) that reaches every
+operation. It needs a terminal of at least 80 by 24. It is still being
+built; until it can run an operation, it shows the command that does.
+Set `ui.interface` to `cli` if you prefer the commands alone.
+
 Gitbox has three experience levels: beginner, advanced and expert. Run
 `gitbox level` to see what each shows and pick one; until you do,
 beginner is used. You can change it any time, for example
