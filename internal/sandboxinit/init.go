@@ -250,13 +250,8 @@ func attachPTY() error {
 	if n, _ := sock.Read(ack[:]); n != 1 || ack[0] != PTYReady {
 		return errors.New("supervisor did not accept the terminal")
 	}
-	// bwrap --new-session detaches the sandbox from the host terminal,
-	// but this process is not necessarily the session leader; it must be
-	// one to acquire a controlling terminal.
-	if sid, _, _ := syscall.RawSyscall(syscall.SYS_GETSID, 0, 0, 0); int(sid) != os.Getpid() {
-		if _, err := syscall.Setsid(); err != nil {
-			return fmt.Errorf("setsid: %w", err)
-		}
+	if err := becomeSessionLeader(); err != nil {
+		return err
 	}
 	if err := pty.SetControlling(slave); err != nil {
 		return fmt.Errorf("controlling terminal: %w", err)
@@ -265,6 +260,38 @@ func attachPTY() error {
 		if err := syscall.Dup3(int(slave.Fd()), fd, 0); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// becomeSessionLeader makes this process the leader of a new session, as
+// it must be to acquire a controlling terminal. bwrap --new-session
+// detaches the sandbox from the host terminal, but this process is not
+// necessarily the session leader. A container engine's init may start it
+// as a process group leader, and setsid refuses a group leader (EPERM);
+// it then first joins its parent's group, which is in the same session,
+// so that its own group no longer exists.
+func becomeSessionLeader() error {
+	pid := os.Getpid()
+	if sid, _, _ := syscall.RawSyscall(syscall.SYS_GETSID, 0, 0, 0); int(sid) == pid {
+		return nil
+	}
+	_, err := syscall.Setsid()
+	if err != syscall.EPERM || syscall.Getpgrp() != pid {
+		if err != nil {
+			return fmt.Errorf("setsid: %w", err)
+		}
+		return nil
+	}
+	parent, err := syscall.Getpgid(os.Getppid())
+	if err != nil || parent == pid {
+		return fmt.Errorf("setsid: this process leads its process group and its parent's group is unusable (%v)", err)
+	}
+	if err := syscall.Setpgid(0, parent); err != nil {
+		return fmt.Errorf("setsid: leaving the process group: %w", err)
+	}
+	if _, err := syscall.Setsid(); err != nil {
+		return fmt.Errorf("setsid: %w", err)
 	}
 	return nil
 }

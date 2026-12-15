@@ -16,6 +16,9 @@ const controlHelperEnv = "GITBOX_TEST_CONTROL_DIR"
 // control sockets on descriptors 3–5 before anything else opens a file,
 // the way `__init` does at the start of a container.
 func TestMain(m *testing.M) {
+	if os.Getenv("GITBOX_TEST_SESSION_LEADER") == "1" {
+		os.Exit(sessionLeaderHelper())
+	}
 	if dir := os.Getenv(controlHelperEnv); dir != "" {
 		os.Exit(controlHelper(dir, os.Getenv("GITBOX_TEST_CONTROL_PTY") == "1"))
 	}
@@ -44,6 +47,37 @@ func controlHelper(dir string, ptyMode bool) int {
 		return 6
 	}
 	return 0
+}
+
+// sessionLeaderHelper runs becomeSessionLeader and reports the result.
+func sessionLeaderHelper() int {
+	if err := becomeSessionLeader(); err != nil {
+		os.Stderr.WriteString(err.Error())
+		return 2
+	}
+	sid, _, _ := syscall.RawSyscall(syscall.SYS_GETSID, 0, 0, 0)
+	if int(sid) != os.Getpid() || syscall.Getpgrp() != os.Getpid() {
+		return 3
+	}
+	return 0
+}
+
+// A container engine's init can start __init as a process group leader
+// (Podman's does), which setsid alone refuses; a plain child and a
+// session leader must work as well.
+func TestBecomeSessionLeader(t *testing.T) {
+	for name, attr := range map[string]*syscall.SysProcAttr{
+		"group leader":   {Setpgid: true},
+		"plain child":    {},
+		"session leader": {Setsid: true},
+	} {
+		cmd := exec.Command(os.Args[0], "-test.run=^$")
+		cmd.Env = append(os.Environ(), "GITBOX_TEST_SESSION_LEADER=1")
+		cmd.SysProcAttr = attr
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("%s: %v: %s", name, err, out)
+		}
+	}
 }
 
 func listen(t *testing.T, dir, name string) *net.UnixListener {
