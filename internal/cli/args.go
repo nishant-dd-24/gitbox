@@ -79,16 +79,19 @@ type Options struct {
 // GitArgs are the arguments of `gitbox git` (PLAN 13.2): read-only Git
 // operations on a workspace, each run in its own sandbox.
 type GitArgs struct {
-	Action string   // one of the actions in the usage text
-	Keep   string   // resolve: "mine", "theirs" or "edited"
-	Parent int      // revert: the side of a merge commit to keep
-	Mode   string   // reset: "soft", "mixed" or "hard" ("" is mixed)
-	Branch string   // new-branch, switch, delete-branch: the branch
-	From   string   // new-branch: where it starts ("" is the current checkpoint)
-	Rev    string   // log: where to start ("" is the current commit); combine: what comes in; revert, reset: the checkpoint
-	Limit  int      // log: how many commits (0 is 20)
-	Staged bool     // diff: what the next checkpoint would hold
-	Paths  []string // diff: the files to show; save: the files to save; conflicts, resolve: the files
+	Action string // one of the actions in the usage text
+	Keep   string // resolve: "mine", "theirs" or "edited"
+	Parent int    // revert: the side of a merge commit to keep
+	Mode   string // reset: "soft", "mixed" or "hard" ("" is mixed)
+	// Replace: upload replaces GitHub's copy of the branch (a force push
+	// with a lease), after a review and the branch name typed.
+	Replace bool
+	Branch  string   // new-branch, switch, delete-branch: the branch
+	From    string   // new-branch: where it starts ("" is the current checkpoint)
+	Rev     string   // log: where to start ("" is the current commit); combine: what comes in; revert, reset: the checkpoint
+	Limit   int      // log: how many commits (0 is 20)
+	Staged  bool     // diff: what the next checkpoint would hold
+	Paths   []string // diff: the files to show; save: the files to save; conflicts, resolve: the files
 	// Message is save's description (-m); without it the user is asked,
 	// with a suggestion.
 	Message string
@@ -465,6 +468,11 @@ Commands:
                         needs the branch name typed
   git OWNER/REPO upload  review and upload the current branch's checkpoints
                         to GitHub; asks first, never overwrites newer work
+  git OWNER/REPO upload --replace
+                        replace GitHub's copy of the branch with yours
+                        (a force push with a lease): checks GitHub, lists
+                        what leaves it, keeps that here, needs the branch
+                        name typed; nothing changes if GitHub moved since
   git OWNER/REPO get     get the latest checkpoints from GitHub into the
                         current branch; only when nothing would be combined
                         or overwritten, after a recovery snapshot
@@ -546,6 +554,8 @@ func parseGit(args []string) (*Options, error) {
 			}
 		case a == "--staged":
 			g.Staged = true
+		case a == "--replace":
+			g.Replace = true
 		case a == "-v" || a == "--verbose":
 			o.Verbose = true
 		case strings.HasPrefix(a, "-"):
@@ -617,6 +627,9 @@ func parseGit(args []string) (*Options, error) {
 	}
 	if g.Keep != "" && g.Action != "resolve" {
 		return nil, usageErr("--keep only applies to git resolve")
+	}
+	if g.Replace && g.Action != "upload" {
+		return nil, usageErr("--replace only applies to git upload")
 	}
 	if g.Limit != 0 && g.Action != "log" {
 		return nil, usageErr("--limit only applies to git log")

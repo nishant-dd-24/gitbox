@@ -24,6 +24,7 @@ func TestParseGit(t *testing.T) {
 		"git octo/x diff --staged -- a.txt -b":     {Action: "diff", Staged: true, Paths: []string{"a.txt", "-b"}},
 		"git octo/x save -m Fix -- a.txt":          {Action: "save", Message: "Fix", Paths: []string{"a.txt"}},
 		"git octo/x upload":                        {Action: "upload"},
+		"git octo/x upload --replace":              {Action: "upload", Replace: true},
 		"git octo/x get":                           {Action: "get"},
 		"git octo/x new-branch idea --from v1":     {Action: "new-branch", Branch: "idea", From: "v1"},
 		"git default switch main":                  {Action: "switch", Branch: "main"},
@@ -58,7 +59,7 @@ func TestParseGit(t *testing.T) {
 		"git octo/x finish x", "git octo/x abort --keep mine",
 		"git octo/x discard a", "git octo/x revert", "git octo/x revert a --parent 0", "git octo/x revert a --hard",
 		"git octo/x reset", "git octo/x reset a --soft --hard", "git octo/x reset a --parent 1", "git octo/x reset a -- f",
-		"git octo/x log --hard",
+		"git octo/x log --hard", "git octo/x get --replace", "git octo/x reset a --replace",
 	} {
 		if _, err := Parse(strings.Fields(line)); !errors.Is(err, ErrUsage) {
 			t.Errorf("%s: %v", line, err)
@@ -399,5 +400,62 @@ func TestUndoCommands(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "reset "+head) || !strings.Contains(out.String(), "would leave the branch") {
 		t.Fatalf("reset output:\n%s", out.String())
+	}
+}
+
+// Replacing GitHub's copy needs the branch name typed, lists what leaves
+// GitHub, and says where it is kept.
+func TestReplaceCommand(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	run := func(dir string, args ...string) string {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Ada", "-c", "user.email=a@example.com"}, args...)...)
+		c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(dir, name, msg string) {
+		t.Helper()
+		os.WriteFile(filepath.Join(dir, name), []byte(msg+"\n"), 0o644)
+		run(dir, "add", name)
+		run(dir, "commit", "-q", "-m", msg)
+	}
+	remote, dir, other := t.TempDir(), t.TempDir(), t.TempDir()
+	run(remote, "init", "-q", "--bare", "-b", "main")
+	run(dir, "init", "-q", "-b", "main")
+	commit(dir, "a.txt", "Start")
+	run(dir, "push", "-q", remote, "main:main")
+	run(other, "clone", "-q", remote, ".")
+	commit(other, "b.txt", "Their work")
+	run(other, "push", "-q", "origin", "main")
+	theirs := run(other, "rev-parse", "HEAD")
+	commit(dir, "c.txt", "My work")
+
+	a := &app.App{Repo: "octo/x", Runner: inProcess{dir: dir, remote: remote}}
+	ctx := context.Background()
+	var out, errb bytes.Buffer
+	env := Env{Stdout: &out, Stderr: &errb, Stdin: strings.NewReader("y\n")}
+	if code := runReplace(ctx, a, "octo/x", env); code != ExitFailure || run(remote, "rev-parse", "main") != theirs {
+		t.Fatalf("replaced on a y: %d\n%s%s", code, out.String(), errb.String())
+	}
+	if !strings.Contains(out.String(), "Their work") || !strings.Contains(out.String(), "My work") ||
+		!strings.Contains(out.String(), gitop.ReplacedRef("main", theirs)) {
+		t.Fatalf("review:\n%s", out.String())
+	}
+	out.Reset()
+	env.Stdin = strings.NewReader("main\n")
+	if code := runReplace(ctx, a, "octo/x", env); code != ExitOK {
+		t.Fatalf("replace: %d\n%s%s", code, out.String(), errb.String())
+	}
+	if run(remote, "rev-parse", "main") != run(dir, "rev-parse", "HEAD") || run(dir, "rev-parse", gitop.ReplacedRef("main", theirs)) != theirs {
+		t.Fatal("not replaced, or their work not kept")
+	}
+	if !strings.Contains(out.String(), "combine "+theirs) {
+		t.Fatalf("no way back shown:\n%s", out.String())
 	}
 }
