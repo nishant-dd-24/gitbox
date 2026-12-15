@@ -50,6 +50,7 @@ type Options struct {
 	LogFile    string
 	Verbose    bool
 	ExecArgs   []string // command to run instead of the interactive shell
+	Raw        []string // the arguments as given, for re-execution
 }
 
 // ErrUsage marks errors caused by invalid arguments.

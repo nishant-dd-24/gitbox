@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
+	"github.com/nishant-dd-24/gitbox/internal/session"
 )
 
 // runCleanup implements `gitbox --cleanup`: remove state left by sessions
@@ -15,7 +16,7 @@ func runCleanup(env Env) int {
 		fmt.Fprintf(env.Stderr, "gitbox: %v\n", err)
 		return ExitFailure
 	}
-	stale, err := runtimedir.Sweep(base, false)
+	stale, err := session.SweepStale(base)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "gitbox: %v\n", err)
 		return ExitFailure

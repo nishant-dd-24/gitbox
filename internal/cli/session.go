@@ -44,6 +44,27 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 		fmt.Fprintf(env.Stderr, "gitbox: backend %s cannot run sessions in this build\n", sel.Backend.Name())
 		return ExitNotBuiltYet
 	}
+	plan, err := planCgroups(sel.Capabilities.Set, f.Cgroup, os.Getenv(scopeEnv) != "")
+	if err != nil {
+		if p.Required.Has(profile.MemoryLimit) {
+			fmt.Fprintf(env.Stderr, "gitbox: cannot apply resource limits: %v\n", err)
+			return ExitFailure
+		}
+		// Best effort (standard profile): run without, and say so.
+		fmt.Fprintf(env.Stderr, "gitbox: NOT ENFORCED in this session: memory, process and CPU limits (%v)\n", err)
+	}
+	if plan == cgroupReexec {
+		err := reexecInScope(bw.Self(), opts.Raw)
+		fmt.Fprintf(env.Stderr, "gitbox: cannot apply resource limits: %v\n", err)
+		return ExitFailure
+	}
+	if u := sel.Verdict.Unenforced; len(u) > 0 {
+		names := make([]string, len(u))
+		for i, c := range u {
+			names[i] = string(c)
+		}
+		fmt.Fprintf(env.Stderr, "gitbox: NOT ENFORCED in this session: %s\n", strings.Join(names, ", "))
+	}
 	level := logx.LevelError
 	if opts.Verbose {
 		level = logx.LevelDebug
@@ -69,7 +90,7 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 	code, err := session.Run(ctx, session.Params{
 		Bwrap: bw.Path(), Self: bw.Self(), Config: cfg, Repo: opts.Repo, Command: opts.ExecArgs,
 		RuntimeBase: f.RuntimeBase, Stdin: stdin, Stdout: stdout, Stderr: env.Stderr,
-		Log: log,
+		Log: log, Cgroups: plan == cgroupUse,
 	})
 	if err != nil {
 		var t *session.Terminated

@@ -31,6 +31,9 @@ type Env struct {
 // Main runs the CLI and returns the process exit code.
 func Main(args []string, env Env) int {
 	opts, err := Parse(args)
+	if opts != nil {
+		opts.Raw = args
+	}
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "gitbox: %v\nRun 'gitbox --help' for usage.\n", err)
 		return ExitUsage
