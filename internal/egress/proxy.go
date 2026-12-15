@@ -96,7 +96,7 @@ func (p *Proxy) Serve(l net.Listener) error {
 	p.mu.Lock()
 	if p.done {
 		p.mu.Unlock()
-		return nil
+		return l.Close()
 	}
 	p.ln = l
 	p.conns = map[net.Conn]bool{}
@@ -135,9 +135,14 @@ func (p *Proxy) Serve(l net.Listener) error {
 }
 
 // Close stops accepting and tears down every open tunnel. After Close
-// returns, no connection made through the proxy remains open.
+// returns, no connection made through the proxy remains open. Calling it
+// again does nothing.
 func (p *Proxy) Close() error {
 	p.mu.Lock()
+	if p.done {
+		p.mu.Unlock()
+		return nil
+	}
 	p.done = true
 	ln := p.ln
 	conns := p.conns
