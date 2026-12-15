@@ -108,6 +108,10 @@ gitbox git OWNER/REPO get                  # get the latest from GitHub
 gitbox git OWNER/REPO new-branch NAME [--from REV]
 gitbox git OWNER/REPO switch NAME
 gitbox git OWNER/REPO delete-branch NAME
+gitbox git OWNER/REPO combine REV          # bring another branch in
+gitbox git OWNER/REPO conflicts [FILE]     # what is left, or both versions
+gitbox git OWNER/REPO resolve --keep mine|theirs|edited -- FILE...
+gitbox git OWNER/REPO finish | abort
 ```
 
 `save` shows what the checkpoint will hold and a suggested description,
@@ -131,6 +135,15 @@ along, so it lists them and asks first. `delete-branch` deletes a branch
 on this computer only, after a yes; a branch with checkpoints no other
 branch has also needs its name typed. Gitbox keeps its last checkpoint
 anyway and prints the command that brings it back.
+
+`combine` brings the checkpoints of another branch into the current one.
+It lists them and asks first. Where both sides changed the same lines it
+stops, records nothing, and lists the files. `conflicts FILE` shows your
+version and theirs. Settle each file with `resolve --keep mine` or
+`--keep theirs`, or edit it and use `--keep edited`; Gitbox refuses an
+edited file that still has conflict markers in it. `finish` records the
+combination once nothing conflicts; `abort` goes back to how things were
+before. Both ask first, and a recovery snapshot is taken before each step.
 
 `gitbox recover upload ID` puts a snapshot on GitHub as a new branch,
 `gitbox/recovery/SESSION/ID`, so the work is safe even if this computer is
