@@ -274,7 +274,7 @@ func (s *snapshotter) periodic(ctx context.Context, every time.Duration) func() 
 // session still runs, but if it is interrupted the next start cannot
 // tell; the user is told.
 func openJournal(p Params, stateDir, id string, wid workspace.ID, log *logx.Logger) *recovery.Journal {
-	if p.Upload != nil {
+	if p.Upload != nil || p.GitOp != nil {
 		return nil // nothing of the user's runs; there is nothing to recover
 	}
 	j, err := recovery.OpenJournal(stateDir, id)
@@ -296,7 +296,7 @@ func openJournal(p Params, stateDir, id string, wid workspace.ID, log *logx.Logg
 // session still runs: its work stays in the workspace, and the user is
 // told that no recovery copies will be kept.
 func newSnapshotter(p Params, stateDir string, wid workspace.ID, wsPath, id, runDir string, cg *cgroup.Session, j *recovery.Journal, log *logx.Logger) *snapshotter {
-	if p.Upload != nil {
+	if p.Upload != nil || (p.GitOp != nil && !p.GitOp.Write) {
 		return nil
 	}
 	store, err := recovery.Open(stateDir, wid.Repo)

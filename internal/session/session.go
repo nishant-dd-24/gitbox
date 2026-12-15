@@ -23,6 +23,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/broker"
 	"github.com/nishant-dd-24/gitbox/internal/cgroup"
 	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/egress"
 	"github.com/nishant-dd-24/gitbox/internal/gitprep"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
 	"github.com/nishant-dd-24/gitbox/internal/profile"
@@ -91,7 +92,28 @@ type Params struct {
 	SnapshotEvery time.Duration
 	// Upload makes this a recovery upload session (PLAN 12.7, D-052).
 	Upload *Upload
+	// GitOp makes this a Git operation session (PLAN 13.1, D-053).
+	GitOp *GitOp
 }
+
+// GitOp is one Git operation run by the helper (`__gitop`) in a sandbox
+// that has no network, no terminal and no sign-in: the request goes to
+// its standard input and Result receives its standard output, at most
+// gitop.MaxResultBytes. The workspace is read-only unless Write is set;
+// a writing operation is preceded by a recovery snapshot and does not
+// run when that snapshot cannot be taken (addendum §10.1). No journal is
+// written and no snapshot is taken at the end. Stdin and Stdout of the
+// Params are not used.
+type GitOp struct {
+	Name    string // for the log, e.g. "status"
+	Request []byte
+	Write   bool
+	Result  *[]byte
+}
+
+// ErrNoWorkspace is returned by a Git operation on a repository that has
+// no workspace yet.
+var ErrNoWorkspace = errors.New("this repository has no workspace yet")
 
 // Upload is a recovery upload. The sandbox gets Dir, staged by
 // recovery.Upload.Stage, read-only as /workspace in place of the user's
@@ -200,6 +222,8 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	var tok *auth.Token
 	if wid.IsDefault() {
 		_ = m.To(Authenticating, "skipped: default workspace has no repository")
+	} else if p.GitOp != nil {
+		_ = m.To(Authenticating, "skipped: a local Git operation needs no credential")
 	} else {
 		_ = m.To(Authenticating, "")
 		if tok, err = signIn(ctx, p.Config, p.SignIn, wid, p.Stderr, log); err != nil {
@@ -225,6 +249,13 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		}
 		ws.Path = p.Upload.Dir
 		log.Infof("recovery upload from %s", ws.Path)
+	} else if p.GitOp != nil {
+		// An operation never creates a workspace.
+		ws.Path = mgr.Path(wid)
+		if fi, err := os.Lstat(ws.Path); err != nil || !fi.IsDir() {
+			return -1, ErrNoWorkspace
+		}
+		log.Infof("git %s in %s", p.GitOp.Name, ws.Path)
 	} else {
 		if ws, err = mgr.Open(wid); err != nil {
 			return -1, err
@@ -275,16 +306,20 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 			cancel(&Terminated{Reason: what + " failed: " + err.Error(), Code: ExitGitbox})
 		}
 	}
-	proxy, err := startEgress(p.Config.Network, rt.Join(egressSocket), p.EgressResolve, log, failed("the egress proxy"))
-	if err != nil {
-		return -1, fmt.Errorf("egress proxy: %w", err)
-	}
-	cleanup.add("close egress proxy", proxy.Close)
-	sockets := map[string]string{egressInside: rt.Join(egressSocket)}
-	forward := []string{egressPort + "=" + egressInside}
+	sockets := map[string]string{}
+	var forward []string
 	env := map[string]string{}
-	for k, v := range proxyEnv {
-		env[k] = v
+	var proxy *egress.Proxy
+	if p.GitOp == nil {
+		if proxy, err = startEgress(p.Config.Network, rt.Join(egressSocket), p.EgressResolve, log, failed("the egress proxy")); err != nil {
+			return -1, fmt.Errorf("egress proxy: %w", err)
+		}
+		cleanup.add("close egress proxy", proxy.Close)
+		sockets[egressInside] = rt.Join(egressSocket)
+		forward = append(forward, egressPort+"="+egressInside)
+		for k, v := range proxyEnv {
+			env[k] = v
+		}
 	}
 	if !p.InstallScripts {
 		for k, v := range installScriptsOffEnv {
@@ -292,7 +327,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		}
 	}
 	var gitBroker *broker.Broker
-	if !wid.IsDefault() {
+	if !wid.IsDefault() && p.GitOp == nil {
 		if gitBroker, err = startBroker(wid, tok, p.GitHubURL, rt.Join(gitSocket), p.Config, log, failed("the Git broker")); err != nil {
 			return -1, fmt.Errorf("git broker: %w", err)
 		}
@@ -319,6 +354,8 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		cmd = []string{shell}
 	}
 	switch {
+	case p.GitOp != nil:
+		cmd = []string{insideBin, "__gitop"}
 	case p.Upload != nil:
 		cmd = []string{insideBin, "__recoverpush", remoteURL(wid), "/workspace"}
 	case !wid.IsDefault():
@@ -329,10 +366,19 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	// workspace lock are released (cleanup runs last added first).
 	snap := newSnapshotter(p, mgr.StateDir, wid, ws.Path, id, rt.Path, cg, journal, log)
 	var started atomic.Bool
-	if snap != nil {
+	if snap != nil && p.GitOp == nil {
 		cleanup.addWithin("save recovery snapshot", snapshotStepTimeout, snapshotAtEnd(snap, started.Load, p.Stderr))
 	}
-	term, err := newTerminal(p.Stdin, p.Stdout, p.Stderr)
+	stdin, stdout := p.Stdin, p.Stdout
+	var op *gitOpIO
+	if p.GitOp != nil {
+		if op, err = newGitOpIO(p.GitOp); err != nil {
+			return -1, err
+		}
+		cleanup.add("close git operation pipes", op.close)
+		stdin, stdout = op.inR, op.outW
+	}
+	term, err := newTerminal(stdin, stdout, p.Stderr)
 	if err != nil {
 		return -1, err
 	}
@@ -343,7 +389,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	lim := p.Config.Limits
 	sio := term.configure()
 	launch := backend.Launch{
-		ID: id, RunDir: rt.Path, Workspace: ws.Path, WorkspaceReadOnly: p.Upload != nil, Etc: etc,
+		ID: id, RunDir: rt.Path, Workspace: ws.Path, WorkspaceReadOnly: p.Upload != nil || (p.GitOp != nil && !p.GitOp.Write), Etc: etc,
 		ExtraRO: p.Config.Toolchain.ExtraROPaths, Sockets: sockets, Forward: forward,
 		Env:     backend.SandboxEnv(id, shell, os.Getenv("TERM"), env),
 		Command: cmd, TmpfsBytes: int64(lim.TmpfsMiB) << 20, NoFile: uint64(lim.OpenFiles),
@@ -364,7 +410,16 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	if snap != nil {
 		snap.template = launch
-		snap.reconcile(ctx, mgr.StateDir, wid.Repo, p.Stderr)
+		if p.GitOp != nil {
+			// Addendum §10.1: no checkpoint, no change.
+			if _, err := snap.take(ctx, recovery.ReasonBeforeGitOp, recovery.Complete); err != nil {
+				return -1, fmt.Errorf("the recovery snapshot before %s could not be taken, so nothing was changed: %w", p.GitOp.Name, err)
+			}
+		} else {
+			snap.reconcile(ctx, mgr.StateDir, wid.Repo, p.Stderr)
+		}
+	} else if p.GitOp != nil && p.GitOp.Write {
+		return -1, fmt.Errorf("recovery snapshots are off, so %s was not run", p.GitOp.Name)
 	}
 	sb, err := p.Backend.Start(ctx, launch)
 	if err != nil {
@@ -372,6 +427,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	started.Store(true)
 	term.started()
+	if op != nil {
+		op.started()
+	}
 	cleanup.add("terminate sandbox", func() error {
 		if cg != nil {
 			if err := cg.Kill(); err != nil {
@@ -388,7 +446,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	// Runs first in cleanup (DESIGN §7 step 1); the later step above is
 	// a no-op by then.
-	cleanup.add("stop accepting egress connections", proxy.Close)
+	if proxy != nil {
+		cleanup.add("stop accepting egress connections", proxy.Close)
+	}
 	if gitBroker != nil {
 		cleanup.add("stop accepting git broker connections", gitBroker.Close)
 	}
@@ -406,7 +466,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, err
 	}
 	_ = m.To(Running, "")
-	if snap != nil && p.SnapshotEvery >= 0 {
+	if snap != nil && p.GitOp == nil && p.SnapshotEvery >= 0 {
 		every := p.SnapshotEvery
 		if every == 0 {
 			every = periodicSnapshotEvery
@@ -430,6 +490,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return t.Code, nil
 	}
 	log.Infof("command exited with status %d", code)
+	if op != nil && err == nil {
+		err = op.result()
+	}
 	return code, err
 }
 

@@ -53,6 +53,9 @@ const (
 	ReasonSessionEnd  = "session-end"
 	ReasonPeriodic    = "periodic"
 	ReasonInterrupted = "interrupted"
+	// ReasonBeforeGitOp: taken before a Git operation that changes the
+	// workspace (addendum §10.1, D-053).
+	ReasonBeforeGitOp = "before-git-op"
 )
 
 // Consistency of a snapshot's contents.
@@ -362,7 +365,7 @@ func (m *Manifest) validate() error {
 		return bad("bad base commit")
 	}
 	switch m.Reason {
-	case ReasonSessionEnd, ReasonPeriodic, ReasonInterrupted:
+	case ReasonSessionEnd, ReasonPeriodic, ReasonInterrupted, ReasonBeforeGitOp:
 	default:
 		return bad("unknown reason %q", m.Reason)
 	}
