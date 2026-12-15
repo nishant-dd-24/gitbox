@@ -15,6 +15,7 @@ import (
 
 	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/cgroup"
+	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
@@ -35,7 +36,7 @@ const (
 	maxListerStderr     = 4096
 	// periodicSnapshotEvery is how often the workspace is copied while
 	// the command runs (D-046).
-	periodicSnapshotEvery = 5 * time.Minute
+	periodicSnapshotEvery = config.DefaultSnapshotInterval
 )
 
 // snapshotter takes the recovery snapshots of one session.
@@ -297,6 +298,13 @@ func openJournal(p Params, stateDir, id string, wid workspace.ID, log *logx.Logg
 // told that no recovery copies will be kept.
 func newSnapshotter(p Params, stateDir string, wid workspace.ID, wsPath, id, runDir string, cg *cgroup.Session, j *recovery.Journal, log *logx.Logger) *snapshotter {
 	if p.Upload != nil || (p.GitOp != nil && !p.GitOp.Write) {
+		return nil
+	}
+	if p.Config != nil && !p.Config.Recovery.Enabled {
+		log.Infof("recovery snapshots are off in the configuration (recovery.enabled)")
+		if p.GitOp == nil {
+			fmt.Fprintln(p.Stderr, "gitbox: recovery snapshots are OFF for this session: recovery.enabled is false in the configuration.")
+		}
 		return nil
 	}
 	store, err := recovery.Open(stateDir, wid.Repo)

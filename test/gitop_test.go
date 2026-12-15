@@ -96,6 +96,25 @@ func TestGitOpInSandbox(t *testing.T) {
 	if _, err := run(false); err != nil {
 		t.Fatalf("a read needs no snapshot: %v", err)
 	}
+
+	// D-060: with recovery turned off in the configuration, writes are
+	// refused for the same reason, and say why; reads still run.
+	os.Chmod(st.Dir(), 0o700)
+	p.Config.Recovery.Enabled = false
+	defer func() { p.Config.Recovery.Enabled = true }()
+	p.GitOp = &session.GitOp{Name: "discard", Request: b, Write: true, Result: &out}
+	if _, err := session.Run(context.Background(), p); err == nil || !strings.Contains(err.Error(), "recovery.enabled") {
+		t.Fatalf("discard with recovery off: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "new.txt")); err != nil {
+		t.Fatalf("a write ran with recovery off: %v", err)
+	}
+	if _, err := run(false); err != nil {
+		t.Fatalf("a read with recovery off: %v", err)
+	}
+	if now, _ := st.List(); len(now) != len(after) {
+		t.Fatalf("a snapshot was taken with recovery off")
+	}
 }
 
 // PLAN 13.9 (D-059): rearranging runs git rebase in the sandbox, with

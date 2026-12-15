@@ -86,10 +86,6 @@ type Params struct {
 	// tests set them, to use a fake GitHub.
 	SignIn    *auth.Flow
 	GitHubURL string
-	// SnapshotEvery is the period of recovery snapshots while the
-	// command runs: 0 selects every 5 minutes (D-046), a negative value
-	// turns them off. Only tests set it.
-	SnapshotEvery time.Duration
 	// Upload makes this a recovery upload session (PLAN 12.7, D-052).
 	Upload *Upload
 	// GitOp makes this a Git operation session (PLAN 13.1, D-053).
@@ -445,6 +441,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 			snap.reconcile(ctx, mgr.StateDir, wid.Repo, p.Stderr)
 		}
 	} else if p.GitOp != nil && p.GitOp.Write {
+		if p.Config != nil && !p.Config.Recovery.Enabled {
+			return -1, fmt.Errorf("recovery snapshots are turned off in the configuration (recovery.enabled), and every Git change needs one first, so %s was not run", p.GitOp.Name)
+		}
 		return -1, fmt.Errorf("recovery snapshots are off, so %s was not run", p.GitOp.Name)
 	}
 	sb, err := p.Backend.Start(ctx, launch)
@@ -492,10 +491,11 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, err
 	}
 	_ = m.To(Running, "")
-	if snap != nil && p.GitOp == nil && p.SnapshotEvery >= 0 {
-		every := p.SnapshotEvery
-		if every == 0 {
-			every = periodicSnapshotEvery
+	if snap != nil && p.GitOp == nil {
+		// The configuration's recovery.snapshot_interval (D-046, D-060).
+		every := periodicSnapshotEvery
+		if p.Config != nil {
+			every = p.Config.Recovery.Interval()
 		}
 		// Added after "terminate sandbox", so it runs before it: a
 		// snapshot in progress is stopped, not killed half-way.

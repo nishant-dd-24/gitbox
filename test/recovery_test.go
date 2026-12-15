@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/session"
@@ -142,6 +141,23 @@ func TestSessionEndSnapshotWithoutRepository(t *testing.T) {
 	}
 }
 
+// D-060: recovery.enabled false keeps no copies, and says so.
+func TestSessionRecoveryOff(t *testing.T) {
+	p, msgs, _ := sessionParams(t, "", "/bin/sh", "-c", "echo draft > /workspace/draft.txt")
+	p.Config.Recovery.Enabled = false
+	code, err := session.Run(context.Background(), p)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d err %v\n%s", code, err, msgs)
+	}
+	all, err := recoveryStore(t, p, workspace.DefaultName).List()
+	if err != nil || len(all) != 0 {
+		t.Fatalf("snapshots %+v %v", all, err)
+	}
+	if !strings.Contains(msgs.String(), "recovery.enabled is false") {
+		t.Fatalf("not told:\n%s", msgs)
+	}
+}
+
 // A lister that fails leaves the session's result alone: the work is still
 // in the workspace, and the user is told that no copy was saved.
 func TestSessionEndSnapshotFailureReported(t *testing.T) {
@@ -188,7 +204,9 @@ echo two > /workspace/f
 sleep 1.5
 `
 	p, msgs, _ := sessionParams(t, "", "/bin/sh", "-c", script)
-	p.SnapshotEvery = 400 * time.Millisecond
+	// The interval comes from the configuration (D-060); Validate keeps
+	// a real one at 30s or more, so it is set directly here.
+	p.Config.Recovery.SnapshotInterval = "400ms"
 	code, err := session.Run(context.Background(), p)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v\n%s", code, err, msgs)
