@@ -133,6 +133,7 @@ func TestMemoryLimitEnforced(t *testing.T) {
 	p, outPath := cgroupParams(t, "/usr/bin/perl", "-e",
 		`my $b = "x" x 400_000_000; print "survived ", length($b), "\n";`)
 	p.Config.Limits.MemoryMiB = 64
+	syncLimits(&p)
 	code, err := session.Run(context.Background(), p)
 	if err != nil {
 		t.Fatal(err)
@@ -163,6 +164,7 @@ for (1 .. 200) {
 print "forked $n\n";
 `)
 	p.Config.Limits.Pids = 32
+	syncLimits(&p)
 	code, err := session.Run(context.Background(), p)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v", code, err)

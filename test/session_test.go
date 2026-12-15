@@ -49,11 +49,7 @@ func sessionParamsGH(t *testing.T, repo string, cmd ...string) (session.Params, 
 		RuntimeBase: base, Stdin: devnull, Stdout: out, Stderr: msgs,
 		Log: logx.New(msgs, logx.LevelDebug),
 	}
-	if isContainer() {
-		// The engine applies the limits (Params.Limits).
-		l := cfg.Limits
-		p.Limits = backend.Limits{MemoryMiB: l.MemoryMiB, CPUs: l.CPUs, Pids: l.Pids}
-	}
+	syncLimits(&p)
 	var gh *fakeGitHub
 	if repo != "" {
 		gh = newFakeGitHub(t)
@@ -160,4 +156,15 @@ func TestSessionAllowDebugging(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, msgs)
 		}
 	}
+}
+
+// syncLimits copies the configured limits into Params.Limits for a
+// backend that applies its own (a container engine); call it again after
+// changing p.Config.Limits, or the engine enforces the old values.
+func syncLimits(p *session.Params) {
+	if !isContainer() {
+		return
+	}
+	l := p.Config.Limits
+	p.Limits = backend.Limits{MemoryMiB: l.MemoryMiB, CPUs: l.CPUs, Pids: l.Pids}
 }
