@@ -116,6 +116,9 @@ gitbox git OWNER/REPO finish | abort
 gitbox git OWNER/REPO discard [-- FILE...]  # back to the last checkpoint
 gitbox git OWNER/REPO revert REV           # undo a checkpoint, keep history
 gitbox git OWNER/REPO reset REV [--hard]   # move the branch back
+gitbox git OWNER/REPO amend [-m TEXT] [-- FILE...]  # change the last checkpoint
+gitbox git OWNER/REPO copy REV             # repeat a checkpoint here
+gitbox git OWNER/REPO rearrange REV [STEP...]  # reorder, drop or fold checkpoints
 ```
 
 `save` shows what the checkpoint will hold and a suggested description,
@@ -175,6 +178,24 @@ checkpoint you left and prints the command that goes back. If the
 checkpoints leaving the branch are already on GitHub, it says so: revert
 them instead. Every undo takes a recovery snapshot first and does not run
 if it cannot.
+
+Three commands change history on your computer, for when you know you
+want that. `amend` changes the last checkpoint: a new description with
+`-m`, changed files added after `--`, or both. `copy` makes another
+checkpoint's changes again on this branch, by the same author; like
+`revert`, it needs `--parent` for a checkpoint that combined branches.
+`rearrange REV` lists the checkpoints after REV, numbered from the
+oldest; run it again with every number once, in the order you want:
+`2 1 3` swaps the first two, `drop:2` leaves one out, `fold:3` folds one
+into the one before it (keeping that one's description) and `join:3` does
+the same keeping both descriptions. Each shows what will happen and asks
+first. Amend and rearrange keep the branch as it was and print the
+command that goes back; if the checkpoints are already on GitHub they say
+so, because uploading afterwards needs `upload --replace`. Where copying
+or rearranging conflicts, settle the files as for `combine`; while
+rearranging, `mine` is the branch as arranged so far and `theirs` the
+checkpoint being placed, and `finish` may stop again at the next one. A
+checkpoint that ends up changing nothing is left out.
 
 `gitbox recover upload ID` puts a snapshot on GitHub as a new branch,
 `gitbox/recovery/SESSION/ID`, so the work is safe even if this computer is

@@ -148,6 +148,7 @@ gitbox git OWNER/REPO status | log | branches | diff | save | upload [--replace]
 gitbox git OWNER/REPO new-branch NAME | switch NAME | delete-branch NAME
 gitbox git OWNER/REPO combine REV | conflicts [PATH] | resolve --keep mine|theirs|edited -- PATH... | finish | abort
 gitbox git OWNER/REPO discard [-- PATH...] | revert REV [--parent N] | reset REV [--soft|--mixed|--hard]
+gitbox git OWNER/REPO amend [-m TEXT] [-- PATH...] | copy REV [--parent N] | rearrange REV [STEP...]
 ```
 
 - **Recovery.** Each session keeps a snapshot of the workspace's files
