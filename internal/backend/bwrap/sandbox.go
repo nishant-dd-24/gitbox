@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/pty"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxinit"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
 )
@@ -25,6 +26,10 @@ type StartConfig struct {
 	Bwrap  string
 	Spec   Spec
 	NoFile uint64
+	// PTY makes __init allocate the terminal inside the sandbox and pass
+	// the master back (ReceivePTY). Stdin/Stdout/Stderr then only carry
+	// bwrap's own messages and must not be a terminal.
+	PTY    bool
 	Stdin  *os.File
 	Stdout *os.File
 	Stderr *os.File
@@ -51,13 +56,16 @@ type Sandbox struct {
 	info     io.ReadCloser
 	report   *os.File
 	proceed  *os.File
+	ptySock  *os.File
 	waitErr  chan error
 	verified bool
 	nsInfo   *Info // set once bwrap reported its namespaces
 }
 
-// Descriptor numbers inside bwrap: ExtraFiles start at 3.
-const infoFDNum = 5
+// Descriptor numbers inside bwrap: ExtraFiles start at 3 (report, go-ahead,
+// pty socket); bwrap's info descriptor comes last and is not inherited by
+// the sandbox.
+const infoFDNum = 6
 
 // Start launches bwrap. The command inside does not run until Proceed is
 // called after a successful Verify.
@@ -67,7 +75,7 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 	}
 	spec := cfg.Spec
 	spec.InfoFD = infoFDNum
-	spec.Command = sandboxinit.Args(InsideBinary, cfg.NoFile, writableTmpfs, cfg.Spec.Command)
+	spec.Command = sandboxinit.Args(InsideBinary, cfg.NoFile, cfg.PTY, writableTmpfs, cfg.Spec.Command)
 	args, err := Args(spec)
 	if err != nil {
 		return nil, err
@@ -93,7 +101,31 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 	cmd := exec.CommandContext(ctx, cfg.Bwrap, args...)
 	cmd.Env = []string{} // bwrap itself needs nothing; --clearenv/--setenv build the sandbox env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = cfg.Stdin, cfg.Stdout, cfg.Stderr
-	cmd.ExtraFiles = []*os.File{reportW, proceedR, infoW} // 3, 4, 5
+	// Without a pty, fd 5 is /dev/null so the numbering stays fixed;
+	// __init closes it (with 3 and 4) before running the command.
+	var ptyParent, ptyChild *os.File
+	if cfg.PTY {
+		fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+		if err != nil {
+			reportR.Close()
+			reportW.Close()
+			proceedR.Close()
+			proceedW.Close()
+			infoR.Close()
+			infoW.Close()
+			return nil, err
+		}
+		ptyParent, ptyChild = os.NewFile(uintptr(fds[0]), "pty-parent"), os.NewFile(uintptr(fds[1]), "pty-child")
+	} else if ptyChild, err = os.Open(os.DevNull); err != nil {
+		reportR.Close()
+		reportW.Close()
+		proceedR.Close()
+		proceedW.Close()
+		infoR.Close()
+		infoW.Close()
+		return nil, err
+	}
+	cmd.ExtraFiles = []*os.File{reportW, proceedR, ptyChild, infoW} // 3, 4, 5, 6
 	// If the supervisor dies, the kernel kills bwrap, which kills the
 	// whole sandbox (--die-with-parent inside).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
@@ -102,13 +134,17 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 	reportW.Close()
 	proceedR.Close()
 	infoW.Close()
+	ptyChild.Close()
 	if err != nil {
 		reportR.Close()
 		proceedW.Close()
 		infoR.Close()
+		if ptyParent != nil {
+			ptyParent.Close()
+		}
 		return nil, fmt.Errorf("start bwrap: %w", err)
 	}
-	s := &Sandbox{cmd: cmd, cfg: cfg, info: infoR, report: reportR, proceed: proceedW, waitErr: make(chan error, 1)}
+	s := &Sandbox{cmd: cmd, cfg: cfg, info: infoR, report: reportR, proceed: proceedW, ptySock: ptyParent, waitErr: make(chan error, 1)}
 	go func() { s.waitErr <- cmd.Wait() }()
 	return s, nil
 }
@@ -141,7 +177,7 @@ func Expect(spec Spec, nofile uint64) (*Expectation, error) {
 	e := &Expectation{
 		Tmpfs:  map[string]uint64{},
 		Env:    map[string]bool{},
-		FDs:    []int{0, 1, 2, sandboxinit.ReportFD, sandboxinit.ProceedFD},
+		FDs:    []int{0, 1, 2, sandboxinit.ReportFD, sandboxinit.ProceedFD, sandboxinit.PTYFD},
 		NoFile: nofile,
 		// bwrap's init (pid 1) and __init (pid 2).
 		MaxPids:    2,
@@ -304,6 +340,26 @@ func (s *Sandbox) Proceed() error {
 	}
 	_, err := s.proceed.Write([]byte{sandboxinit.Proceed})
 	s.proceed.Close()
+	return err
+}
+
+// ReceivePTY returns the terminal master that __init allocated inside the
+// sandbox. Call PTYReady after configuring it (window size).
+func (s *Sandbox) ReceivePTY(timeout time.Duration) (*os.File, error) {
+	if s.ptySock == nil {
+		return nil, errors.New("sandbox was started without a terminal")
+	}
+	return pty.RecvFD(s.ptySock, timeout)
+}
+
+// PTYReady tells __init the terminal is configured; it then starts the
+// command on it.
+func (s *Sandbox) PTYReady() error {
+	if s.ptySock == nil {
+		return errors.New("sandbox was started without a terminal")
+	}
+	_, err := s.ptySock.Write([]byte{sandboxinit.PTYReady})
+	s.ptySock.Close()
 	return err
 }
 

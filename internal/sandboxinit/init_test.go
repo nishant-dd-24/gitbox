@@ -6,7 +6,7 @@ import (
 )
 
 func TestArgsRoundTrip(t *testing.T) {
-	a := Args("/run/gitbox/gitbox", 1024, []string{"/tmp", "/run"}, []string{"/bin/bash", "-l", "--", "-x"})
+	a := Args("/run/gitbox/gitbox", 1024, true, []string{"/tmp", "/run"}, []string{"/bin/bash", "-l", "--", "-x"})
 	if a[0] != "/run/gitbox/gitbox" || a[1] != "__init" {
 		t.Fatal(a)
 	}
@@ -14,7 +14,7 @@ func TestArgsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &Options{NoFile: 1024, Tmpfs: []string{"/tmp", "/run"}, Helper: "/run/gitbox/gitbox", Command: []string{"/bin/bash", "-l", "--", "-x"}}
+	want := &Options{NoFile: 1024, PTY: true, Tmpfs: []string{"/tmp", "/run"}, Helper: "/run/gitbox/gitbox", Command: []string{"/bin/bash", "-l", "--", "-x"}}
 	if !reflect.DeepEqual(o, want) {
 		t.Fatalf("%+v", o)
 	}
