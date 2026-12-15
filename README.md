@@ -66,9 +66,12 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
 | Cleanup leaves no processes or temporary state | Verified |
 | Git through the credential broker | Verified against a test GitHub server; anonymous clone, fetch and pull verified against real GitHub |
 | GitHub device sign-in | Verified against a test server. **Unverified** against real GitHub: no OAuth/GitHub App client ID is registered yet |
-| Memory, process and CPU limits (cgroup v2) | Implemented; the strict profile refuses to start without them. **Unverified**: the test host has no delegated cgroup controllers |
+| Memory, process and CPU limits (cgroup v2) | Verified in CI under a delegated cgroup, and on rootless Podman; the strict profile refuses to start without them |
 | Remote token revocation | Not available: GitHub requires a client secret, which a public client must not hold. Tokens are wiped locally and expire |
-| Docker and Podman backends | In progress: rootless detection, image pinning and probing are done; sessions on these backends are not started yet |
+| Podman backend (rootless) | Verified in CI: the whole session conformance suite passes, with one recorded gap (a container outlives a killed supervisor until the next start) |
+| Docker backend (rootless) | Implemented; **Unverified**: no rootless Docker on the test hosts |
+| System call filter (seccomp, amd64 and arm64) | Verified on amd64 for both backends: every refused call is tried each session and the filter's hash is checked. arm64 tables are checked at build time only |
+| Push policy in the broker | Verified against a test server: deletions, tag changes and other namespaces refused. **Not enforced**: force pushes of a branch |
 | `--destroy`, `--panic` | Not implemented yet (Phases 10 and 11) |
 
 ## Requirements
@@ -173,8 +176,8 @@ owner.
 | Phase | Scope | State |
 |-------|-------|-------|
 | 0–5 | Threat model, CLI, Bubblewrap sandbox, lifecycle, network and limits, GitHub sign-in and broker (v0.1) | Done |
-| 6 | Rootless Docker and Podman backends, same conformance suite | In progress |
-| 7 | Hardening: seccomp, input parser review, broker and proxy limits | Planned |
+| 6 | Rootless Docker and Podman backends, same conformance suite | Done (Docker unverified) |
+| 7 | Hardening: seccomp, push policy, repository-limited sign-in, AppArmor, git version floor, limits, parser review | In progress |
 | 8 | Fallbacks that never weaken a control | Planned |
 | 9 | Failure handling: error taxonomy, crash detection, bounded cleanup | Planned |
 | 10 | Emergency protocols: `--panic` | Planned |
