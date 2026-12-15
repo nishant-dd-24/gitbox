@@ -153,21 +153,27 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 14.4 | Activity history (persistent, local; reversible flag never overstated) | todo |
 | 14.5 | Test: experience level never changes security requirements | todo |
 
-## Phase 15 — TUI (addendum §4.1, §4.3; D-026)
+## Phase 15 — TUI (addendum §4.1, §4.3; D-026; UI rules D-028)
+Every UI task follows `UI-DESIGN-RULES.md` as adapted in D-028, including its verification steps.
 | ID | Task | Status |
 |----|------|--------|
+| 15.0 | Design brief `docs/ui/DESIGN.md` and TUI token module, before any UI code | todo |
 | 15.1 | Stdlib terminal UI toolkit (screens, lists, prompts, resize) | todo |
 | 15.2 | Project overview, file changes, diff viewer | todo |
 | 15.3 | Checkpoint, upload, get latest, branches, history | todo |
 | 15.4 | Recovery notices and actions; destructive-operation confirmations | todo |
 | 15.5 | Environment/auth status, session termination, diagnostics (expert) | todo |
+| 15.6 | UI rules verification: pty captures at 80×24/120×40/200×60, section 2 audit, token grep, extreme content | todo |
 
-## Phase 16 — GUI, GTK4 (addendum §4.2; D-026)
+## Phase 16 — GUI, GTK4 (addendum §4.2; D-026; UI rules D-028)
+Every UI task follows `UI-DESIGN-RULES.md` as adapted in D-028, including headless screenshots at 360/768/1440 px.
 | ID | Task | Status |
 |----|------|--------|
+| 16.0 | GUI section of the design brief and `gui/theme/tokens.css`, before any GUI code | todo |
 | 16.1 | JSON interface of the `gitbox` binary for front ends | todo |
 | 16.2 | `gui/` module with gotk4, separate build, CI job with GTK4 | todo |
 | 16.3 | GUI screens equivalent to Phase 15 | todo |
+| 16.4 | UI rules verification: headless screenshots, section 2 audit, token grep, extreme content | todo |
 
 ## Phase 17 — External editors (addendum §4.4; D-027)
 | ID | Task | Status |
