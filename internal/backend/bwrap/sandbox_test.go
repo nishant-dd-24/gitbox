@@ -33,12 +33,14 @@ func TestExpect(t *testing.T) {
 	os.WriteFile(self, nil, 0o755)
 	ws := filepath.Join(dir, "ws")
 	os.Mkdir(ws, 0o700)
+	sock := filepath.Join(dir, "git.sock")
+	os.WriteFile(sock, nil, 0o600)
 	etc, err := sandboxfs.WriteEtc(filepath.Join(dir, "etc"), 1000, 1000, "/bin/sh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	e, err := Expect(Spec{Self: self, Workspace: ws, Etc: etc, TmpfsBytes: 1 << 20,
-		Env: map[string]string{"HOME": "/home/gitbox"}, Sockets: map[string]string{"/run/gitbox/git.sock": "/x"}}, 512)
+		Env: map[string]string{"HOME": "/home/gitbox"}, Sockets: map[string]string{"/run/gitbox/git.sock": sock}}, 512)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +49,9 @@ func TestExpect(t *testing.T) {
 	}
 	if e.Policy.Binds["/etc/passwd"].HostPath != filepath.Join(dir, "etc", "passwd") {
 		t.Fatal("generated passwd not identified")
+	}
+	if e.Policy.Binds["/run/gitbox/git.sock"].HostPath != sock {
+		t.Fatal("socket bind not identified")
 	}
 	if _, ok := e.Policy.Writable["/run/gitbox/git.sock"]; !ok || e.Tmpfs["/tmp"] != 1<<20 || !e.Env["HOME"] || e.NoFile != 512 {
 		t.Fatalf("%+v", e)

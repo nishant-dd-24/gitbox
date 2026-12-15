@@ -8,6 +8,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
 	"github.com/nishant-dd-24/gitbox/internal/cli"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxinit"
+	"github.com/nishant-dd-24/gitbox/internal/shim"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
 )
 
@@ -20,6 +21,8 @@ func main() {
 			return
 		case "__init":
 			os.Exit(sandboxinit.Main(os.Args[2:]))
+		case "__shim":
+			os.Exit(shim.Main(os.Args[2:]))
 		case "__probe":
 			rep := verify.Collect(os.Args[2:], bwrap.InsideBinary)
 			if err := json.NewEncoder(os.Stdout).Encode(rep); err != nil {

@@ -16,8 +16,10 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/pty"
+	"github.com/nishant-dd-24/gitbox/internal/shim"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
 )
 
@@ -45,8 +47,14 @@ type Options struct {
 	PTY     bool
 	Tmpfs   []string
 	Helper  string
+	Forward []string // ADDR=SOCKET pairs served by `__shim`
 	Command []string
 }
+
+type listFlag struct{ v *[]string }
+
+func (l listFlag) String() string     { return "" }
+func (l listFlag) Set(s string) error { *l.v = append(*l.v, s); return nil }
 
 // ParseArgs parses `--nofile N --tmpfs a,b --helper path -- cmd args...`.
 func ParseArgs(args []string) (*Options, error) {
@@ -57,11 +65,17 @@ func ParseArgs(args []string) (*Options, error) {
 	fs.Uint64Var(&o.NoFile, "nofile", 0, "")
 	fs.StringVar(&o.Helper, "helper", "", "")
 	fs.BoolVar(&o.PTY, "pty", false, "")
+	fs.Var(listFlag{&o.Forward}, "forward", "")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
 	if o.NoFile == 0 || o.Helper == "" {
 		return nil, errors.New("--nofile and --helper are required")
+	}
+	for _, f := range o.Forward {
+		if _, err := shim.ParseForward(f); err != nil {
+			return nil, err
+		}
 	}
 	if *tmpfs != "" {
 		o.Tmpfs = strings.Split(*tmpfs, ",")
@@ -106,6 +120,14 @@ func Main(args []string) int {
 	if n != 1 || b[0] != Proceed {
 		return ExitAborted
 	}
+	// The port forwarder starts before the terminal is attached, in a
+	// session of its own, so terminal signals never reach it.
+	if len(o.Forward) > 0 {
+		if err := startShim(o.Helper, o.Forward); err != nil {
+			fmt.Fprintln(os.Stderr, "gitbox __init: network forwarding:", err)
+			return ExitAborted
+		}
+	}
 	if o.PTY {
 		if err := attachPTY(); err != nil {
 			fmt.Fprintln(os.Stderr, "gitbox __init: terminal:", err)
@@ -125,6 +147,33 @@ func Main(args []string) int {
 	err = syscall.Exec(path, o.Command, os.Environ())
 	fmt.Fprintln(os.Stderr, "gitbox: exec", path+":", err)
 	return ExitExec
+}
+
+// startShim starts `__shim` and waits until every port is listening.
+func startShim(helper string, forwards []string) error {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	cmd := exec.Command(helper, append([]string{"__shim"}, forwards...)...)
+	cmd.Stderr = os.Stderr
+	cmd.ExtraFiles = []*os.File{w} // fd 3 = shim.ReadyFD
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	err = cmd.Start()
+	w.Close()
+	if err != nil {
+		return err
+	}
+	// The shim is never waited for here: after exec it is a child of the
+	// user's command, and it ends with the sandbox's PID namespace.
+	_ = r.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var b [1]byte
+	if n, _ := r.Read(b[:]); n != 1 || b[0] != shim.Ready {
+		cmd.Process.Kill()
+		return errors.New("port forwarder did not start")
+	}
+	return nil
 }
 
 // attachPTY allocates the session terminal inside the sandbox's own
@@ -195,10 +244,13 @@ func cloexecAbove(max int) error {
 const PTYReady = 'R'
 
 // Args builds the `__init` argument list for the supervisor.
-func Args(helper string, nofile uint64, ptyMode bool, tmpfs []string, command []string) []string {
+func Args(helper string, nofile uint64, ptyMode bool, tmpfs, forward, command []string) []string {
 	a := []string{helper, "__init", "--nofile", fmt.Sprint(nofile), "--helper", helper}
 	if ptyMode {
 		a = append(a, "--pty")
+	}
+	for _, f := range forward {
+		a = append(a, "--forward", f)
 	}
 	if len(tmpfs) > 0 {
 		a = append(a, "--tmpfs", strings.Join(tmpfs, ","))

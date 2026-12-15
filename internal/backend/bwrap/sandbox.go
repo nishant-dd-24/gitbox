@@ -30,10 +30,13 @@ type StartConfig struct {
 	// PTY makes __init allocate the terminal inside the sandbox and pass
 	// the master back (ReceivePTY). Stdin/Stdout/Stderr then only carry
 	// bwrap's own messages and must not be a terminal.
-	PTY    bool
-	Stdin  *os.File
-	Stdout *os.File
-	Stderr *os.File
+	PTY bool
+	// Forward lists loopback ports inside the sandbox that `__shim`
+	// forwards to sockets in Spec.Sockets ("127.0.0.1:3128=/run/gitbox/egress.sock").
+	Forward []string
+	Stdin   *os.File
+	Stdout  *os.File
+	Stderr  *os.File
 	// ReportTimeout bounds how long the supervisor waits for the
 	// in-sandbox report.
 	ReportTimeout time.Duration
@@ -75,8 +78,14 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 		cfg.ReportTimeout = 30 * time.Second
 	}
 	spec := cfg.Spec
+	for _, f := range cfg.Forward {
+		_, target, _ := strings.Cut(f, "=")
+		if _, ok := spec.Sockets[target]; !ok {
+			return nil, fmt.Errorf("forward %q: no socket is bound at %s", f, target)
+		}
+	}
 	spec.InfoFD = infoFDNum
-	spec.Command = sandboxinit.Args(InsideBinary, cfg.NoFile, cfg.PTY, writableTmpfs, cfg.Spec.Command)
+	spec.Command = sandboxinit.Args(InsideBinary, cfg.NoFile, cfg.PTY, writableTmpfs, cfg.Forward, cfg.Spec.Command)
 	args, err := Args(spec)
 	if err != nil {
 		return nil, err
@@ -248,6 +257,11 @@ func Expect(spec Spec, nofile uint64) (*Expectation, error) {
 	}
 	for _, f := range spec.Etc {
 		if err := bind(f.Target, f.Source, false); err != nil {
+			return nil, err
+		}
+	}
+	for in, host := range spec.Sockets {
+		if err := bind(in, host, true); err != nil {
 			return nil, err
 		}
 	}
