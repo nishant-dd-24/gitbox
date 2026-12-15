@@ -31,6 +31,8 @@ func main() {
 			os.Exit(shim.Main(os.Args[2:]))
 		case "__snaplist":
 			os.Exit(recovery.ListMain(os.Args[2:]))
+		case "__recoverpush":
+			os.Exit(recovery.PushMain(os.Args[2:]))
 		case "__probe":
 			args := os.Args[2:]
 			// Probes take the same system call filter as sessions
