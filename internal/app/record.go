@@ -178,6 +178,14 @@ func entryFor(req gitop.Request, r *gitop.Result) (activity.Entry, bool) {
 			e.Op, e.Summary = "upload", fmt.Sprintf("Uploaded %s to GitHub.", e.Branch)
 			e.Undo = "Others may already have it. Revert and upload again to undo its changes; the checkpoints stay in GitHub's history."
 		}
+	case gitop.OpForgetKept:
+		n := 0
+		if r.Kept != nil {
+			n = len(r.Kept.Commits)
+		}
+		e.Op, e.Summary = "forget-kept", fmt.Sprintf("Stopped keeping %s Gitbox had kept.", count(n, "checkpoint"))
+		e.Reversible = activity.No
+		e.Undo = "Git may hold them for a while, but Gitbox no longer keeps them and cannot bring them back."
 	default:
 		return e, false // reads, and fetching, change nothing the user made
 	}

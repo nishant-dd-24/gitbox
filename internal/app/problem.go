@@ -80,6 +80,11 @@ func (a *App) translate(req gitop.Request, err error) error {
 			p.Next = "Install git on this computer (or in the container image) and try again."
 		case gitop.ErrBadRevision:
 			p.Kind, p.What = ProblemInput, "There is no checkpoint or branch with that name."
+			if op == gitop.OpForgetKept {
+				p.What = "A kept checkpoint changed or is gone since the list was made."
+				p.Safe = "Nothing was forgotten."
+				p.Next = "List the kept checkpoints again and choose from the new list."
+			}
 		case gitop.ErrBadRequest:
 			p.Kind, p.What = ProblemSandbox, "Gitbox's Git helper refused the request."
 			p.Next = "This is a Gitbox bug; please report it with the details."
@@ -245,6 +250,8 @@ func describe(op string) string {
 		return "copy the checkpoint"
 	case gitop.OpRebase:
 		return "rearrange the checkpoints"
+	case gitop.OpForgetKept:
+		return "forget the kept checkpoints"
 	}
 	return "do that"
 }

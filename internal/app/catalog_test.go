@@ -15,6 +15,7 @@ func TestCatalogCoversCommands(t *testing.T) {
 		"delete-branch", "combine", "revert", "reset", "copy", "rearrange", "conflicts", "resolve",
 		"diff", "save", "discard", "amend", "replace",
 		"recover-list", "recover-show", "recover-diff", "recover-restore", "recover-discard", "recover-upload",
+		"kept", "forget-kept",
 	} {
 		if _, ok := Lookup(id); !ok {
 			t.Errorf("%s is not in the catalogue", id)

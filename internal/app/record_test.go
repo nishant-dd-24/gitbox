@@ -71,6 +71,7 @@ func TestEntryForEveryChange(t *testing.T) {
 		{gitop.Request{Op: gitop.OpPull, Branch: "main"}, moved, "get", activity.Reversible, activity.Local, false, "reset 111111111111"},
 		{gitop.Request{Op: gitop.OpPush, Branch: "main"}, moved, "upload", activity.No, activity.GitHub, false, "Others may already have it"},
 		{gitop.Request{Op: gitop.OpPush, Branch: "main", Lease: idA}, moved, "replace", activity.No, activity.GitHub, false, "old version"},
+		{gitop.Request{Op: gitop.OpForgetKept}, &gitop.Result{Kept: &gitop.Kept{Commits: []gitop.KeptCommit{{}, {}}}}, "forget-kept", activity.No, activity.Local, false, "cannot bring them back"},
 	}
 	for _, c := range cases {
 		e, ok := entryFor(c.req, c.r)
@@ -102,6 +103,7 @@ func TestEntryForEveryChange(t *testing.T) {
 	}{
 		{gitop.Request{Op: gitop.OpStatus}, status},
 		{gitop.Request{Op: gitop.OpFetch}, &gitop.Result{}},
+		{gitop.Request{Op: gitop.OpKept}, &gitop.Result{Kept: &gitop.Kept{}}},
 		{gitop.Request{Op: gitop.OpPull, Branch: "main"}, &gitop.Result{Moved: &gitop.Moved{Branch: "main", Old: idA, New: idA}}},
 		{gitop.Request{Op: gitop.OpPush, Branch: "main"}, &gitop.Result{Moved: &gitop.Moved{Branch: "main", Old: idA, New: idA}}},
 	} {

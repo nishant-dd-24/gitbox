@@ -114,6 +114,13 @@ var catalog = []Operation{
 		Technical: "A new commit of the snapshot's files pushed through the broker to gitbox/recovery/SESSION/ID, which must not exist yet."},
 	{ID: "recover-discard", Name: "Delete a snapshot", Screen: ScreenRecovery, From: config.Advanced, GuidedUpTo: config.Beginner, Rewrites: true, Explain: "Deletes a snapshot. It cannot be brought back.", Warns: true,
 		Technical: recoveryTechnical},
+
+	{ID: "kept", Name: "See kept checkpoints", GitName: "for-each-ref refs/gitbox/", Command: "git for-each-ref refs/gitbox/", Screen: ScreenRecovery, From: config.Beginner, GuidedUpTo: config.Beginner,
+		Explain:   "Lists the checkpoints Gitbox kept when a branch moved away from them: after going back, deleting a work area, changing or rearranging checkpoints, or replacing GitHub's copy.",
+		Technical: "git for-each-ref over refs/gitbox/reset/, deleted/, rewritten/ and replaced/ in the sandbox, read-only, with git rev-list to count what only each one holds."},
+	{ID: "forget-kept", Name: "Forget kept checkpoints", GitName: "update-ref -d", Command: "git update-ref -d", Screen: ScreenRecovery, From: config.Advanced, GuidedUpTo: config.Beginner, Rewrites: true, Warns: true,
+		Explain:   "Stops keeping checkpoints you choose. One that no branch and not GitHub holds can then be cleaned away by Git, and Gitbox cannot bring it back.",
+		Technical: "git update-ref -d for each chosen ref under refs/gitbox/, only while it still points at the commit listed, after a recovery snapshot. Gitbox never runs git gc itself."},
 }
 
 // Operations returns every operation, in catalogue order.
