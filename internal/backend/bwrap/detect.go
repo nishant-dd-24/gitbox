@@ -212,40 +212,7 @@ func (b *Backend) probeCapabilities(ctx context.Context) (backend.Capabilities, 
 	if err != nil {
 		return caps, err
 	}
-	nsCap := map[string]profile.Capability{
-		"user": profile.UserNS, "mnt": profile.MountNS, "pid": profile.PIDNS,
-		"net": profile.NetNS, "ipc": profile.IPCNS, "uts": profile.UTSNS,
-	}
-	for _, f := range verify.CheckNamespaces(rep, host, []string{"user", "mnt", "pid", "net", "ipc", "uts"}) {
-		ns := strings.TrimPrefix(f.Check, "ns-")
-		add(nsCap[ns], f.OK, f.Detail)
-	}
-	// A PID namespace only counts if host processes are invisible, a
-	// network namespace only if loopback is the sole interface.
-	if f := verify.CheckPids(rep, 4); !f.OK {
-		delete(caps.Set, profile.PIDNS)
-		add(profile.PIDNS, false, f.Detail)
-	}
-	if f := verify.CheckNetwork(rep); !f.OK {
-		delete(caps.Set, profile.NetNS)
-		add(profile.NetNS, false, f.Detail)
-	}
-	privs := verify.CheckPrivileges(rep)
-	nnp, capsOK := true, true
-	for _, f := range privs {
-		switch {
-		case f.Check == "no-new-privs":
-			nnp = f.OK
-		case !f.OK:
-			capsOK = false
-		}
-	}
-	add(profile.NoNewPrivs, nnp, "NoNewPrivs="+rep.Status["NoNewPrivs"])
-	add(profile.NoCaps, capsOK, "CapEff="+rep.Status["CapEff"]+" CapBnd="+rep.Status["CapBnd"])
-	nf := verify.CheckNestedUserNS(rep)
-	add(profile.NoNestedUser, nf.OK, nf.Detail)
-	tf := verify.CheckTmpfsSize(rep, map[string]uint64{"/tmp": probeTmpfsBytes})
-	add(profile.TmpfsSize, tf.Err() == nil, tf[0].Detail)
+	caps.AddAll(backend.ProbeFindings(rep, host, map[string]uint64{"/tmp": probeTmpfsBytes}, 4))
 
 	if b.Facts != nil {
 		if b.Facts.RuntimeErr == nil {
