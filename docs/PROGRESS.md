@@ -132,6 +132,8 @@ Untrusted text (D-042): `internal/textsafe` shows control, bidirectional and inv
 
 git inside the sandbox (D-043): the clone never fetches submodules, even with `submodule.recurse=true` in the user's configuration (unit test with a real submodule; the test fails if recursion is turned on). `git --version` is read inside the sandbox and a version below 2.50.1 gets a warning that names the CVEs. Nishant chose warn only, since Ubuntu 24.04's and Debian 13's default git are below the number but carry the fixes; nothing refuses.
 
+Install scripts (D-044, PLAN 7.10): strict sessions turn package install scripts off through the environment, standard sessions leave them on, and `--install-scripts` / `--no-install-scripts` change that for one session. A unit test installs a local package with a postinstall script using the real npm 10.9, pnpm 10.28 and Yarn 1.22, with the project's `.npmrc` and `.yarnrc` turning scripts on: the script runs without the variables and does not run with them, for all three. An integration test checks the variables inside the sandbox and the notice. Yarn 2+ is UNVERIFIED; the variables can be unset by code in the sandbox, and other installers are not covered (THREAT_MODEL).
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

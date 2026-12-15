@@ -21,6 +21,8 @@ func TestParseValid(t *testing.T) {
 		{[]string{"--docker", "--backend", "docker"}, Options{Command: CmdRun, Backend: "docker"}},
 		{[]string{"--check"}, Options{Command: CmdCheck}},
 		{[]string{"--apparmor-profile"}, Options{Command: CmdAppArmorProfile}},
+		{[]string{"--install-scripts", "octo/x"}, Options{Command: CmdRun, Repo: "octo/x", InstallScripts: "on"}},
+		{[]string{"--no-install-scripts"}, Options{Command: CmdRun, InstallScripts: "off"}},
 		{[]string{"--check", "--verbose", "--profile", "standard"}, Options{Command: CmdCheck, Verbose: true, Profile: "standard"}},
 		{[]string{"--version"}, Options{Command: CmdVersion}},
 		{[]string{"-h"}, Options{Command: CmdHelp}},
@@ -46,24 +48,27 @@ func TestParseValid(t *testing.T) {
 
 func TestParseInvalid(t *testing.T) {
 	cases := [][]string{
-		{"--docker", "--podman"},           // explicit backends conflict
-		{"--podman", "--backend", "bwrap"}, // explicit backend never silently changes
-		{"--backend"},                      // missing value
-		{"--backend", "--docker"},          // value looks like a flag
-		{"--backend", "lxc"},               // unknown backend
-		{"--backend="},                     // empty value
-		{"--profile", "loose"},             // unknown profile
-		{"--docker=yes"},                   // boolean with value
-		{"--frobnicate"},                   // unknown flag
-		{"a/b", "c/d"},                     // two repositories
-		{"--check", "a/b"},                 // check takes no repo
-		{"--version", "--check"},           // two commands
-		{"--destroy"},                      // destroy needs repo
-		{"--destroy", "a/b", "--", "rm"},   // destroy runs nothing
-		{"--"},                             // empty command
-		{"--panic", "--", "x"},             // panic takes no command
-		{"--check", "--allow-debugging"},   // debugging is per session
-		{"--allow-debugging=yes"},          // boolean with value
+		{"--docker", "--podman"},                      // explicit backends conflict
+		{"--podman", "--backend", "bwrap"},            // explicit backend never silently changes
+		{"--backend"},                                 // missing value
+		{"--backend", "--docker"},                     // value looks like a flag
+		{"--backend", "lxc"},                          // unknown backend
+		{"--backend="},                                // empty value
+		{"--profile", "loose"},                        // unknown profile
+		{"--docker=yes"},                              // boolean with value
+		{"--frobnicate"},                              // unknown flag
+		{"a/b", "c/d"},                                // two repositories
+		{"--check", "a/b"},                            // check takes no repo
+		{"--version", "--check"},                      // two commands
+		{"--destroy"},                                 // destroy needs repo
+		{"--destroy", "a/b", "--", "rm"},              // destroy runs nothing
+		{"--"},                                        // empty command
+		{"--panic", "--", "x"},                        // panic takes no command
+		{"--check", "--allow-debugging"},              // debugging is per session
+		{"--allow-debugging=yes"},                     // boolean with value
+		{"--install-scripts", "--no-install-scripts"}, // conflict
+		{"--check", "--no-install-scripts"},           // per session
+		{"--install-scripts=yes"},                     // boolean with value
 	}
 	for _, args := range cases {
 		_, err := Parse(args)
@@ -81,6 +86,20 @@ func TestCommandString(t *testing.T) {
 	for c := CmdRun; c <= CmdPanic; c++ {
 		if c.String() == "unknown" {
 			t.Errorf("command %d has no name", c)
+		}
+	}
+}
+
+func TestInstallScriptsChoice(t *testing.T) {
+	for _, c := range []struct {
+		flag, profile string
+		want          bool
+	}{
+		{"", "strict", false}, {"", "standard", true},
+		{"on", "strict", true}, {"off", "standard", false},
+	} {
+		if got := installScripts(c.flag, c.profile); got != c.want {
+			t.Errorf("installScripts(%q, %q) = %v, want %v", c.flag, c.profile, got, c.want)
 		}
 	}
 }

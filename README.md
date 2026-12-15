@@ -113,6 +113,9 @@ gitbox [options] [OWNER/REPO] [-- COMMAND [ARGS...]]
   -v, --verbose      debug output
   --allow-debugging  let debuggers attach inside this session (off by default,
                      never set from the config file)
+  --install-scripts  let npm, pnpm and Yarn run package install scripts in
+                     this session (off by default in strict, on in standard)
+  --no-install-scripts  stop them for this session
 
   --check            inspect host capabilities; no session is created
   --cleanup          remove state left by crashed sessions
@@ -164,7 +167,13 @@ it, can reach. It does not make an untrusted machine trustworthy. Read the
   supervisor's memory while the session runs.
 - During a session, code in the sandbox can push to the session's
   repository through the broker (that is the point) and reach allowlisted
-  hosts.
+  hosts. The allowlist limits where data can go, not what is sent: a
+  package registry you allow can receive anything the sandbox can read.
+- In the strict profile, npm, pnpm and Yarn do not run install scripts,
+  because those scripts are how most malicious packages run their code.
+  This is a default set through environment variables, not a wall: code
+  in the sandbox can unset them, and pip, cargo build scripts and make are
+  not covered.
 - The token cannot be revoked remotely; it is wiped locally, and a GitHub
   App's token expires after 8 hours. An OAuth App's token reaches every
   repository your account can reach and does not expire on its own;

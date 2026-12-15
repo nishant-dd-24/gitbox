@@ -30,6 +30,8 @@ type Meta struct {
 	// Debugging whether it lets ptrace through (D-038).
 	FilterHash string `json:"filter_hash,omitempty"`
 	Debugging  bool   `json:"debugging,omitempty"`
+	// InstallScripts is "on" or "off" (D-044).
+	InstallScripts string `json:"install_scripts,omitempty"`
 }
 
 // NewMeta describes the calling process as the session's supervisor.

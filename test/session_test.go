@@ -158,6 +158,35 @@ func TestSessionAllowDebugging(t *testing.T) {
 	}
 }
 
+// Install scripts (D-044): off, the session sets the variables npm, pnpm
+// and Yarn read and says so; on by flag, it sets none and says that too.
+func TestSessionInstallScripts(t *testing.T) {
+	show := "/bin/sh"
+	script := "echo npm=${npm_config_ignore_scripts-unset} yarn1=${YARN_IGNORE_SCRIPTS-unset} yarn=${YARN_ENABLE_SCRIPTS-unset}"
+	for _, c := range []struct {
+		on, flag bool
+		want     string
+		notice   string
+	}{
+		{false, false, "npm=true yarn1=true yarn=false", "install scripts are off in this session (the strict profile)"},
+		{true, true, "npm=unset yarn1=unset yarn=unset", "install scripts are on in this session (--install-scripts)"},
+	} {
+		p, msgs, outPath := sessionParams(t, "", show, "-c", script)
+		p.InstallScripts, p.InstallScriptsByFlag = c.on, c.flag
+		code, err := session.Run(context.Background(), p)
+		if err != nil || code != 0 {
+			t.Fatalf("code %d err %v\n%s", code, err, msgs)
+		}
+		out, _ := os.ReadFile(outPath)
+		if got := strings.TrimSpace(string(out)); got != c.want {
+			t.Errorf("on=%v: inside the sandbox %q, want %q", c.on, got, c.want)
+		}
+		if !strings.Contains(msgs.String(), c.notice) {
+			t.Errorf("on=%v: missing %q in\n%s", c.on, c.notice, msgs)
+		}
+	}
+}
+
 // syncLimits copies the configured limits into Params.Limits for a
 // backend that applies its own (a container engine); call it again after
 // changing p.Config.Limits, or the engine enforces the old values.

@@ -55,6 +55,9 @@ type Options struct {
 	// AllowDebugging lets debuggers attach inside this session (D-038);
 	// there is deliberately no configuration key for it.
 	AllowDebugging bool
+	// InstallScripts is "on" or "off" for --install-scripts and
+	// --no-install-scripts, or "" for the profile's default (D-044).
+	InstallScripts string
 	ExecArgs       []string // command to run instead of the interactive shell
 	Raw            []string // the arguments as given, for re-execution
 }
@@ -159,6 +162,17 @@ func Parse(args []string) (*Options, error) {
 			if err = noVal(); err == nil {
 				o.AllowDebugging = true
 			}
+		case "--install-scripts", "--no-install-scripts":
+			if err = noVal(); err == nil {
+				v := "on"
+				if name == "--no-install-scripts" {
+					v = "off"
+				}
+				if o.InstallScripts != "" && o.InstallScripts != v {
+					err = usageErr("--install-scripts and --no-install-scripts conflict")
+				}
+				o.InstallScripts = v
+			}
 		case "--check":
 			if err = noVal(); err == nil {
 				err = setCmd(name, CmdCheck)
@@ -211,6 +225,9 @@ func Parse(args []string) (*Options, error) {
 	if o.AllowDebugging && o.Command != CmdRun {
 		return nil, usageErr("--allow-debugging only applies to a session")
 	}
+	if o.InstallScripts != "" && o.Command != CmdRun {
+		return nil, usageErr("--install-scripts and --no-install-scripts only apply to a session")
+	}
 	return o, nil
 }
 
@@ -232,6 +249,8 @@ Options:
   -v, --verbose         debug output
   --allow-debugging     let debuggers (gdb, strace) attach inside this session;
                         off by default, and never set by the config file
+  --install-scripts     let package managers run install scripts in this session
+  --no-install-scripts  stop them (the default in the strict profile)
 
 Commands:
   --check               inspect host capabilities; no session is created

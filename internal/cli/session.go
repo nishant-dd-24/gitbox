@@ -88,6 +88,8 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 		Config: cfg, Repo: opts.Repo, Command: opts.ExecArgs,
 		RuntimeBase: f.RuntimeBase, Stdin: stdin, Stdout: stdout, Stderr: env.Stderr,
 		Log: log, Cgroups: plan == cgroupUse, AllowDebugging: opts.AllowDebugging,
+		InstallScripts:       installScripts(opts.InstallScripts, cfg.Profile),
+		InstallScriptsByFlag: opts.InstallScripts != "",
 	})
 	if err != nil {
 		var t *session.Terminated
@@ -117,4 +119,16 @@ func cgroupPlanFor(set profile.Set, f *hostcheck.Facts, p profile.Profile, env E
 		sayf(env.Stderr, "gitbox: NOT ENFORCED in this session: memory, process and CPU limits (%v)\n", err)
 	}
 	return plan, nil
+}
+
+// installScripts is the session's install-script setting: the flag if
+// one was given, else the profile's default (D-044).
+func installScripts(flag, profile string) bool {
+	switch flag {
+	case "on":
+		return true
+	case "off":
+		return false
+	}
+	return session.InstallScriptsDefault(profile)
 }

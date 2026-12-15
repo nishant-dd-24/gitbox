@@ -63,6 +63,13 @@ type Params struct {
 	// system call filter for this session only (`--allow-debugging`,
 	// D-038). It is never read from the configuration.
 	AllowDebugging bool
+	// InstallScripts lets package managers run install scripts. When it is
+	// false the session sets installScriptsOffEnv (D-044); the caller
+	// chooses it from the profile and the per-session flags.
+	InstallScripts bool
+	// InstallScriptsByFlag says the choice came from a flag rather than the
+	// profile, so the notice can say so.
+	InstallScriptsByFlag bool
 	// EgressResolve replaces the egress proxy's name resolver; nil uses
 	// the system resolver. Only tests set it, to name hosts that resolve
 	// to forbidden addresses.
@@ -208,6 +215,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		meta.Cgroup = cg.Path
 	}
 	meta.FilterHash, meta.Debugging = filterHash, p.AllowDebugging
+	meta.InstallScripts = installScriptsState(p.InstallScripts)
 	if err == nil {
 		err = rt.WriteMeta(meta)
 	}
@@ -225,6 +233,11 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	env := map[string]string{}
 	for k, v := range proxyEnv {
 		env[k] = v
+	}
+	if !p.InstallScripts {
+		for k, v := range installScriptsOffEnv {
+			env[k] = v
+		}
 	}
 	var gitBroker *broker.Broker
 	if !wid.IsDefault() {
@@ -274,6 +287,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		log.Infof("debugging allowed: ptrace and process_vm_readv/writev reach the kernel")
 		fmt.Fprintln(p.Stderr, "gitbox: debugging is allowed in this session: debuggers can attach to its processes (--allow-debugging).")
 	}
+	installScriptsNotice(p, log)
 	if cg != nil {
 		launch.Cgroup = cg.Dir()
 	}
