@@ -3,11 +3,13 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
 	"github.com/nishant-dd-24/gitbox/internal/cli"
 	"github.com/nishant-dd-24/gitbox/internal/gitprep"
+	"github.com/nishant-dd-24/gitbox/internal/nouserns"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxinit"
 	"github.com/nishant-dd-24/gitbox/internal/shim"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
@@ -27,7 +29,18 @@ func main() {
 		case "__shim":
 			os.Exit(shim.Main(os.Args[2:]))
 		case "__probe":
-			rep := verify.Collect(os.Args[2:], bwrap.InsideBinary)
+			args := os.Args[2:]
+			// Container probes take the same user namespace filter as
+			// container sessions (D-034 l), so --check reports what a
+			// session gets.
+			if len(args) > 0 && args[0] == "--nouserns" {
+				if err := nouserns.Install(); err != nil {
+					fmt.Fprintln(os.Stderr, "gitbox __probe:", err)
+					os.Exit(1)
+				}
+				args = args[1:]
+			}
+			rep := verify.Collect(args, bwrap.InsideBinary)
 			if err := json.NewEncoder(os.Stdout).Encode(rep); err != nil {
 				os.Exit(1)
 			}
