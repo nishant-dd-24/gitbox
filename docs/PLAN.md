@@ -2,6 +2,7 @@
 
 Phases follow SRS §14 and §17, then the post-v0.1 order Nishant set on 2026-12-15:
 Docker/Podman → hardening → fallbacks → failure handling → emergency protocols → ease of use.
+The UX and Git workflow addendum (`UX-Git-Workflow-Addendum-v0.1.md`) is part of ease of use: Phases 12–17 (D-020).
 
 Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could not be exercised on the build host. Each task is one commit; each phase ends with a review recorded in PROGRESS.md.
 
@@ -117,3 +118,59 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 11.2 | Release workflow (build matrix, SHA256SUMS, signing) | todo |
 | 11.3 | User guide, troubleshooting by `--check` finding | todo |
 | 11.4 | `gitbox --list` workspaces | todo |
+
+## Phase 12 — Recovery store (addendum §6, §10; D-021, D-023)
+| ID | Task | Status |
+|----|------|--------|
+| 12.1 | Recovery store: layout, permissions, atomic snapshot write (tmp + fsync + rename), manifest with SHA-256 | todo |
+| 12.2 | Integrity check: incomplete/corrupt snapshots detected and never used to overwrite | todo |
+| 12.3 | Snapshot content: file list from `git ls-files -z` in the sandbox, host-side validation, no symlink following, size limits, sensitive-file filter | todo |
+| 12.4 | Snapshots at session end (normal and unexpected) as a cleanup step after sandbox termination | todo |
+| 12.5 | Periodic snapshots (`recovery.snapshot_interval`), crash/power-loss safe | todo |
+| 12.6 | Outstanding-recovery notice on open; restore, review, compare, discard (with confirmation) | todo |
+| 12.7 | Recovery branches `gitbox/recovery/<session-id>` via the broker: creation-only, after review, never merged | todo |
+| 12.8 | Tests: kill -9 supervisor mid-snapshot, truncated files, duplicate cleanup, failed upload keeps local data | todo |
+
+## Phase 13 — Safe Git operations engine (addendum §5, §7, §10; D-022)
+| ID | Task | Status |
+|----|------|--------|
+| 13.1 | Git runner inside a verified sandbox with structured, validated output | todo |
+| 13.2 | Status, diff, log, branches (local/remote), ahead/behind | todo |
+| 13.3 | Checkpoint (commit) with file selection and preview | todo |
+| 13.4 | Upload (push) and get latest (pull) with previews, conflict detection, auth-expiry handling, no silent history change | todo |
+| 13.5 | Branch create/switch/delete with uncommitted-change warnings | todo |
+| 13.6 | Merge and guided conflict resolution | todo |
+| 13.7 | Undo, revert (incl. merge commits), reset soft/mixed/hard with recovery checkpoint first; block when no checkpoint is possible | todo |
+| 13.8 | Force push: with-lease preferred, displaced commits shown, protected workflow per level, respects server protection | todo |
+| 13.9 | Amend, cherry-pick, interactive rebase (advanced/expert) | todo |
+
+## Phase 14 — Experience levels, explanations, activity history (addendum §2, §3, §8, §9, §11; D-024, D-025)
+| ID | Task | Status |
+|----|------|--------|
+| 14.1 | `ui`, `git`, `recovery` config sections with validation; setup-time level choice, changeable later | todo |
+| 14.2 | Operation availability matrix (addendum 7.1) and progressive disclosure | todo |
+| 14.3 | Plain-language explanations with optional technical details | todo |
+| 14.4 | Activity history (persistent, local; reversible flag never overstated) | todo |
+| 14.5 | Test: experience level never changes security requirements | todo |
+
+## Phase 15 — TUI (addendum §4.1, §4.3; D-026)
+| ID | Task | Status |
+|----|------|--------|
+| 15.1 | Stdlib terminal UI toolkit (screens, lists, prompts, resize) | todo |
+| 15.2 | Project overview, file changes, diff viewer | todo |
+| 15.3 | Checkpoint, upload, get latest, branches, history | todo |
+| 15.4 | Recovery notices and actions; destructive-operation confirmations | todo |
+| 15.5 | Environment/auth status, session termination, diagnostics (expert) | todo |
+
+## Phase 16 — GUI, GTK4 (addendum §4.2; D-026)
+| ID | Task | Status |
+|----|------|--------|
+| 16.1 | JSON interface of the `gitbox` binary for front ends | todo |
+| 16.2 | `gui/` module with gotk4, separate build, CI job with GTK4 | todo |
+| 16.3 | GUI screens equivalent to Phase 15 | todo |
+
+## Phase 17 — External editors (addendum §4.4; D-027)
+| ID | Task | Status |
+|----|------|--------|
+| 17.1 | Configured terminal editor launched inside the sandbox | todo |
+| 17.2 | GUI editors: design that keeps their code execution in the sandbox (ask Nishant first) | todo |
