@@ -9,6 +9,7 @@ import (
 
 	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
+	"github.com/nishant-dd-24/gitbox/internal/backend/container"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/hostcheck"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
@@ -39,24 +40,29 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 			cfg.Profile, strings.ReplaceAll(err.Error(), "\n", "\n  "))
 		return ExitFailure
 	}
-	bw, ok := sel.Backend.(*bwrap.Backend)
-	if !ok {
+	var ctr *session.Container
+	var self, bwrapPath string
+	plan := cgroupNone
+	switch b := sel.Backend.(type) {
+	case *container.Backend:
+		ctr = containerParams(b, cfg.Limits, sel.Capabilities.Set)
+		self = b.Self()
+	case *bwrap.Backend:
+		self, bwrapPath = b.Self(), b.Path()
+	default:
 		fmt.Fprintf(env.Stderr, "gitbox: backend %s cannot run sessions in this build\n", sel.Backend.Name())
 		return ExitNotBuiltYet
 	}
-	plan, err := planCgroups(sel.Capabilities.Set, f.Cgroup, os.Getenv(scopeEnv) != "")
-	if err != nil {
-		if p.Required.Has(profile.MemoryLimit) {
+	if ctr == nil {
+		var err error
+		if plan, err = bwrapCgroupPlan(sel.Capabilities.Set, f, p, env); err != nil {
+			return ExitFailure
+		}
+		if plan == cgroupReexec {
+			err := reexecInScope(self, opts.Raw)
 			fmt.Fprintf(env.Stderr, "gitbox: cannot apply resource limits: %v\n", err)
 			return ExitFailure
 		}
-		// Best effort (standard profile): run without, and say so.
-		fmt.Fprintf(env.Stderr, "gitbox: NOT ENFORCED in this session: memory, process and CPU limits (%v)\n", err)
-	}
-	if plan == cgroupReexec {
-		err := reexecInScope(bw.Self(), opts.Raw)
-		fmt.Fprintf(env.Stderr, "gitbox: cannot apply resource limits: %v\n", err)
-		return ExitFailure
 	}
 	if u := sel.Verdict.Unenforced; len(u) > 0 {
 		names := make([]string, len(u))
@@ -88,7 +94,7 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 	}
 	// session.Run owns signal handling (SRS §8.2).
 	code, err := session.Run(ctx, session.Params{
-		Bwrap: bw.Path(), Self: bw.Self(), Config: cfg, Repo: opts.Repo, Command: opts.ExecArgs,
+		Bwrap: bwrapPath, Self: self, Container: ctr, Config: cfg, Repo: opts.Repo, Command: opts.ExecArgs,
 		RuntimeBase: f.RuntimeBase, Stdin: stdin, Stdout: stdout, Stderr: env.Stderr,
 		Log: log, Cgroups: plan == cgroupUse,
 	})
@@ -98,10 +104,43 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 			fmt.Fprintf(env.Stderr, "gitbox: %v before the command started\n", err)
 			return t.Code
 		}
-		if !errors.Is(err, session.ErrCleanup) && !errors.Is(err, bwrap.ErrVerification) {
+		if !errors.Is(err, session.ErrCleanup) && !errors.Is(err, bwrap.ErrVerification) &&
+			!errors.Is(err, container.ErrVerification) {
 			fmt.Fprintf(env.Stderr, "gitbox: %v\n", err)
 		}
 		return ExitFailure
 	}
 	return code
+}
+
+// bwrapCgroupPlan decides how a bwrap session gets its resource limits.
+// A non-nil error has been reported to the user.
+func bwrapCgroupPlan(set profile.Set, f *hostcheck.Facts, p profile.Profile, env Env) (cgroupPlan, error) {
+	plan, err := planCgroups(set, f.Cgroup, os.Getenv(scopeEnv) != "")
+	if err != nil {
+		if p.Required.Has(profile.MemoryLimit) {
+			fmt.Fprintf(env.Stderr, "gitbox: cannot apply resource limits: %v\n", err)
+			return plan, err
+		}
+		// Best effort (standard profile): run without, and say so.
+		fmt.Fprintf(env.Stderr, "gitbox: NOT ENFORCED in this session: memory, process and CPU limits (%v)\n", err)
+	}
+	return plan, nil
+}
+
+// containerParams selects the engine and the limits it enforces: a limit
+// the engine cannot apply is not requested (the profile has already
+// allowed running without it, and the user is told).
+func containerParams(b *container.Backend, lim config.Limits, set profile.Set) *session.Container {
+	c := &session.Container{Kind: b.Kind, Engine: b.Path(), Image: b.Image, RootAs: b.RootAs(), Run: b.Run}
+	if set.Has(profile.MemoryLimit) {
+		c.Limits.MemoryMiB = lim.MemoryMiB
+	}
+	if set.Has(profile.PidsLimit) {
+		c.Limits.Pids = lim.Pids
+	}
+	if set.Has(profile.CPULimit) {
+		c.Limits.CPUs = lim.CPUs
+	}
+	return c
 }
