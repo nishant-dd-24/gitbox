@@ -90,8 +90,8 @@ func TestArgsUserMapping(t *testing.T) {
 	if !has(p, "--userns", "keep-id", "--user", "1000:1000") {
 		t.Errorf("podman: %q", p)
 	}
-	if !has(p, "--tmpfs", "/tmp:rw,nosuid,nodev,size=536870912,mode=0700,uid=1000,gid=1000") {
-		t.Errorf("podman tmpfs owner: %q", p)
+	if !has(p, "--tmpfs", "/tmp:rw,nosuid,nodev,size=536870912,mode=1777") {
+		t.Errorf("podman tmpfs mode: %q", p)
 	}
 }
 

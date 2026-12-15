@@ -175,11 +175,15 @@ func Args(s Spec) ([]string, error) {
 	}
 	// User mapping (D-034 g). Podman maps the invoking user onto itself;
 	// rootless Docker's uid 0 is the invoking user.
-	tmpfsOwner := "uid=0,gid=0"
+	// Podman refuses uid=/gid= tmpfs options, and its tmpfs mounts are
+	// owned by the container's root, so the session user (keep-id) gets a
+	// sticky, world-writable tmpfs; it is the only user in the container.
+	// Under rootless Docker the session is uid 0, which owns the tmpfs.
+	tmpfsMode := "0700"
 	if s.Kind == Podman {
 		args = append(args, "--userns", "keep-id",
 			"--user", strconv.Itoa(s.UID)+":"+strconv.Itoa(s.GID))
-		tmpfsOwner = fmt.Sprintf("uid=%d,gid=%d", s.UID, s.GID)
+		tmpfsMode = "1777"
 	} else {
 		args = append(args, "--user", "0:0")
 	}
@@ -195,7 +199,7 @@ func Args(s Spec) ([]string, error) {
 	}
 	size := strconv.FormatInt(s.TmpfsBytes, 10)
 	for _, t := range WritableTmpfs {
-		args = append(args, "--tmpfs", t+":rw,nosuid,nodev,size="+size+",mode=0700,"+tmpfsOwner)
+		args = append(args, "--tmpfs", t+":rw,nosuid,nodev,size="+size+",mode="+tmpfsMode)
 	}
 	ro := func(host, in string) { args = append(args, "--volume", host+":"+in+":ro") }
 	ro(s.Self, InsideBinary)
