@@ -1,0 +1,82 @@
+package cli
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+)
+
+func TestParseValid(t *testing.T) {
+	cases := []struct {
+		args []string
+		want Options
+	}{
+		{nil, Options{Command: CmdRun}},
+		{[]string{"octo/repo"}, Options{Command: CmdRun, Repo: "octo/repo"}},
+		{[]string{"--docker"}, Options{Command: CmdRun, Backend: "docker"}},
+		{[]string{"--docker", "octo/repo"}, Options{Command: CmdRun, Backend: "docker", Repo: "octo/repo"}},
+		{[]string{"octo/repo", "--podman"}, Options{Command: CmdRun, Backend: "podman", Repo: "octo/repo"}},
+		{[]string{"--backend", "auto", "octo/repo"}, Options{Command: CmdRun, Backend: "auto", Repo: "octo/repo"}},
+		{[]string{"--backend=bubblewrap"}, Options{Command: CmdRun, Backend: "bwrap"}},
+		{[]string{"--docker", "--backend", "docker"}, Options{Command: CmdRun, Backend: "docker"}},
+		{[]string{"--check"}, Options{Command: CmdCheck}},
+		{[]string{"--check", "--verbose", "--profile", "standard"}, Options{Command: CmdCheck, Verbose: true, Profile: "standard"}},
+		{[]string{"--version"}, Options{Command: CmdVersion}},
+		{[]string{"-h"}, Options{Command: CmdHelp}},
+		{[]string{"--destroy", "octo/repo"}, Options{Command: CmdDestroy, Repo: "octo/repo"}},
+		{[]string{"--cleanup"}, Options{Command: CmdCleanup}},
+		{[]string{"--panic"}, Options{Command: CmdPanic}},
+		{[]string{"--config", "/x.json", "--log-file=/tmp/l"}, Options{Command: CmdRun, ConfigPath: "/x.json", LogFile: "/tmp/l"}},
+		{[]string{"octo/repo", "--", "make", "--test", "-v"}, Options{Command: CmdRun, Repo: "octo/repo", ExecArgs: []string{"make", "--test", "-v"}}},
+		{[]string{"--", "sh", "-c", "echo hi"}, Options{Command: CmdRun, ExecArgs: []string{"sh", "-c", "echo hi"}}},
+	}
+	for _, c := range cases {
+		got, err := Parse(c.args)
+		if err != nil {
+			t.Errorf("Parse(%q) error: %v", c.args, err)
+			continue
+		}
+		if !reflect.DeepEqual(*got, c.want) {
+			t.Errorf("Parse(%q) = %+v, want %+v", c.args, *got, c.want)
+		}
+	}
+}
+
+func TestParseInvalid(t *testing.T) {
+	cases := [][]string{
+		{"--docker", "--podman"},           // explicit backends conflict
+		{"--podman", "--backend", "bwrap"}, // explicit backend never silently changes
+		{"--backend"},                      // missing value
+		{"--backend", "--docker"},          // value looks like a flag
+		{"--backend", "lxc"},               // unknown backend
+		{"--backend="},                     // empty value
+		{"--profile", "loose"},             // unknown profile
+		{"--docker=yes"},                   // boolean with value
+		{"--frobnicate"},                   // unknown flag
+		{"a/b", "c/d"},                     // two repositories
+		{"--check", "a/b"},                 // check takes no repo
+		{"--version", "--check"},           // two commands
+		{"--destroy"},                      // destroy needs repo
+		{"--destroy", "a/b", "--", "rm"},   // destroy runs nothing
+		{"--"},                             // empty command
+		{"--panic", "--", "x"},             // panic takes no command
+	}
+	for _, args := range cases {
+		_, err := Parse(args)
+		if err == nil {
+			t.Errorf("Parse(%q) succeeded, want error", args)
+			continue
+		}
+		if !errors.Is(err, ErrUsage) {
+			t.Errorf("Parse(%q) error %v is not ErrUsage", args, err)
+		}
+	}
+}
+
+func TestCommandString(t *testing.T) {
+	for c := CmdRun; c <= CmdPanic; c++ {
+		if c.String() == "unknown" {
+			t.Errorf("command %d has no name", c)
+		}
+	}
+}
