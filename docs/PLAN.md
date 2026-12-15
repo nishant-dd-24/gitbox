@@ -37,7 +37,7 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 | 2.6 | Host-side verifier (namespace inode comparison) | done |
 | 2.7 | Run shell / command end to end; integration tests as unprivileged user | done |
 | 2.8 | Adversarial conformance suite v1 (fs, sock, env, proc, priv) | done |
-| 2.R | Phase 2 review | todo |
+| 2.R | Phase 2 review | done |
 
 ## Phase 3 — Lifecycle supervision
 | ID | Task | Status |

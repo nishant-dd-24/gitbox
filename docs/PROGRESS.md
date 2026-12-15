@@ -23,3 +23,20 @@ Review findings:
 - `--check` runs the probe once per backend (cached); Select reuses the cache.
 - Probe needs `gitbox` to be a static binary readable by the user; `make build` uses CGO_ENABLED=0. Documented requirement for packaging (Phase 11).
 - Unit tests: cli, config, profile, backend selection, cgroup discovery (fake trees), runtimedir (real /dev/shm), verify (every violation has a negative case), logx.
+
+## Phase 2 — done (2026-12-15)
+Built: workspace manager (validation, ownership records, per-workspace flock, confirmed destroy); generated `/etc`; full bwrap argument builder; `__init` (RLIMIT_NOFILE, report on fd 3, waits for `G` on fd 4); host-side start/verify/proceed with bwrap `--info-fd` tie-in; process-gone verification (supervisor is a child subreaper); `session.Run` with LIFO, checked cleanup; `gitbox [OWNER/REPO]` behind the profile gate.
+
+Verified on build host as `gbtest` (`make integration`, 8 tests):
+- Verification passes 26 checks before the command runs: separate user/mnt/pid/net/ipc/uts/cgroup namespaces tied to bwrap's info, empty capability sets, NoNewPrivs, nested userns blocked, only `lo`, 2 visible pids, tmpfs sizes, RLIMIT_NOFILE soft = hard, every mount expected (bound host paths identified by device + path), descriptors exactly 0–4, environment allowlisted.
+- Workspace writes persist across sessions; `/tmp` does not; runtime dir removed; nothing left in the runtime base; lock released; busy workspace refused.
+- Background and `setsid` processes die with the sandbox; an unverified sandbox never runs its command.
+- 34 escape probes blocked (host files, writes outside `/workspace`, remount, `/proc/sys`, user namespaces, su/setuid, host processes, internet TCP/UDP/DNS, host loopback TCP and abstract unix sockets, tmpfs overflow, raising RLIMIT_NOFILE, host env, extra fds); the same probes succeed on the host.
+- `gitbox` refuses to start: strict/standard lack controlled-egress, fresh-pty, cgroup limits (correct for this build).
+
+Found and fixed during the phase: bwrap `--dev` leaves an unbounded writable tmpfs at `/dev` → remounted ro; concurrent `Open`s could lose ownership records → state flock; bwrap's in-sandbox init can outlive the outer bwrap and be reaped late by the host init → subreaper + zombie-aware scan.
+
+Review findings / open:
+- Until the pty relay (Phase 3) the sandbox would get the host terminal as fds 0–2. `--new-session` already blocks TIOCSTI on it, but job control and Ctrl-C handling are wrong; this is why both profiles require `fresh-pty` and no session starts yet.
+- Mount identity uses the filesystem `major:minor`; on btrfs subvolumes `stat` and mountinfo devices may differ, which would fail closed. UNVERIFIED (ext4 only here).
+- Host terminal escape sequences from sandbox output are passed through (also after Phase 3); listed as residual risk in THREAT_MODEL.
