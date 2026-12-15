@@ -2,6 +2,7 @@ package logx
 
 import (
 	"bytes"
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,6 +112,24 @@ func TestOpenFile(t *testing.T) {
 	if syscall.Mkfifo(fifo, 0o600) == nil {
 		if _, err := OpenFile(fifo); err == nil {
 			t.Error("fifo accepted")
+		}
+	}
+}
+
+// D-042: text from the sandbox cannot act on the terminal or forge a log
+// entry through the logger.
+func TestLoggerShowsHostileText(t *testing.T) {
+	var buf bytes.Buffer
+	l := New(&buf, LevelInfo)
+	for _, h := range textsafe.Hostile {
+		l.Infof("git broker: refused push %s", h)
+	}
+	if textsafe.HasControl(buf.String()) {
+		t.Fatalf("control characters reached the log:\n%q", buf.String())
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n") {
+		if !strings.HasPrefix(line, "    ") && !strings.Contains(line, " INFO  git broker: refused push ") {
+			t.Fatalf("line poses as an entry: %q", line)
 		}
 	}
 }

@@ -6,6 +6,7 @@ package logx
 
 import (
 	"fmt"
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"io"
 	"os"
 	"regexp"
@@ -78,7 +79,10 @@ func (l *Logger) logf(lv Level, tag, format string, args ...any) {
 			continue
 		}
 		if line == "" {
-			msg := Redact(fmt.Sprintf(format, args...))
+			// Messages carry text from the sandbox, engines and GitHub: show
+			// controls instead of passing them to the terminal, and indent
+			// continuation lines so none can pose as an entry (D-042).
+			msg := Redact(textsafe.Text(fmt.Sprintf(format, args...), 0, "    "))
 			prefix := time.Now().UTC().Format("15:04:05")
 			if l.sid != "" {
 				prefix += " [" + l.sid + "]"

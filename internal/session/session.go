@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"io"
 	"net/netip"
 	"os"
@@ -125,7 +126,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		_ = m.To(Cleaning, "")
 		if cerr := cleanup.run(); cerr != nil {
 			_ = m.To(Failed, cerr.Error())
-			fmt.Fprintf(p.Stderr, "gitbox: session NOT fully destroyed: %v\n", cerr)
+			fmt.Fprintf(p.Stderr, "gitbox: session NOT fully destroyed: %s\n", textsafe.Text(cerr.Error(), 0, "  "))
 			if err == nil {
 				err = cerr
 			}
@@ -329,7 +330,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	var t *Terminated
 	if errors.As(context.Cause(ctx), &t) {
 		log.Infof("session terminated: %s", t.Reason)
-		fmt.Fprintf(p.Stderr, "gitbox: session terminated (%s)\n", t.Reason)
+		fmt.Fprintf(p.Stderr, "gitbox: session terminated (%s)\n", textsafe.Line(t.Reason, 0))
 		return t.Code, nil
 	}
 	log.Infof("command exited with status %d", code)

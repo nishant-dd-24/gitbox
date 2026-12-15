@@ -128,6 +128,8 @@ GitHub App sign-in (D-040): a public repository's number is read before sign-in 
 
 AppArmor (D-041): `gitbox --apparmor-profile` prints a profile that lets the resolved bwrap path alone create user namespaces, and refuses a path anyone but root could replace; `--check` and a failed session name the two commands an administrator runs. Verified in a CI job on Ubuntu 24.04 with `kernel.apparmor_restrict_unprivileged_userns` left at 1: `--check` refuses and names the fix, the printed profile loads with `apparmor_parser`, and then `--check` passes and the whole integration suite passes with the restriction still on. The runner ships no profile for bwrap (only `unprivileged_userns` and `lxc-usernsexec`), so the earlier claim that Ubuntu ships one was wrong and is gone.
 
+Untrusted text (D-042): `internal/textsafe` shows control, bidirectional and invisible characters as escapes, replaces invalid UTF-8 and caps lengths. The logger, every message the CLI writes, `--check` findings, verification failures, session errors and the sign-in message go through it. Verified with a hostile-string corpus (screen clearing, window title, clipboard and hyperlink sequences, 8-bit and UTF-8 C1 controls, carriage return, backspace, newline injection, right-to-left override, isolates, zero-width characters, invalid UTF-8, NUL, 100 000 characters) fed through the logger, the findings writer and the CLI's message writer, and by fuzzing (1.3 million inputs). The interactive terminal and a command's own output stay unfiltered, as documented.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

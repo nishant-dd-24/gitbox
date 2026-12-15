@@ -37,7 +37,7 @@ func Main(args []string, env Env) int {
 		opts.Raw = args
 	}
 	if err != nil {
-		fmt.Fprintf(env.Stderr, "gitbox: %v\nRun 'gitbox --help' for usage.\n", err)
+		sayf(env.Stderr, "gitbox: %v\nRun 'gitbox --help' for usage.\n", err)
 		return ExitUsage
 	}
 	switch opts.Command {
@@ -45,14 +45,14 @@ func Main(args []string, env Env) int {
 		fmt.Fprint(env.Stdout, Usage)
 		return ExitOK
 	case CmdVersion:
-		fmt.Fprintln(env.Stdout, version.String())
+		sayln(env.Stdout, version.String())
 		return ExitOK
 	case CmdAppArmorProfile:
 		return runAppArmorProfile(env)
 	}
 	cfg, err := loadConfig(opts)
 	if err != nil {
-		fmt.Fprintf(env.Stderr, "gitbox: %v\n", err)
+		sayf(env.Stderr, "gitbox: %v\n", err)
 		return ExitUsage
 	}
 	switch opts.Command {
@@ -63,7 +63,7 @@ func Main(args []string, env Env) int {
 	case CmdCleanup:
 		return runCleanup(env)
 	}
-	fmt.Fprintf(env.Stderr, "gitbox: %s is not implemented in this build yet\n", opts.Command)
+	sayf(env.Stderr, "gitbox: %s is not implemented in this build yet\n", opts.Command)
 	return ExitNotBuiltYet
 }
 
@@ -112,6 +112,6 @@ func runAppArmorProfile(env Env) int {
 			return ExitOK
 		}
 	}
-	fmt.Fprintf(env.Stderr, "gitbox: %v\n", err)
+	sayf(env.Stderr, "gitbox: %v\n", err)
 	return ExitFailure
 }

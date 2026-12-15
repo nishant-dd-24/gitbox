@@ -44,6 +44,8 @@ gitbox (supervisor, host, trusted)
 | `internal/workspace` | repo ids, workspace paths, persistence (7) |
 | `internal/auth` | device flow, in-memory token, broker (4.2 C/D, 6.5, 6.6) |
 | `internal/logx` | redacting, ephemeral logger (11) |
+| `internal/textsafe` | shows controls, bidirectional and invisible characters in untrusted text instead of passing them to the terminal; length caps (D-042) |
+| `internal/apparmor` | the AppArmor profile for bwrap on hosts that restrict user namespaces (D-041) |
 
 Dependencies: Go standard library only (D-002).
 

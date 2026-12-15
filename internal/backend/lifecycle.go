@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"os"
 	"strings"
 	"time"
@@ -113,12 +114,12 @@ func Describe(f verify.Findings) string {
 	var b strings.Builder
 	for _, x := range f {
 		if !x.OK {
-			fmt.Fprintf(&b, "  FAIL %s: %s\n", x.Check, x.Detail)
+			fmt.Fprintf(&b, "  FAIL %s: %s\n", textsafe.Line(x.Check, 0), textsafe.Line(x.Detail, 0))
 		}
 	}
 	for _, x := range f {
 		if x.OK {
-			fmt.Fprintf(&b, "  ok   %s: %s\n", x.Check, x.Detail)
+			fmt.Fprintf(&b, "  ok   %s: %s\n", textsafe.Line(x.Check, 0), textsafe.Line(x.Detail, 0))
 		}
 	}
 	return b.String()

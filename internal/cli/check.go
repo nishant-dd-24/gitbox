@@ -2,7 +2,7 @@ package cli
 
 import (
 	"context"
-	"fmt"
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"io"
 	"strings"
 
@@ -19,7 +19,7 @@ import (
 func runCheck(ctx context.Context, opts *Options, cfg *config.Config, env Env) int {
 	out := env.Stdout
 	f := hostcheck.Gather()
-	fmt.Fprintf(out, "%s\n\nHost\n", version.String())
+	sayf(out, "%s\n\nHost\n", version.String())
 	mark := func(ok bool) string {
 		if ok {
 			return "ok  "
@@ -30,72 +30,72 @@ func runCheck(ctx context.Context, opts *Options, cfg *config.Config, env Env) i
 	if f.ArchNote != "" {
 		archDetail += " (" + f.ArchNote + ")"
 	}
-	fmt.Fprintf(out, "  [%s] architecture   %s\n", mark(f.ArchSupported), archDetail)
-	fmt.Fprintf(out, "  [info] kernel        %s\n", f.Kernel)
-	fmt.Fprintf(out, "  [%s] non-root user  uid %d\n", mark(!f.IsRoot), f.UID)
+	sayf(out, "  [%s] architecture   %s\n", mark(f.ArchSupported), archDetail)
+	sayf(out, "  [info] kernel        %s\n", f.Kernel)
+	sayf(out, "  [%s] non-root user  uid %d\n", mark(!f.IsRoot), f.UID)
 	if h := f.UserNSHint(); h != "" {
-		fmt.Fprintf(out, "  [warn] user namespaces %s\n", h)
+		sayf(out, "  [warn] user namespaces %s\n", h)
 	}
 	if f.RuntimeErr == nil {
-		fmt.Fprintf(out, "  [ok  ] runtime dir    %s\n", f.RuntimeBase)
+		sayf(out, "  [ok  ] runtime dir    %s\n", f.RuntimeBase)
 	} else {
-		fmt.Fprintf(out, "  [FAIL] runtime dir    %v\n", f.RuntimeErr)
+		sayf(out, "  [FAIL] runtime dir    %v\n", f.RuntimeErr)
 		for _, c := range f.RuntimeCandidates {
-			fmt.Fprintf(out, "                         %s: %s\n", c.Path, c.Reason)
+			sayf(out, "                         %s: %s\n", c.Path, c.Reason)
 		}
 	}
 
 	reg := registryFunc(f, cfg)
 	selected := map[string]backend.Capabilities{}
 	for _, name := range backend.AutoOrder {
-		fmt.Fprintf(out, "\nBackend %s\n", name)
+		sayf(out, "\nBackend %s\n", name)
 		b, ok := reg[name]
 		if !ok {
-			fmt.Fprintf(out, "  [----] not available in this build\n")
+			sayf(out, "  [----] not available in this build\n")
 			continue
 		}
 		if err := b.Detect(ctx); err != nil {
-			fmt.Fprintf(out, "  [FAIL] %v\n", err)
+			sayf(out, "  [FAIL] %v\n", err)
 			continue
 		}
 		caps, err := b.Capabilities(ctx)
 		printFindings(out, caps.Findings)
 		if err != nil {
-			fmt.Fprintf(out, "  [FAIL] %v\n", err)
+			sayf(out, "  [FAIL] %v\n", err)
 			continue
 		}
 		selected[name] = caps
 	}
 
-	fmt.Fprintf(out, "\nVerdicts\n")
+	sayf(out, "\nVerdicts\n")
 	for _, name := range backend.AutoOrder {
 		caps, ok := selected[name]
 		for _, pn := range []profile.Name{profile.Strict, profile.Standard} {
 			p, _ := profile.Get(pn)
 			if !ok {
-				fmt.Fprintf(out, "  %-6s %-8s unavailable\n", name, pn)
+				sayf(out, "  %-6s %-8s unavailable\n", name, pn)
 				continue
 			}
-			fmt.Fprintf(out, "  %-6s %s\n", name, p.Evaluate(caps.Set))
+			sayf(out, "  %-6s %s\n", name, p.Evaluate(caps.Set))
 		}
 	}
 
 	p, err := profile.Get(profile.Name(cfg.Profile))
 	if err != nil {
-		fmt.Fprintf(env.Stderr, "gitbox: %v\n", err)
+		sayf(env.Stderr, "gitbox: %v\n", err)
 		return ExitUsage
 	}
 	if f.IsRoot {
-		fmt.Fprintf(out, "\nResult: Gitbox must not run as root.\n")
+		sayf(out, "\nResult: Gitbox must not run as root.\n")
 		return ExitFailure
 	}
 	s, err := backend.Select(ctx, reg, cfg.Backend, p)
 	if err != nil {
-		fmt.Fprintf(out, "\nResult: configured backend %q with profile %s cannot start:\n  %s\n",
+		sayf(out, "\nResult: configured backend %q with profile %s cannot start:\n  %s\n",
 			cfg.Backend, cfg.Profile, strings.ReplaceAll(err.Error(), "\n", "\n  "))
 		return ExitFailure
 	}
-	fmt.Fprintf(out, "\nResult: a session would use backend %s, %s\n", s.Backend.Name(), s.Verdict)
+	sayf(out, "\nResult: a session would use backend %s, %s\n", s.Backend.Name(), s.Verdict)
 	return ExitOK
 }
 
@@ -105,6 +105,6 @@ func printFindings(out io.Writer, fs []backend.Finding) {
 		if !f.OK {
 			m = "FAIL"
 		}
-		fmt.Fprintf(out, "  [%s] %-20s %s\n", m, f.Capability, f.Detail)
+		sayf(out, "  [%s] %-20s %s\n", m, f.Capability, textsafe.Line(f.Detail, 0))
 	}
 }

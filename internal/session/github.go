@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"io"
 	"net"
 	"time"
@@ -81,7 +82,7 @@ func signIn(ctx context.Context, cfg *config.Config, given *auth.Flow, id worksp
 	if !tok.Secret.Locked() {
 		log.Infof("the GitHub credential could not be locked in memory (RLIMIT_MEMLOCK); it is still excluded from core dumps")
 	}
-	fmt.Fprintln(out, "gitbox: signed in to GitHub. "+describeCredential(ctx, &flow, tok, id, unbound, log))
+	fmt.Fprintln(out, "gitbox: signed in to GitHub. "+textsafe.Line(describeCredential(ctx, &flow, tok, id, unbound, log), textsafe.MaxText))
 	return tok, nil
 }
 

@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 
@@ -20,27 +19,27 @@ import (
 func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env) int {
 	f := hostcheck.Gather()
 	if f.IsRoot {
-		fmt.Fprintln(env.Stderr, "gitbox: refusing to run as root; run Gitbox as your normal user.")
+		sayln(env.Stderr, "gitbox: refusing to run as root; run Gitbox as your normal user.")
 		return ExitFailure
 	}
 	if f.RuntimeErr != nil {
-		fmt.Fprintf(env.Stderr, "gitbox: no private memory-backed runtime directory: %v\n", f.RuntimeErr)
+		sayf(env.Stderr, "gitbox: no private memory-backed runtime directory: %v\n", f.RuntimeErr)
 		return ExitFailure
 	}
 	p, err := profile.Get(profile.Name(cfg.Profile))
 	if err != nil {
-		fmt.Fprintf(env.Stderr, "gitbox: %v\n", err)
+		sayf(env.Stderr, "gitbox: %v\n", err)
 		return ExitUsage
 	}
 	sel, err := backend.Select(ctx, registryFunc(f, cfg), cfg.Backend, p)
 	if err != nil {
-		fmt.Fprintf(env.Stderr, "gitbox: cannot start a %s session:\n  %s\nRun 'gitbox --check' for details.\n",
+		sayf(env.Stderr, "gitbox: cannot start a %s session:\n  %s\nRun 'gitbox --check' for details.\n",
 			cfg.Profile, strings.ReplaceAll(err.Error(), "\n", "\n  "))
 		return ExitFailure
 	}
 	sb, ok := sel.Backend.(backend.SessionBackend)
 	if !ok {
-		fmt.Fprintf(env.Stderr, "gitbox: backend %s cannot run sessions in this build\n", sel.Backend.Name())
+		sayf(env.Stderr, "gitbox: backend %s cannot run sessions in this build\n", sel.Backend.Name())
 		return ExitNotBuiltYet
 	}
 	plan := cgroupNone
@@ -51,7 +50,7 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 		}
 		if plan == cgroupReexec {
 			err := reexecInScope(sb.Identity().Self, opts.Raw)
-			fmt.Fprintf(env.Stderr, "gitbox: cannot apply resource limits: %v\n", err)
+			sayf(env.Stderr, "gitbox: cannot apply resource limits: %v\n", err)
 			return ExitFailure
 		}
 	}
@@ -60,7 +59,7 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 		for i, c := range u {
 			names[i] = string(c)
 		}
-		fmt.Fprintf(env.Stderr, "gitbox: NOT ENFORCED in this session: %s\n", strings.Join(names, ", "))
+		sayf(env.Stderr, "gitbox: NOT ENFORCED in this session: %s\n", strings.Join(names, ", "))
 	}
 	level := logx.LevelError
 	if opts.Verbose {
@@ -71,7 +70,7 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 		// Persistent logs only on explicit request (SRS §11).
 		lf, err := logx.OpenFile(opts.LogFile)
 		if err != nil {
-			fmt.Fprintf(env.Stderr, "gitbox: log file: %v\n", err)
+			sayf(env.Stderr, "gitbox: log file: %v\n", err)
 			return ExitFailure
 		}
 		defer lf.Close()
@@ -80,7 +79,7 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 	stdin, _ := env.Stdin.(*os.File)
 	stdout, _ := env.Stdout.(*os.File)
 	if stdin == nil || stdout == nil {
-		fmt.Fprintln(env.Stderr, "gitbox: a session needs real standard input and output")
+		sayln(env.Stderr, "gitbox: a session needs real standard input and output")
 		return ExitFailure
 	}
 	// session.Run owns signal handling (SRS §8.2).
@@ -93,11 +92,11 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 	if err != nil {
 		var t *session.Terminated
 		if errors.As(err, &t) {
-			fmt.Fprintf(env.Stderr, "gitbox: %v before the command started\n", err)
+			sayf(env.Stderr, "gitbox: %v before the command started\n", err)
 			return t.Code
 		}
 		if !errors.Is(err, session.ErrCleanup) && !errors.Is(err, backend.ErrVerification) {
-			fmt.Fprintf(env.Stderr, "gitbox: %v\n", err)
+			sayf(env.Stderr, "gitbox: %v\n", err)
 		}
 		return ExitFailure
 	}
@@ -111,11 +110,11 @@ func cgroupPlanFor(set profile.Set, f *hostcheck.Facts, p profile.Profile, env E
 	plan, err := planCgroups(set, f.Cgroup, os.Getenv(scopeEnv) != "")
 	if err != nil {
 		if p.Required.Has(profile.MemoryLimit) {
-			fmt.Fprintf(env.Stderr, "gitbox: cannot apply resource limits: %v\n", err)
+			sayf(env.Stderr, "gitbox: cannot apply resource limits: %v\n", err)
 			return plan, err
 		}
 		// Best effort (standard profile): run without, and say so.
-		fmt.Fprintf(env.Stderr, "gitbox: NOT ENFORCED in this session: memory, process and CPU limits (%v)\n", err)
+		sayf(env.Stderr, "gitbox: NOT ENFORCED in this session: memory, process and CPU limits (%v)\n", err)
 	}
 	return plan, nil
 }
