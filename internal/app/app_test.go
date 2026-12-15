@@ -255,12 +255,12 @@ func TestJourneyUploadAndGetLatest(t *testing.T) {
 	ctx := context.Background()
 	other := shared(t, l)
 
-	if _, err := a.PlanUpload(ctx); problemKind(t, err) != ProblemInput {
+	if _, err := a.PlanUpload(ctx, true); problemKind(t, err) != ProblemInput {
 		t.Fatalf("upload with nothing new: %v", err)
 	}
 	commitFile(t, l.dir, "a.txt", "a\n", "Add a")
 	os.WriteFile(filepath.Join(l.dir, "notes.txt"), []byte("unsaved\n"), 0o644)
-	p, err := a.PlanUpload(ctx)
+	p, err := a.PlanUpload(ctx, true)
 	if err != nil || p.Branch != "main" || p.New || len(p.Commits) != 1 || p.Commits[0].Subject != "Add a" || p.Unsaved != 1 {
 		t.Fatalf("upload plan: %+v %v", p, err)
 	}
@@ -274,7 +274,7 @@ func TestJourneyUploadAndGetLatest(t *testing.T) {
 	git(t, other, "pull", "-q", "origin", "main")
 	commitFile(t, other, "b.txt", "b\n", "Add b")
 	git(t, other, "push", "-q", "origin", "main")
-	if _, err := a.PlanUpload(ctx); problemKind(t, err) != ProblemBehind {
+	if _, err := a.PlanUpload(ctx, true); problemKind(t, err) != ProblemBehind {
 		t.Fatalf("upload while behind: %v", err)
 	}
 	p, err = a.PlanGetLatest(ctx)
@@ -288,6 +288,17 @@ func TestJourneyUploadAndGetLatest(t *testing.T) {
 		t.Fatalf("up to date: %+v %v", p, err)
 	}
 
+	// In one step, with no plan: what arrived is listed.
+	commitFile(t, other, "b2.txt", "b2\n", "Add b2")
+	git(t, other, "push", "-q", "origin", "main")
+	m, got, err := a.GetLatestNow(ctx)
+	if err != nil || m.Old == m.New || len(got.Commits) != 1 || got.Commits[0].Subject != "Add b2" {
+		t.Fatalf("get latest now: %+v %+v %v", m, got, err)
+	}
+	if m, got, err = a.GetLatestNow(ctx); err != nil || m.Old != m.New || len(got.Commits) != 0 {
+		t.Fatalf("get latest now, up to date: %+v %+v %v", m, got, err)
+	}
+
 	// Both sides move: neither upload nor get-latest goes ahead.
 	commitFile(t, other, "c.txt", "c\n", "Add c")
 	git(t, other, "push", "-q", "origin", "main")
@@ -295,8 +306,12 @@ func TestJourneyUploadAndGetLatest(t *testing.T) {
 	if _, err := a.PlanGetLatest(ctx); problemKind(t, err) != ProblemDiverged {
 		t.Fatalf("get latest diverged: %v", err)
 	}
-	if _, err := a.PlanUpload(ctx); problemKind(t, err) != ProblemBehind {
+	if _, err := a.PlanUpload(ctx, true); problemKind(t, err) != ProblemBehind {
 		t.Fatalf("upload diverged: %v", err)
+	}
+	// As last fetched it shows the same.
+	if _, err := a.PlanUpload(ctx, false); problemKind(t, err) != ProblemBehind {
+		t.Fatalf("upload diverged, as last fetched: %v", err)
 	}
 	// An upload whose plan is out of date is still refused, never forced.
 	if _, err := a.Upload(ctx, &SyncPlan{Branch: "main"}); problemKind(t, err) != ProblemBehind {
@@ -308,7 +323,7 @@ func TestJourneyUploadAndGetLatest(t *testing.T) {
 	if _, err := a.PlanGetLatest(ctx); problemKind(t, err) != ProblemInput {
 		t.Fatalf("get latest of a local branch: %v", err)
 	}
-	if p, err = a.PlanUpload(ctx); err != nil || !p.New || len(p.Commits) == 0 {
+	if p, err = a.PlanUpload(ctx, true); err != nil || !p.New || len(p.Commits) == 0 {
 		t.Fatalf("new branch plan: %+v %v", p, err)
 	}
 	if _, err := a.Upload(ctx, p); err != nil {
@@ -321,7 +336,7 @@ func TestJourneyUploadAndGetLatest(t *testing.T) {
 			t.Fatalf("unexpected write %s", w)
 		}
 	}
-	if _, err := (&App{Runner: l}).PlanUpload(ctx); problemKind(t, err) != ProblemInput {
+	if _, err := (&App{Runner: l}).PlanUpload(ctx, true); problemKind(t, err) != ProblemInput {
 		t.Fatal("upload from the default workspace")
 	}
 }

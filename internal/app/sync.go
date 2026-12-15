@@ -26,14 +26,20 @@ type SyncPlan struct {
 // syncLimit is how many commits a plan lists.
 const syncLimit = 50
 
-// sync fetches, then reads where the current branch stands against
-// GitHub's copy of it. The fetch only changes Gitbox's record of GitHub's
-// branches, but it is a write: a recovery snapshot comes first.
-func (a *App) sync(ctx context.Context) (st *gitop.Status, onGitHub bool, err error) {
+// sync reads where the current branch stands against GitHub's copy of
+// it: as last fetched, or, with fetch, after fetching. The fetch only
+// changes Gitbox's record of GitHub's branches, but it is a write: a
+// recovery snapshot comes first.
+func (a *App) sync(ctx context.Context, fetch bool) (st *gitop.Status, onGitHub bool, err error) {
 	if a.Repo == "" {
 		return nil, false, &Problem{Kind: ProblemInput, What: "The default workspace has no project on GitHub to upload to or get from."}
 	}
-	r, err := a.callNet(ctx, gitop.Request{Op: gitop.OpFetch}, true, true)
+	var r *gitop.Result
+	if fetch {
+		r, err = a.callNet(ctx, gitop.Request{Op: gitop.OpFetch}, true, true)
+	} else {
+		r, err = a.call(ctx, gitop.Request{Op: gitop.OpBranches}, false)
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -71,10 +77,12 @@ func unsaved(st *gitop.Status) int {
 	return n
 }
 
-// PlanUpload reviews an upload of the current branch. It never offers to
-// overwrite newer work on GitHub.
-func (a *App) PlanUpload(ctx context.Context) (*SyncPlan, error) {
-	st, onGitHub, err := a.sync(ctx)
+// PlanUpload reviews an upload of the current branch, against GitHub as
+// last fetched or, with fetch, as it is now. It never offers to
+// overwrite newer work on GitHub, and Upload refuses to even when the
+// plan is out of date.
+func (a *App) PlanUpload(ctx context.Context, fetch bool) (*SyncPlan, error) {
+	st, onGitHub, err := a.sync(ctx, fetch)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +130,7 @@ func (a *App) Upload(ctx context.Context, p *SyncPlan) (*gitop.Moved, error) {
 // PlanGetLatest reviews getting the latest of the current branch. A plan
 // with no commits means the branch is up to date.
 func (a *App) PlanGetLatest(ctx context.Context) (*SyncPlan, error) {
-	st, onGitHub, err := a.sync(ctx)
+	st, onGitHub, err := a.sync(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -175,4 +183,32 @@ func divergedProblem(branch string) *Problem {
 		What: fmt.Sprintf("Both you and GitHub have new checkpoints on %s.", branch),
 		Safe: "Nothing was changed, and your work is safe.",
 		Next: "Combine the two first; Gitbox does not combine work without asking."}
+}
+
+// GetLatestNow gets the latest of the current branch in one step, with
+// no plan to approve: it only fast-forwards, never over unsaved changes,
+// and a recovery snapshot comes first. It returns what arrived.
+func (a *App) GetLatestNow(ctx context.Context) (*gitop.Moved, *gitop.Log, error) {
+	if a.Repo == "" {
+		return nil, nil, &Problem{Kind: ProblemInput, What: "The default workspace has no project on GitHub to get from."}
+	}
+	st, err := a.Status(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if st.Branch == "" {
+		return nil, nil, &Problem{Kind: ProblemInput, What: "You are looking at an old checkpoint, not a branch.",
+			Next: "Switch to a branch first."}
+	}
+	m, err := a.GetLatest(ctx, &SyncPlan{Branch: st.Branch})
+	if err != nil {
+		return nil, nil, err
+	}
+	l := &gitop.Log{Commits: []gitop.Commit{}}
+	if m.Old != m.New {
+		if l, err = a.between(ctx, m.New, m.Old); err != nil {
+			return m, nil, err
+		}
+	}
+	return m, l, nil
 }
