@@ -77,7 +77,7 @@ func Run(dir, remote string, in io.Reader) *Result {
 	case OpBranches:
 		r.Branches, oerr = g.branches()
 	case OpDiff:
-		r.Diff, oerr = g.diff(req.Staged, req.Rev, req.Paths)
+		r.Diff, oerr = g.diff(req.Staged, req.Since, req.Rev, req.Paths)
 	case OpCommit:
 		r.Commit, oerr = g.commit(req.Message, req.Paths, req.Identity)
 	case OpFetch:
@@ -100,6 +100,12 @@ func Run(dir, remote string, in io.Reader) *Result {
 		r.Commit, oerr = g.finish(req.Identity)
 	case OpAbort:
 		r.Commit, oerr = g.abort()
+	case OpDiscard:
+		r.Status, oerr = g.discard(req.Paths)
+	case OpRevert:
+		r.Combined, oerr = g.revert(req.Rev, req.Parent, req.Identity)
+	case OpReset:
+		r.Moved, oerr = g.reset(req.Rev, req.Mode)
 	}
 	if oerr != nil {
 		return &Result{Version: Version, Error: oerr}
@@ -227,6 +233,9 @@ func (g *gitRunner) status() (*Status, *Error) {
 	s, perr := parseStatus(out)
 	if perr != nil {
 		return nil, &Error{Kind: ErrGitFailed, Detail: "unexpected git status output: " + perr.Error()}
+	}
+	if s.Reverting, err = g.revID("REVERT_HEAD"); err != nil {
+		return nil, err
 	}
 	if s.Merging, err = g.revID("MERGE_HEAD"); err != nil {
 		return nil, err
@@ -413,19 +422,27 @@ func parseBranches(out []byte) (*Branches, error) {
 	return b, nil
 }
 
-func (g *gitRunner) diff(staged bool, rev string, paths []string) (*Diff, *Error) {
+func (g *gitRunner) diff(staged bool, since, rev string, paths []string) (*Diff, *Error) {
 	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"}
 	if staged {
 		args = append(args, "--cached")
 	}
-	if rev != "" {
-		if _, err := g.run(4096, "rev-parse", "--verify", "-q", "--end-of-options", rev+"^{commit}"); err != nil {
+	var revArgs []string
+	for _, r := range []string{since, rev} {
+		if r == "" {
+			continue
+		}
+		id, err := g.revID(r)
+		if err != nil {
+			return nil, err
+		}
+		if id == "" {
 			return nil, &Error{Kind: ErrBadRevision}
 		}
+		revArgs = append(revArgs, id)
 	}
-	var revArgs []string
-	if rev != "" {
-		revArgs = []string{"--end-of-options", rev}
+	if len(revArgs) > 0 {
+		revArgs = append([]string{"--end-of-options"}, revArgs...)
 	}
 	tail := append(revArgs, append([]string{"--"}, paths...)...)
 	num, err := g.run(MaxResultBytes/4, append(append(append([]string(nil), args...), "--numstat", "-z"), tail...)...)
@@ -812,6 +829,36 @@ func noIdentity(d string) bool {
 		strings.Contains(d, "empty ident") || strings.Contains(d, "auto-detection is disabled")
 }
 
+// ongoing says what is in progress: "merge", "revert" or "".
+func (g *gitRunner) ongoing() (string, *Error) {
+	for _, k := range []struct{ ref, kind string }{{"MERGE_HEAD", "merge"}, {"REVERT_HEAD", "revert"}} {
+		id, err := g.revID(k.ref)
+		if err != nil {
+			return "", err
+		}
+		if id != "" {
+			return k.kind, nil
+		}
+	}
+	return "", nil
+}
+
+// idle refuses to start an operation while a combination or a revert is
+// in progress.
+func (g *gitRunner) idle() *Error {
+	k, err := g.ongoing()
+	if err != nil {
+		return err
+	}
+	switch k {
+	case "merge":
+		return &Error{Kind: ErrConflict, Detail: "a combination is already in progress"}
+	case "revert":
+		return &Error{Kind: ErrConflict, Detail: "an undo (revert) is already in progress"}
+	}
+	return nil
+}
+
 // conflicts lists the files with unresolved conflicts.
 func (g *gitRunner) conflicts() ([]string, *Error) {
 	out, err := g.run(MaxResultBytes/4, "diff", "--name-only", "-z", "--diff-filter=U")
@@ -831,10 +878,8 @@ func (g *gitRunner) conflicts() ([]string, *Error) {
 // stops there, with the conflicts listed and nothing recorded; the
 // combination is then finished or aborted.
 func (g *gitRunner) merge(rev string, id *Identity) (*Combined, *Error) {
-	if m, err := g.revID("MERGE_HEAD"); err != nil {
+	if err := g.idle(); err != nil {
 		return nil, err
-	} else if m != "" {
-		return nil, &Error{Kind: ErrConflict, Detail: "a combination is already in progress"}
 	}
 	b, err := g.run(4096, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
@@ -1028,17 +1073,23 @@ func (g *gitRunner) resolve(paths []string, take string) (*Status, *Error) {
 // finish records the combination once no file conflicts, with the
 // message git prepared.
 func (g *gitRunner) finish(id *Identity) (*Saved, *Error) {
-	if m, err := g.revID("MERGE_HEAD"); err != nil {
+	k, err := g.ongoing()
+	if err != nil {
 		return nil, err
-	} else if m == "" {
-		return nil, &Error{Kind: ErrNothingToSave, Detail: "no combination in progress"}
+	}
+	if k == "" {
+		return nil, &Error{Kind: ErrNothingToSave, Detail: "no combination or undo in progress"}
 	}
 	if c, err := g.conflicts(); err != nil {
 		return nil, err
 	} else if len(c) > 0 {
 		return nil, &Error{Kind: ErrConflict}
 	}
-	if _, err := g.run(MaxDetailBytes, append(g.identity(id), "commit", "--quiet", "--no-edit")...); err != nil {
+	args := append(g.identity(id), "commit", "--quiet", "--no-edit")
+	if k == "revert" {
+		args = append(g.identity(id), "revert", "--continue")
+	}
+	if _, err := g.run(MaxDetailBytes, args...); err != nil {
 		if noIdentity(err.Detail) {
 			return nil, &Error{Kind: ErrNoIdentity, Detail: err.Detail}
 		}
@@ -1047,17 +1098,196 @@ func (g *gitRunner) finish(id *Identity) (*Saved, *Error) {
 	return g.head()
 }
 
-// abort goes back to how things were before combining.
+// abort goes back to how things were before combining or reverting.
 func (g *gitRunner) abort() (*Saved, *Error) {
-	if m, err := g.revID("MERGE_HEAD"); err != nil {
+	k, err := g.ongoing()
+	if err != nil {
 		return nil, err
-	} else if m == "" {
-		return nil, &Error{Kind: ErrNothingToSave, Detail: "no combination in progress"}
 	}
-	if _, err := g.run(MaxDetailBytes, "merge", "--abort"); err != nil {
+	if k == "" {
+		return nil, &Error{Kind: ErrNothingToSave, Detail: "no combination or undo in progress"}
+	}
+	if _, err := g.run(MaxDetailBytes, k, "--abort"); err != nil {
 		return nil, err
 	}
 	return g.head()
+}
+
+// discard puts paths back as they are in the last commit: a file the
+// commit has is restored, in the index too; one it does not have is
+// taken out of the index and deleted. Every path is checked before any
+// is changed. A conflicted file is refused (settle or abort instead), and
+// so is an ignored one, which no recovery snapshot holds.
+func (g *gitRunner) discard(paths []string) (*Status, *Error) {
+	conflicted, err := g.conflicts()
+	if err != nil {
+		return nil, err
+	}
+	isConflict := map[string]bool{}
+	for _, p := range conflicted {
+		isConflict[p] = true
+	}
+	head, err := g.revID("HEAD")
+	if err != nil {
+		return nil, err
+	}
+	base, e := filepath.EvalSymlinks(g.dir)
+	if e != nil {
+		return nil, &Error{Kind: ErrGitFailed, Detail: cut(e.Error())}
+	}
+	var restore, remove []string
+	for _, p := range paths {
+		if isConflict[p] {
+			return nil, &Error{Kind: ErrConflict, Detail: p + " has a conflict to settle"}
+		}
+		if head != "" {
+			if _, e := g.run(4096, "cat-file", "-e", head+":"+p); e == nil {
+				restore = append(restore, p)
+				continue
+			}
+		}
+		// check-ignore takes no literal pathspecs; ls-files does.
+		if out, e := g.run(MaxPathBytes+16, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", p); e != nil {
+			return nil, e
+		} else if len(out) > 0 {
+			return nil, &Error{Kind: ErrIgnored, Detail: cut(p)}
+		}
+		full := filepath.Join(g.dir, p)
+		if real, e := filepath.EvalSymlinks(filepath.Dir(full)); e == nil && real != filepath.Join(base, filepath.Dir(p)) {
+			return nil, &Error{Kind: ErrBadRequest, Detail: "a folder on the way to " + p + " is a link"}
+		}
+		if fi, e := os.Lstat(full); e == nil && fi.IsDir() {
+			return nil, &Error{Kind: ErrBadRequest, Detail: p + " is a folder"}
+		}
+		remove = append(remove, p)
+	}
+	if len(restore) > 0 {
+		if _, err := g.run(MaxDetailBytes, append([]string{"checkout", "--quiet", "--no-recurse-submodules", head, "--"}, restore...)...); err != nil {
+			return nil, err
+		}
+	}
+	if len(remove) > 0 {
+		if _, err := g.run(MaxDetailBytes, append([]string{"rm", "--cached", "--quiet", "--ignore-unmatch", "--"}, remove...)...); err != nil {
+			return nil, err
+		}
+		for _, p := range remove {
+			if e := os.Remove(filepath.Join(g.dir, p)); e != nil && !os.IsNotExist(e) {
+				return nil, &Error{Kind: ErrGitFailed, Detail: cut("could not delete " + p + ": " + e.Error())}
+			}
+		}
+	}
+	return g.status()
+}
+
+// revert records a new commit on the current branch that undoes rev.
+// A merge commit needs the parent whose side is kept. When files
+// conflict it stops, as a combination does, and is finished or aborted.
+func (g *gitRunner) revert(rev string, parent int, id *Identity) (*Combined, *Error) {
+	if err := g.idle(); err != nil {
+		return nil, err
+	}
+	c, target, err := g.onBranch(rev)
+	if err != nil {
+		return nil, err
+	}
+	out, err := g.run(4096, "rev-list", "--parents", "-n", "1", target)
+	if err != nil {
+		return nil, err
+	}
+	parents := len(strings.Fields(string(out))) - 1
+	switch {
+	case parents > 1 && parent == 0:
+		return nil, &Error{Kind: ErrIsMerge, Detail: strconv.Itoa(parents)}
+	case parent > parents || (parent > 0 && parents < 2):
+		return nil, &Error{Kind: ErrBadRequest, Detail: "that commit has no such parent"}
+	}
+	args := append(g.identity(id), "-c", "submodule.recurse=false", "revert", "--no-edit")
+	if parent > 0 {
+		args = append(args, "-m", strconv.Itoa(parent))
+	}
+	args = append(args, target)
+	if stdout, _, rerr := g.runAll(MaxDetailBytes, args...); rerr != nil {
+		conflicts, err := g.conflicts()
+		if err != nil {
+			return nil, err
+		}
+		if len(conflicts) > MaxFiles {
+			return nil, &Error{Kind: ErrTooLarge}
+		}
+		switch {
+		case len(conflicts) > 0:
+			c.Conflicts = conflicts
+			return c, nil
+		case strings.Contains(string(stdout), "nothing to commit") || strings.Contains(rerr.Detail, "nothing to commit"):
+			return nil, &Error{Kind: ErrNothingToSave, Detail: "its changes are already undone"}
+		case strings.Contains(rerr.Detail, "would be overwritten") || strings.Contains(rerr.Detail, "Please commit your changes or stash them"):
+			return nil, &Error{Kind: ErrLocalChanges, Detail: rerr.Detail}
+		case noIdentity(rerr.Detail):
+			_, _ = g.run(MaxDetailBytes, "revert", "--abort")
+			return nil, &Error{Kind: ErrNoIdentity, Detail: rerr.Detail}
+		}
+		return nil, rerr
+	}
+	if c.New, err = g.revID("HEAD"); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// onBranch is the current branch and commit, and rev's commit id; it
+// refuses a detached HEAD, an unborn branch and an unknown rev.
+func (g *gitRunner) onBranch(rev string) (*Combined, string, *Error) {
+	b, err := g.run(4096, "symbolic-ref", "-q", "--short", "HEAD")
+	if err != nil {
+		return nil, "", &Error{Kind: ErrBadRequest, Detail: "not on a branch"}
+	}
+	c := &Combined{Branch: strings.TrimSpace(string(b))}
+	if c.Old, err = g.revID("HEAD"); err != nil {
+		return nil, "", err
+	}
+	target, err := g.revID(rev)
+	if err != nil {
+		return nil, "", err
+	}
+	if c.Old == "" || target == "" {
+		return nil, "", &Error{Kind: ErrBadRevision}
+	}
+	return c, target, nil
+}
+
+// reset moves the current branch to rev. The commit it moves away from
+// is first kept at ResetRef, so no commit becomes unreachable. Soft keeps
+// every change staged, mixed keeps them in the files, hard puts the
+// files back as in rev (untracked files stay). Refused mid-combination
+// or mid-revert (abort those instead) and while files conflict.
+func (g *gitRunner) reset(rev, mode string) (*Moved, *Error) {
+	if err := g.idle(); err != nil {
+		return nil, err
+	}
+	if c, err := g.conflicts(); err != nil {
+		return nil, err
+	} else if len(c) > 0 {
+		return nil, &Error{Kind: ErrConflict}
+	}
+	c, target, err := g.onBranch(rev)
+	if err != nil {
+		return nil, err
+	}
+	m := &Moved{Branch: c.Branch, Old: c.Old, New: target}
+	if target == c.Old && mode != ResetHard {
+		return m, nil
+	}
+	if _, err := g.run(MaxDetailBytes, "update-ref", ResetRef(c.Branch, c.Old), c.Old); err != nil {
+		return nil, err
+	}
+	args := []string{"reset", "--quiet", "--" + mode}
+	if mode == ResetHard {
+		args = append(args, "--no-recurse-submodules")
+	}
+	if _, err := g.run(MaxDetailBytes, append(args, target)...); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // head is the current commit and branch.

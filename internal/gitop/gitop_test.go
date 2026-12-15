@@ -795,3 +795,188 @@ func TestParseMergeResults(t *testing.T) {
 		t.Errorf("conflicted merge refused: %v", err)
 	}
 }
+
+func TestDiscard(t *testing.T) {
+	dir, _ := repo(t)
+	write(t, dir, "a.txt", "changed\n")
+	git(t, dir, "rm", "-q", "old.txt")
+	write(t, dir, "new.txt", "new\n")
+	write(t, dir, "staged.txt", "staged\n")
+	git(t, dir, "add", "staged.txt")
+	write(t, dir, ".gitignore", "*.log\n")
+	write(t, dir, "debug.log", "keep me\n")
+	write(t, dir, "keep.txt", "untouched\n")
+
+	// An ignored file refuses the whole request; nothing changes.
+	if _, err := do(t, dir, Request{Op: OpDiscard, Paths: []string{"a.txt", "debug.log"}}); !isKind(err, ErrIgnored) {
+		t.Fatalf("ignored: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "changed\n" {
+		t.Fatal("a refused discard changed a file")
+	}
+	r, err := do(t, dir, Request{Op: OpDiscard, Paths: []string{"a.txt", "old.txt", "new.txt", "staged.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "one\ntwo\n" {
+		t.Fatalf("a.txt = %q", b)
+	}
+	for _, gone := range []string{"new.txt", "staged.txt"} {
+		if _, err := os.Lstat(filepath.Join(dir, gone)); !os.IsNotExist(err) {
+			t.Fatalf("%s still there", gone)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "old.txt")); err != nil {
+		t.Fatal("old.txt not restored")
+	}
+	var left []string
+	for _, f := range r.Status.Files {
+		left = append(left, f.Path)
+	}
+	if strings.Join(left, ",") != ".gitignore,keep.txt" {
+		t.Fatalf("left: %v", left)
+	}
+
+	// A link on the way is refused.
+	outside := t.TempDir()
+	write(t, outside, "f.txt", "outside\n")
+	os.Symlink(outside, filepath.Join(dir, "link"))
+	if _, err := do(t, dir, Request{Op: OpDiscard, Paths: []string{"link/f.txt"}}); !isKind(err, ErrBadRequest) {
+		t.Fatalf("through a link: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "f.txt")); err != nil {
+		t.Fatal("deleted through a link")
+	}
+}
+
+func TestRevertAndReset(t *testing.T) {
+	dir, _ := repo(t)
+	id := &Identity{Name: "Ada", Email: "ada@example.com"}
+	second := git(t, dir, "rev-parse", "HEAD")
+	first := git(t, dir, "rev-parse", "HEAD~1")
+
+	// Revert makes a new commit; a second revert of it has nothing to do.
+	r, err := do(t, dir, Request{Op: OpRevert, Rev: "HEAD", Identity: id})
+	if err != nil || r.Combined.Old != second || r.Combined.New == "" || r.Combined.Branch != "main" {
+		t.Fatalf("revert: %+v %v", r, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "one\n" {
+		t.Fatalf("a.txt = %q", b)
+	}
+	if _, err := do(t, dir, Request{Op: OpRevert, Rev: second, Identity: id}); !isKind(err, ErrNothingToSave) {
+		t.Fatalf("revert again: %v", err)
+	}
+
+	// A conflicting revert stops; finish refuses until settled; abort.
+	write(t, dir, "a.txt", "one\nthree\n")
+	git(t, dir, "commit", "-q", "-am", "third")
+	third := git(t, dir, "rev-parse", "HEAD")
+	r, err = do(t, dir, Request{Op: OpRevert, Rev: first, Identity: id})
+	if err != nil || len(r.Combined.Conflicts) != 1 {
+		t.Fatalf("conflicting revert: %+v %v", r, err)
+	}
+	if s, _ := do(t, dir, Request{Op: OpStatus}); s.Status.Reverting != first {
+		t.Fatalf("reverting = %q", s.Status.Reverting)
+	}
+	for _, req := range []Request{{Op: OpMerge, Rev: second}, {Op: OpRevert, Rev: second}, {Op: OpReset, Rev: first, Mode: ResetHard}} {
+		if _, err := do(t, dir, req); !isKind(err, ErrConflict) {
+			t.Fatalf("%s mid-revert: %v", req.Op, err)
+		}
+	}
+	if _, err := do(t, dir, Request{Op: OpDiscard, Paths: []string{"a.txt"}}); !isKind(err, ErrConflict) {
+		t.Fatalf("discard a conflict: %v", err)
+	}
+	if _, err := do(t, dir, Request{Op: OpFinish, Identity: id}); !isKind(err, ErrConflict) {
+		t.Fatalf("finish with conflicts: %v", err)
+	}
+	if r, err := do(t, dir, Request{Op: OpAbort}); err != nil || r.Commit.ID != third {
+		t.Fatalf("abort: %+v %v", r, err)
+	}
+	r, _ = do(t, dir, Request{Op: OpRevert, Rev: first, Identity: id})
+	if _, err := do(t, dir, Request{Op: OpResolve, Paths: r.Combined.Conflicts, Take: TakeOurs}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := do(t, dir, Request{Op: OpFinish, Identity: id}); err != nil || r.Commit.Branch != "main" {
+		t.Fatalf("finish revert: %+v %v", r, err)
+	}
+	if msg := git(t, dir, "log", "-1", "--format=%s"); !strings.HasPrefix(msg, "Revert") {
+		t.Fatalf("message %q", msg)
+	}
+
+	// A merge commit needs a parent.
+	git(t, dir, "checkout", "-q", "-b", "side", first)
+	write(t, dir, "side.txt", "side\n")
+	git(t, dir, "add", "side.txt")
+	git(t, dir, "commit", "-q", "-m", "side")
+	git(t, dir, "checkout", "-q", "main")
+	git(t, dir, "merge", "-q", "--no-edit", "side")
+	if _, err := do(t, dir, Request{Op: OpRevert, Rev: "HEAD", Identity: id}); !isKind(err, ErrIsMerge) || err.(*Error).Detail != "2" {
+		t.Fatalf("merge without parent: %v", err)
+	}
+	if _, err := do(t, dir, Request{Op: OpRevert, Rev: "HEAD", Parent: 3, Identity: id}); !isKind(err, ErrBadRequest) {
+		t.Fatalf("no such parent: %v", err)
+	}
+	if _, err := do(t, dir, Request{Op: OpRevert, Rev: "HEAD", Parent: 1, Identity: id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "side.txt")); !os.IsNotExist(err) {
+		t.Fatal("reverting the merge kept side.txt")
+	}
+
+	// Reset keeps the old commit and moves the branch.
+	before := git(t, dir, "rev-parse", "HEAD")
+	write(t, dir, "a.txt", "unsaved\n")
+	r, err = do(t, dir, Request{Op: OpReset, Rev: second, Mode: ResetMixed})
+	if err != nil || r.Moved.Old != before || r.Moved.New != second || r.Moved.Branch != "main" {
+		t.Fatalf("reset: %+v %v", r, err)
+	}
+	if git(t, dir, "rev-parse", ResetRef("main", before)) != before {
+		t.Fatal("old commit not kept")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "unsaved\n" {
+		t.Fatal("mixed reset changed a file")
+	}
+	if _, err := do(t, dir, Request{Op: OpReset, Rev: first, Mode: ResetHard}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "one\n" {
+		t.Fatalf("hard reset: a.txt = %q", b)
+	}
+	git(t, dir, "checkout", "-q", "--detach")
+	if _, err := do(t, dir, Request{Op: OpReset, Rev: first, Mode: ResetSoft}); !isKind(err, ErrBadRequest) {
+		t.Fatalf("detached: %v", err)
+	}
+}
+
+func TestUndoRequests(t *testing.T) {
+	for _, req := range []Request{
+		{Op: OpDiscard},
+		{Op: OpDiscard, Paths: []string{"../x"}},
+		{Op: OpDiscard, Paths: []string{"a"}, Rev: "HEAD"},
+		{Op: OpRevert},
+		{Op: OpRevert, Rev: "--all"},
+		{Op: OpRevert, Rev: "HEAD", Parent: -1},
+		{Op: OpRevert, Rev: "HEAD", Mode: ResetHard},
+		{Op: OpReset, Rev: "HEAD"},
+		{Op: OpReset, Rev: "HEAD", Mode: "keep"},
+		{Op: OpReset, Rev: "HEAD", Mode: ResetHard, Parent: 1},
+		{Op: OpReset, Rev: "HEAD", Mode: ResetHard, Paths: []string{"a"}},
+		{Op: OpDiff, Since: "HEAD~1"},
+		{Op: OpDiff, Since: "HEAD~1", Rev: "HEAD", Staged: true},
+		{Op: OpStatus, Since: "HEAD"},
+	} {
+		req.Version = Version
+		if err := req.Check(); err == nil {
+			t.Errorf("accepted %+v", req)
+		}
+	}
+	ok := Request{Version: Version, Op: OpDiff, Since: "HEAD~1", Rev: "HEAD"}
+	if err := ok.Check(); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := repo(t)
+	r, err := do(t, dir, ok)
+	if err != nil || len(r.Diff.Files) != 1 || r.Diff.Files[0].Path != "a.txt" || r.Diff.Files[0].Added != 1 {
+		t.Fatalf("diff between commits: %+v %v", r, err)
+	}
+}

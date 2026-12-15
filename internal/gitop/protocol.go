@@ -56,9 +56,24 @@ const (
 	OpMerge    = "merge"        // combine a revision into the current branch
 	OpConflict = "conflict"     // both versions of one conflicted file
 	OpResolve  = "resolve"      // settle conflicted files one way
-	OpFinish   = "finish-merge" // record the combination once nothing conflicts
-	OpAbort    = "abort-merge"  // go back to before combining
+	OpFinish   = "finish-merge" // record the combination or revert once nothing conflicts
+	OpAbort    = "abort-merge"  // go back to before combining or reverting
+	// Undoing (PLAN 13.7).
+	OpDiscard = "discard" // put files back as in the last commit
+	OpRevert  = "revert"  // a new commit that undoes one
+	OpReset   = "reset"   // move the current branch, keeping the old commit
 )
+
+// Reset modes.
+const (
+	ResetSoft  = "soft"  // keep every change, ready to record
+	ResetMixed = "mixed" // keep every change in the files, not ready to record
+	ResetHard  = "hard"  // put the files back as in the target commit
+)
+
+// ResetRef is where the commit a reset moved away from is kept, so a
+// reset never makes a commit unreachable (D-057).
+func ResetRef(branch, id string) string { return "refs/gitbox/reset/" + branch + "/" + id }
 
 // Ways to settle a conflicted file.
 const (
@@ -90,7 +105,7 @@ const MaxMessageBytes = 16 << 10
 // Writes says whether op changes the workspace or the repository.
 func Writes(op string) bool {
 	switch op {
-	case OpCommit, OpSwitch, OpDeleteBranch, OpMerge, OpResolve, OpFinish, OpAbort:
+	case OpCommit, OpSwitch, OpDeleteBranch, OpMerge, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset:
 		return true
 	}
 	return Network(op)
@@ -101,7 +116,8 @@ type Request struct {
 	Version int    `json:"version"`
 	Op      string `json:"op"`
 	// Log: the revision to start from ("" is HEAD), one whose history is
-	// left out, and how many commits.
+	// left out, and how many commits. Diff: Since and Rev compare two
+	// commits. Revert, reset, merge: the commit.
 	Rev   string `json:"rev,omitempty"`
 	Since string `json:"since,omitempty"`
 	Limit int    `json:"limit,omitempty"`
@@ -113,6 +129,10 @@ type Request struct {
 	Force bool `json:"force,omitempty"`
 	// Resolve: how to settle the files in Paths.
 	Take string `json:"take,omitempty"`
+	// Revert: for a merge commit, the parent (from 1) whose side is kept.
+	Parent int `json:"parent,omitempty"`
+	// Reset: ResetSoft, ResetMixed or ResetHard.
+	Mode string `json:"mode,omitempty"`
 	// Diff: the staged changes instead of the working tree's, or the
 	// working tree against Rev, and the paths to limit it to (none is all).
 	Staged bool     `json:"staged,omitempty"`
@@ -164,6 +184,8 @@ const (
 	ErrExists        = "exists"          // a branch with that name exists
 	ErrCurrent       = "current_branch"  // the current branch cannot be deleted
 	ErrUnmerged      = "unmerged"        // only this branch has some commits; Detail is how many
+	ErrIsMerge       = "is_merge"        // reverting a merge commit needs a parent; Detail is how many it has
+	ErrIgnored       = "ignored"         // a file Git ignores is not discarded (no snapshot holds it); Detail is the path
 )
 
 // Error is a failed operation.
@@ -233,13 +255,14 @@ type Saved struct {
 
 // Status is the working tree and the checked-out branch.
 type Status struct {
-	Head     string `json:"head,omitempty"`     // commit id; "" before the first commit
-	Branch   string `json:"branch,omitempty"`   // "" when detached
-	Upstream string `json:"upstream,omitempty"` // e.g. origin/main
-	Merging  string `json:"merging,omitempty"`  // the commit being combined in, mid-merge
-	Ahead    int    `json:"ahead"`
-	Behind   int    `json:"behind"`
-	Files    []File `json:"files"`
+	Head      string `json:"head,omitempty"`      // commit id; "" before the first commit
+	Branch    string `json:"branch,omitempty"`    // "" when detached
+	Upstream  string `json:"upstream,omitempty"`  // e.g. origin/main
+	Merging   string `json:"merging,omitempty"`   // the commit being combined in, mid-merge
+	Reverting string `json:"reverting,omitempty"` // the commit being undone, mid-revert
+	Ahead     int    `json:"ahead"`
+	Behind    int    `json:"behind"`
+	Files     []File `json:"files"`
 }
 
 // File kinds.
@@ -374,14 +397,17 @@ func (r *Request) Check() error {
 	if r.Version != Version {
 		return fmt.Errorf("protocol version %d, want %d", r.Version, Version)
 	}
-	if r.Since != "" && (r.Op != OpLog || !ValidRev(r.Since)) {
-		return errors.New("since is a revision, for log")
+	if r.Since != "" && (r.Op != OpLog && r.Op != OpDiff || !ValidRev(r.Since)) {
+		return errors.New("since is a revision, for log and diff")
 	}
 	if r.Branch != "" && r.Op != OpPush && r.Op != OpPull && r.Op != OpSwitch && r.Op != OpDeleteBranch {
 		return errors.New("branch is for push, pull, switch and delete-branch")
 	}
 	if r.Create && r.Op != OpSwitch || r.Force && r.Op != OpDeleteBranch || r.Take != "" && r.Op != OpResolve {
 		return errors.New("create is for switch, force for delete-branch, take for resolve")
+	}
+	if r.Parent != 0 && r.Op != OpRevert || r.Mode != "" && r.Op != OpReset {
+		return errors.New("parent is for revert, mode for reset")
 	}
 	if r.Identity != nil && !r.Identity.Valid() {
 		return errors.New("the identity is not a valid name and email")
@@ -396,6 +422,28 @@ func (r *Request) Check() error {
 		}
 		if r.Op == OpAbort && r.Identity != nil {
 			return errors.New("abort-merge takes no identity")
+		}
+	case OpRevert, OpReset:
+		if !ValidRev(r.Rev) || r.Branch != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" {
+			return fmt.Errorf("%s takes a revision", r.Op)
+		}
+		if r.Parent < 0 || r.Parent > 64 {
+			return errors.New("the parent is out of range")
+		}
+		if r.Op == OpReset && (r.Identity != nil || r.Mode != ResetSoft && r.Mode != ResetMixed && r.Mode != ResetHard) {
+			return errors.New("reset takes a revision and soft, mixed or hard")
+		}
+	case OpDiscard:
+		if r.Branch != "" || r.Rev != "" || r.Limit != 0 || r.Staged || r.Message != "" || r.Identity != nil {
+			return errors.New("discard takes paths")
+		}
+		if len(r.Paths) == 0 || len(r.Paths) > MaxFiles {
+			return errors.New("discard takes at least one path")
+		}
+		for _, p := range r.Paths {
+			if !ValidPath(p) {
+				return errors.New("a path is not valid")
+			}
 		}
 	case OpConflict, OpResolve:
 		if r.Branch != "" || r.Rev != "" || r.Limit != 0 || r.Staged || r.Message != "" || r.Identity != nil {
@@ -440,6 +488,9 @@ func (r *Request) Check() error {
 	case OpDiff, OpCommit:
 		if r.Op == OpDiff && (r.Limit != 0 || r.Message != "" || r.Identity != nil || (r.Rev != "" && (r.Staged || !ValidRev(r.Rev)))) {
 			return errors.New("diff takes paths, and staged or a revision")
+		}
+		if r.Since != "" && (r.Rev == "" || r.Staged) {
+			return errors.New("since needs a revision")
 		}
 		if r.Op == OpCommit {
 			if r.Rev != "" || r.Limit != 0 || r.Staged || len(r.Paths) == 0 {
@@ -528,7 +579,7 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		switch r.Error.Kind {
 		case ErrNotRepository, ErrNoGit, ErrBadRequest, ErrBadRevision, ErrGitFailed, ErrTooLarge,
 			ErrNoIdentity, ErrNothingToSave, ErrConflict, ErrRejected, ErrDiverged, ErrLocalChanges, ErrNoUpstream,
-			ErrExists, ErrCurrent, ErrUnmerged:
+			ErrExists, ErrCurrent, ErrUnmerged, ErrIsMerge, ErrIgnored:
 		default:
 			return nil, bad("unknown error kind")
 		}
@@ -565,9 +616,14 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		if r.Commit == nil || !ValidID(r.Commit.ID) || (r.Commit.Branch != "" && !ValidRefName(r.Commit.Branch)) {
 			err = errors.New("bad commit result")
 		}
-	case OpResolve:
+	case OpResolve, OpDiscard:
 		err = checkStatus(r.Status)
-	case OpMerge:
+	case OpReset:
+		m := r.Moved
+		if m == nil || !ValidRefName(m.Branch) || !ValidID(m.Old) || !ValidID(m.New) {
+			err = errors.New("bad reset")
+		}
+	case OpMerge, OpRevert:
 		c := r.Combined
 		switch {
 		case c == nil || !ValidRefName(c.Branch) || !ValidID(c.Old) || len(c.Conflicts) > MaxFiles:
@@ -610,8 +666,8 @@ func checkStatus(s *Status) error {
 	if s.Upstream != "" && !ValidRefName(s.Upstream) {
 		return errors.New("bad upstream name")
 	}
-	if s.Merging != "" && !ValidID(s.Merging) {
-		return errors.New("bad merge head")
+	if s.Merging != "" && !ValidID(s.Merging) || s.Reverting != "" && !ValidID(s.Reverting) {
+		return errors.New("bad merge or revert head")
 	}
 	if s.Ahead < 0 || s.Behind < 0 || (s.Upstream == "" && (s.Ahead != 0 || s.Behind != 0)) {
 		return errors.New("bad ahead/behind")
