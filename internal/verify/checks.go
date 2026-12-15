@@ -3,6 +3,7 @@ package verify
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -114,6 +115,33 @@ func CheckNetwork(r *Report) Finding {
 		return ok("net-interfaces", "only lo")
 	}
 	return bad("net-interfaces", "interfaces present: "+strings.Join(r.Interfaces, ","))
+}
+
+// CheckRoutes requires that no route leads through a non-loopback device.
+func CheckRoutes(r *Report) Finding {
+	if len(r.Routes) == 0 {
+		return ok("net-routes", "no routes outside lo")
+	}
+	return bad("net-routes", "routes present: "+strings.Join(r.Routes, "; "))
+}
+
+// CheckDirectEgress requires every direct connection attempt to a public
+// address to have failed.
+func CheckDirectEgress(r *Report) Finding {
+	if len(r.DirectDial) == 0 {
+		return bad("net-direct", "direct connections not tested")
+	}
+	var reached []string
+	for a, res := range r.DirectDial {
+		if !strings.HasPrefix(res, "failed: ") {
+			reached = append(reached, a)
+		}
+	}
+	if len(reached) > 0 {
+		sort.Strings(reached)
+		return bad("net-direct", "reached directly: "+strings.Join(reached, ", "))
+	}
+	return ok("net-direct", fmt.Sprintf("%d public addresses unreachable", len(r.DirectDial)))
 }
 
 // CheckPids requires the sandbox to see at most max processes.

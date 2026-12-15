@@ -16,6 +16,7 @@ func goodReport() *Report {
 		},
 		Namespaces: map[string]string{"user": "user:[2]", "mnt": "mnt:[2]", "pid": "pid:[2]", "net": "net:[2]", "ipc": "ipc:[2]", "uts": "uts:[2]", "cgroup": "cgroup:[2]"},
 		Interfaces: []string{"lo"},
+		DirectDial: map[string]string{"1.1.1.1:443": "failed: connect: network is unreachable"},
 		Pids:       []int{1, 2},
 		NestedUser: "blocked: no space left on device",
 		TmpfsSizes: map[string]uint64{"/tmp": 1 << 20},
@@ -31,7 +32,7 @@ func TestGoodReportPasses(t *testing.T) {
 	var fs Findings
 	fs = append(fs, CheckNamespaces(r, hostNS(), NamespaceKinds)...)
 	fs = append(fs, CheckPrivileges(r)...)
-	fs = append(fs, CheckNestedUserNS(r), CheckNetwork(r), CheckPids(r, 4), CheckCollectErrors(r))
+	fs = append(fs, CheckNestedUserNS(r), CheckNetwork(r), CheckRoutes(r), CheckDirectEgress(r), CheckPids(r, 4), CheckCollectErrors(r))
 	fs = append(fs, CheckTmpfsSize(r, map[string]uint64{"/tmp": 1 << 20})...)
 	if err := fs.Err(); err != nil {
 		t.Fatal(err)
@@ -54,8 +55,17 @@ func TestEachViolationIsCaught(t *testing.T) {
 		"root uid":       func(r *Report) Findings { r.UID = 0; return CheckPrivileges(r) },
 		"nested userns":  func(r *Report) Findings { r.NestedUser = "allowed"; return Findings{CheckNestedUserNS(r)} },
 		"eth0":           func(r *Report) Findings { r.Interfaces = []string{"eth0", "lo"}; return Findings{CheckNetwork(r)} },
-		"host pids":      func(r *Report) Findings { r.Pids = make([]int, 300); return Findings{CheckPids(r, 4)} },
-		"no proc":        func(r *Report) Findings { r.Pids = nil; return Findings{CheckPids(r, 4)} },
+		"route": func(r *Report) Findings {
+			r.Routes = []string{"ipv4 eth0 dest 00000000"}
+			return Findings{CheckRoutes(r)}
+		},
+		"direct reach": func(r *Report) Findings {
+			r.DirectDial["8.8.8.8:53"] = "connected"
+			return Findings{CheckDirectEgress(r)}
+		},
+		"untested":  func(r *Report) Findings { r.DirectDial = nil; return Findings{CheckDirectEgress(r)} },
+		"host pids": func(r *Report) Findings { r.Pids = make([]int, 300); return Findings{CheckPids(r, 4)} },
+		"no proc":   func(r *Report) Findings { r.Pids = nil; return Findings{CheckPids(r, 4)} },
 		"big tmpfs": func(r *Report) Findings {
 			r.TmpfsSizes["/tmp"] = 8 << 30
 			return CheckTmpfsSize(r, map[string]uint64{"/tmp": 1 << 20})
@@ -117,5 +127,25 @@ func TestCollectOnHost(t *testing.T) {
 	}
 	if CheckNamespaces(r, host, NamespaceKinds).Err() == nil {
 		t.Fatal("host process passed the namespace check")
+	}
+}
+
+func TestForeignRoutes(t *testing.T) {
+	dir := t.TempDir()
+	v4 := filepath.Join(dir, "route")
+	v6 := filepath.Join(dir, "ipv6_route")
+	os.WriteFile(v4, []byte("Iface\tDestination\tGateway\n"), 0o600)
+	os.WriteFile(v6, []byte("00000000000000000000000000000001 80 00000000000000000000000000000000 00 00000000000000000000000000000000 00000000 00000001 00000000 80200001 lo\n"), 0o600)
+	if rt, err := ForeignRoutes(v4, v6); err != nil || len(rt) != 0 {
+		t.Fatalf("loopback-only tables: %v, %v", rt, err)
+	}
+	os.WriteFile(v4, []byte("Iface\tDestination\tGateway\neth0\t00000000\t0102A8C0\n"), 0o600)
+	os.WriteFile(v6, []byte("00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000400 00000001 00000000 00000003 eth0\n"), 0o600)
+	rt, err := ForeignRoutes(v4, filepath.Join(dir, "missing"))
+	if err != nil || len(rt) != 1 || !strings.Contains(rt[0], "eth0") {
+		t.Fatalf("ipv4 default route: %v, %v", rt, err)
+	}
+	if rt, _ := ForeignRoutes(v4, v6); len(rt) != 2 {
+		t.Fatalf("both families: %v", rt)
 	}
 }

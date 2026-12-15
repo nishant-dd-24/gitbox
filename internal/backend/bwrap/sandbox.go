@@ -275,7 +275,7 @@ func Evaluate(r *verify.Report, info *Info, host map[string]string, e *Expectati
 	f = append(f, checkInfo(r, info))
 	f = append(f, verify.CheckPrivileges(r)...)
 	f = append(f, verify.CheckNestedUserNS(r))
-	f = append(f, verify.CheckNetwork(r))
+	f = append(f, verify.CheckNetwork(r), verify.CheckRoutes(r), verify.CheckDirectEgress(r))
 	f = append(f, verify.CheckPids(r, e.MaxPids))
 	f = append(f, verify.CheckTmpfsSize(r, e.Tmpfs)...)
 	f = append(f, verify.CheckFileLimit(r, e.NoFile))

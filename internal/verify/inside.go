@@ -7,13 +7,16 @@ package verify
 import (
 	"bufio"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 )
 
 // Report is what Collect observed inside the sandbox.
@@ -21,10 +24,12 @@ type Report struct {
 	PID        int               `json:"pid"`
 	UID        int               `json:"uid"`
 	GID        int               `json:"gid"`
-	Status     map[string]string `json:"status"`     // selected /proc/self/status fields
-	Namespaces map[string]string `json:"namespaces"` // name -> "net:[4026...]"
-	Interfaces []string          `json:"interfaces"` // from /proc/net/dev
-	Pids       []int             `json:"pids"`       // visible processes
+	Status     map[string]string `json:"status"`      // selected /proc/self/status fields
+	Namespaces map[string]string `json:"namespaces"`  // name -> "net:[4026...]"
+	Interfaces []string          `json:"interfaces"`  // from /proc/net/dev
+	Routes     []string          `json:"routes"`      // routes through a device other than lo
+	DirectDial map[string]string `json:"direct_dial"` // public address -> result of a direct TCP connect
+	Pids       []int             `json:"pids"`        // visible processes
 	NestedUser string            `json:"nested_user"`
 	Mounts     []Mount           `json:"mounts"`
 	FDs        []FD              `json:"fds"`
@@ -70,6 +75,12 @@ func Collect(tmpfsPaths []string, helper string) *Report {
 	} else {
 		fail("interfaces", err)
 	}
+	if rt, err := ForeignRoutes("/proc/net/route", "/proc/net/ipv6_route"); err == nil {
+		r.Routes = rt
+	} else {
+		fail("routes", err)
+	}
+	r.DirectDial = directDial(ProbeAddrs, 2*time.Second)
 	r.Pids = visiblePids("/proc")
 	r.NestedUser = tryNestedUserNS(helper)
 	if m, err := ReadMountInfo("/proc/self/mountinfo"); err == nil {
@@ -116,6 +127,70 @@ func ReadStatus(path string) (map[string]string, error) {
 		}
 	}
 	return out, sc.Err()
+}
+
+// ProbeAddrs are public addresses the sandbox must not reach directly.
+var ProbeAddrs = []string{"1.1.1.1:443", "8.8.8.8:53", "140.82.112.3:443", "[2606:4700:4700::1111]:443"}
+
+// directDial tries a TCP connection to each address and records "connected"
+// or the error. Inside the sandbox there is no route, so each attempt
+// fails at once.
+func directDial(addrs []string, timeout time.Duration) map[string]string {
+	out := make(map[string]string, len(addrs))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, a := range addrs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res := "connected"
+			c, err := net.DialTimeout("tcp", a, timeout)
+			if err != nil {
+				res = "failed: " + err.Error()
+			} else {
+				c.Close()
+			}
+			mu.Lock()
+			out[a] = res
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+// ForeignRoutes lists routes (IPv4 main table, all IPv6 tables) whose
+// device is not lo. A missing file contributes nothing (IPv6 disabled).
+func ForeignRoutes(v4, v6 string) ([]string, error) {
+	var out []string
+	if b, err := os.ReadFile(v4); err == nil {
+		for i, l := range strings.Split(string(b), "\n") {
+			f := strings.Fields(l)
+			if i == 0 || len(f) < 2 {
+				continue
+			}
+			if f[0] != "lo" {
+				out = append(out, "ipv4 "+f[0]+" dest "+f[1])
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if b, err := os.ReadFile(v6); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			f := strings.Fields(l)
+			if len(f) < 10 {
+				continue
+			}
+			if f[9] != "lo" {
+				out = append(out, "ipv6 "+f[9]+" dest "+f[0])
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // ReadInterfaces lists interface names from /proc/net/dev.
