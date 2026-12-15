@@ -106,6 +106,8 @@ func Run(dir, remote string, in io.Reader) *Result {
 		r.Combined, oerr = g.revert(req.Rev, req.Parent, req.Identity)
 	case OpReset:
 		r.Moved, oerr = g.reset(req.Rev, req.Mode)
+	case OpAmend:
+		r.Moved, oerr = g.amend(req.Message, req.Paths, req.Identity)
 	}
 	if oerr != nil {
 		return &Result{Version: Version, Error: oerr}
@@ -489,16 +491,10 @@ func (g *gitRunner) diff(staged bool, since, rev string, paths []string) (*Diff,
 // commit records exactly paths, as they are in the working tree, with
 // message. Anything else already staged stays staged and is not
 // recorded. Hooks run: they are the project's own and run in the sandbox.
-func (g *gitRunner) commit(message string, paths []string, id *Identity) (*Saved, *Error) {
-	if out, err := g.run(MaxResultBytes/4, "diff", "--name-only", "-z", "--diff-filter=U"); err != nil {
-		return nil, err
-	} else if len(out) > 0 {
-		return nil, &Error{Kind: ErrConflict}
-	}
-	tail := append([]string{"--"}, paths...)
-	// Stage each path as it is in the working tree, so commit --only can
-	// take new files, and deletions whose name is already gone from the
-	// index (a rename's old path) are recorded too.
+// stage stages each path as it is in the working tree, so commit --only
+// can take new files, and deletions whose name is already gone from the
+// index (a rename's old path) are recorded too.
+func (g *gitRunner) stage(paths []string) *Error {
 	var present, gone []string
 	for _, p := range paths {
 		if _, err := os.Lstat(filepath.Join(g.dir, p)); err == nil {
@@ -509,13 +505,72 @@ func (g *gitRunner) commit(message string, paths []string, id *Identity) (*Saved
 	}
 	if len(present) > 0 {
 		if _, err := g.run(4096, append([]string{"add", "--all", "--"}, present...)...); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if len(gone) > 0 {
 		if _, err := g.run(4096, append([]string{"rm", "--cached", "--quiet", "--ignore-unmatch", "--"}, gone...)...); err != nil {
-			return nil, err
+			return err
 		}
+	}
+	return nil
+}
+
+// amend rewrites the last commit with a new message, the named files as
+// they are now, or both. The commit it replaces is kept first.
+func (g *gitRunner) amend(message string, paths []string, id *Identity) (*Moved, *Error) {
+	if err := g.idle(); err != nil {
+		return nil, err
+	}
+	if c, err := g.conflicts(); err != nil {
+		return nil, err
+	} else if len(c) > 0 {
+		return nil, &Error{Kind: ErrConflict}
+	}
+	b, err := g.run(4096, "symbolic-ref", "-q", "--short", "HEAD")
+	if err != nil {
+		return nil, &Error{Kind: ErrBadRequest, Detail: "not on a branch"}
+	}
+	m := &Moved{Branch: strings.TrimSpace(string(b))}
+	if m.Old, err = g.revID("HEAD"); err != nil {
+		return nil, err
+	}
+	if m.Old == "" {
+		return nil, &Error{Kind: ErrBadRevision}
+	}
+	if err := g.stage(paths); err != nil {
+		return nil, err
+	}
+	if _, err := g.run(4096, "update-ref", RewrittenRef(m.Branch, m.Old), m.Old); err != nil {
+		return nil, err
+	}
+	args := append(g.identity(id), "commit", "--quiet", "--amend", "--only", "--cleanup=strip")
+	if message != "" {
+		args = append(args, "-m", message)
+	} else {
+		args = append(args, "--no-edit")
+	}
+	if _, err := g.run(MaxDetailBytes, append(append(args, "--"), paths...)...); err != nil {
+		if noIdentity(err.Detail) {
+			return nil, &Error{Kind: ErrNoIdentity, Detail: err.Detail}
+		}
+		return nil, err
+	}
+	if m.New, err = g.revID("HEAD"); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func (g *gitRunner) commit(message string, paths []string, id *Identity) (*Saved, *Error) {
+	if out, err := g.run(MaxResultBytes/4, "diff", "--name-only", "-z", "--diff-filter=U"); err != nil {
+		return nil, err
+	} else if len(out) > 0 {
+		return nil, &Error{Kind: ErrConflict}
+	}
+	tail := append([]string{"--"}, paths...)
+	if err := g.stage(paths); err != nil {
+		return nil, err
 	}
 	if out, err := g.run(MaxResultBytes/4, append([]string{"diff", "--cached", "--name-only", "-z", "--no-renames"}, tail...)...); err != nil {
 		return nil, err

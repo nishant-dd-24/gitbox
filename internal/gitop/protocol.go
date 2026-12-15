@@ -62,6 +62,8 @@ const (
 	OpDiscard = "discard" // put files back as in the last commit
 	OpRevert  = "revert"  // a new commit that undoes one
 	OpReset   = "reset"   // move the current branch, keeping the old commit
+	// Rewriting checkpoints (PLAN 13.9).
+	OpAmend = "amend" // change the last commit's message or add files to it
 )
 
 // Reset modes.
@@ -74,6 +76,10 @@ const (
 // ResetRef is where the commit a reset moved away from is kept, so a
 // reset never makes a commit unreachable (D-057).
 func ResetRef(branch, id string) string { return "refs/gitbox/reset/" + branch + "/" + id }
+
+// RewrittenRef is where amend and rebase keep the commit the branch was
+// at before they rewrote it.
+func RewrittenRef(branch, id string) string { return "refs/gitbox/rewritten/" + branch + "/" + id }
 
 // ReplacedRef is where a replacing upload keeps the commit GitHub's
 // branch was at, so the work it took off GitHub stays on this computer.
@@ -106,10 +112,14 @@ func Network(op string) bool { return op == OpFetch || op == OpPush || op == OpP
 // MaxMessageBytes bounds a commit message.
 const MaxMessageBytes = 16 << 10
 
+func validMessage(m string) bool {
+	return strings.TrimSpace(m) != "" && len(m) <= MaxMessageBytes && strings.IndexByte(m, 0) < 0 && utf8.ValidString(m)
+}
+
 // Writes says whether op changes the workspace or the repository.
 func Writes(op string) bool {
 	switch op {
-	case OpCommit, OpSwitch, OpDeleteBranch, OpMerge, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset:
+	case OpCommit, OpSwitch, OpDeleteBranch, OpMerge, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset, OpAmend:
 		return true
 	}
 	return Network(op)
@@ -499,6 +509,24 @@ func (r *Request) Check() error {
 		if r.Staged || len(r.Paths) > 0 || r.Message != "" || r.Identity != nil {
 			return errors.New("log takes a revision and a limit")
 		}
+	case OpAmend:
+		if r.Rev != "" || r.Branch != "" || r.Limit != 0 || r.Staged {
+			return errors.New("amend takes a message, paths and an identity")
+		}
+		if r.Message == "" && len(r.Paths) == 0 {
+			return errors.New("amend needs a new message or paths to add")
+		}
+		if r.Message != "" && !validMessage(r.Message) {
+			return errors.New("the message is empty, too long or not text")
+		}
+		if len(r.Paths) > MaxFiles {
+			return errors.New("too many paths")
+		}
+		for _, p := range r.Paths {
+			if !ValidPath(p) {
+				return errors.New("a path is not valid")
+			}
+		}
 	case OpDiff, OpCommit:
 		if r.Op == OpDiff && (r.Limit != 0 || r.Message != "" || r.Identity != nil || (r.Rev != "" && (r.Staged || !ValidRev(r.Rev)))) {
 			return errors.New("diff takes paths, and staged or a revision")
@@ -510,8 +538,7 @@ func (r *Request) Check() error {
 			if r.Rev != "" || r.Limit != 0 || r.Staged || len(r.Paths) == 0 {
 				return errors.New("commit takes a message and at least one path")
 			}
-			if strings.TrimSpace(r.Message) == "" || len(r.Message) > MaxMessageBytes ||
-				strings.IndexByte(r.Message, 0) >= 0 || !utf8.ValidString(r.Message) {
+			if !validMessage(r.Message) {
 				return errors.New("the message is empty, too long or not text")
 			}
 			if r.Identity != nil && !r.Identity.Valid() {
@@ -619,6 +646,11 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 			err = errors.New("bad moved branch")
 		} else if req.Lease != "" && m.Old != req.Lease {
 			err = errors.New("a replacing upload moved the branch from another commit")
+		}
+	case OpAmend:
+		m := r.Moved
+		if m == nil || !ValidRefName(m.Branch) || !ValidID(m.Old) || !ValidID(m.New) || m.Old == m.New {
+			err = errors.New("bad amended commit")
 		}
 	case OpDeleteBranch:
 		// The branch is gone: New is empty and Old is the kept commit.

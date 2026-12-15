@@ -1092,3 +1092,62 @@ func TestLeaseRequests(t *testing.T) {
 		t.Error("accepted a bad default branch")
 	}
 }
+
+func TestAmend(t *testing.T) {
+	dir, _ := repo(t)
+	old := git(t, dir, "rev-parse", "HEAD")
+	parent := git(t, dir, "rev-parse", "HEAD~1")
+
+	// A new message only: staged changes elsewhere stay out.
+	write(t, dir, "staged.txt", "s\n")
+	git(t, dir, "add", "staged.txt")
+	r, err := do(t, dir, Request{Op: OpAmend, Message: "Second, described better"})
+	if err != nil || r.Moved.Branch != "main" || r.Moved.Old != old || r.Moved.New == old {
+		t.Fatalf("amend message: %+v %v", r, err)
+	}
+	if got := git(t, dir, "log", "-1", "--format=%s"); got != "Second, described better" {
+		t.Fatalf("message %q", got)
+	}
+	if got := git(t, dir, "rev-parse", "HEAD~1"); got != parent {
+		t.Fatal("the parent changed")
+	}
+	if got := git(t, dir, "show", "--name-only", "--format=", "HEAD"); got != "a.txt" {
+		t.Fatalf("files in the amended commit: %q", got)
+	}
+	if got := git(t, dir, "rev-parse", RewrittenRef("main", old)); got != old {
+		t.Fatal("the old commit was not kept")
+	}
+
+	// Add a file, keeping the message.
+	write(t, dir, "forgot.txt", "f\n")
+	prev := r.Moved.New
+	if r, err = do(t, dir, Request{Op: OpAmend, Paths: []string{"forgot.txt"}}); err != nil || r.Moved.Old != prev {
+		t.Fatalf("amend a file: %+v %v", r, err)
+	}
+	if got := git(t, dir, "log", "-1", "--format=%s"); got != "Second, described better" {
+		t.Fatalf("message changed: %q", got)
+	}
+	if got := git(t, dir, "show", "--name-only", "--format=", "HEAD"); got != "a.txt\nforgot.txt" {
+		t.Fatalf("files: %q", got)
+	}
+	if got := git(t, dir, "diff", "--cached", "--name-only"); got != "staged.txt" {
+		t.Fatalf("staged changes: %q", got)
+	}
+
+	// Refused in a conflict and when detached.
+	git(t, dir, "checkout", "-q", "--detach")
+	if _, err := do(t, dir, Request{Op: OpAmend, Message: "x"}); !isKind(err, ErrBadRequest) {
+		t.Fatalf("amend detached: %v", err)
+	}
+	for _, req := range []Request{
+		{Op: OpAmend},
+		{Op: OpAmend, Message: " "},
+		{Op: OpAmend, Message: "x", Rev: "HEAD"},
+		{Op: OpAmend, Paths: []string{"../x"}},
+	} {
+		req.Version = Version
+		if req.Check() == nil {
+			t.Errorf("accepted %+v", req)
+		}
+	}
+}
