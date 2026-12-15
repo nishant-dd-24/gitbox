@@ -37,3 +37,5 @@ Each entry: decision, reason, status. "Open" means it needs Nishant's input; eve
 **D-017 Phase numbering after v0.1.** SRS §14 Phase 6 (alternative backends) stays Phase 6; SRS Phase 7 (release and hardening) is split into Phases 7–11 in the order Nishant set: hardening, fallbacks, failure handling, emergency protocols, ease of use (bootstrap, signed releases, docs).
 
 **D-018 Release signing with SSH signatures (`ssh-keygen -Y sign/verify`).** OpenSSH is present on every target host, so the bootstrap can verify without installing anything. *Open:* the signing key must be generated and held by Nishant; the repository ships only the public key.
+
+**D-019 Atomic commits.** Requested by Nishant. Each commit is one self-contained change (code + its tests + its doc update) that builds and passes `make check` on its own; conventional-style messages (`feat(pkg):`, `fix(pkg):`, `test(pkg):`, `docs:`); no WIP commits; pushed commits are never rewritten.
