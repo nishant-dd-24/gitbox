@@ -106,7 +106,7 @@ Built: Docker and Podman backends driven through their CLIs (D-034). Rootless en
 Verified in CI on real rootless Podman 4.9.3:
 - `gitbox --check`: every Podman capability satisfied for strict and standard, including no-nested-userns (blocked by Gitbox's filter) and memory, swap, process and CPU limits applied by Podman and read back from the host.
 - Session lifecycle: the command runs, its exit code comes back, the workspace persists, no container is left.
-- Escape probes: 21 of 28 blocked; the other 7 are recorded container differences with reasons (read-only /sys and cgroupfs, the image's own /var and /home, the private /dev tmpfs, setuid binaries without capabilities, and pid 1 being the engine's init).
+- Escape probes: 27 of 34 blocked; the other 7 are recorded container differences with reasons (read-only /sys and cgroupfs, the image's own /var and /home, the private /dev tmpfs, setuid binaries without capabilities, and pid 1 being the engine's init).
 - The first real runs found four differences from the written policy, all refused as designed (fail closed) and then fixed: Podman rejects `uid=`/`gid=` tmpfs options; Podman adds its own read-only tmpfs mounts (now turned off); the read-only `/sys/dev/block` mask and `/run/.containerenv`; nested user namespaces allowed.
 
 Verified in CI on a real host (bwrap backend): the memory and process limit tests pass under a delegated cgroup (systemd user scope). The memory test had a bug that would have made it fail on any host (it never allocated much); it now allocates 400 MB under a 64 MiB limit and the session is killed.
