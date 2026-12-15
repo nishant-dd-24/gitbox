@@ -49,7 +49,7 @@ gitbox --check                 # what this host can enforce; starts nothing
   weaker backend or skips a control.
 
 Details: [design](docs/DESIGN.md), [threat model](docs/THREAT_MODEL.md),
-[decisions](docs/DECISIONS.md).
+[decisions](docs/DECISIONS.md), [host-side input review](docs/PARSER_REVIEW.md).
 
 ## Status
 

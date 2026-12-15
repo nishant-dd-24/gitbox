@@ -90,7 +90,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 7.1 | seccomp denylist (classic BPF, amd64 and arm64), installed by `__init` in both backends and verified (D-035) | done |
 | 7.2 | Optional `mlock` of token buffer (done in Phase 5); RLIMIT_CORE=0 for supervisor and sandbox, verified (D-036) | done |
 | 7.3 | Broker request size and rate limits; proxy connection limits | done (`internal/ratelimit`; broker 60 then 5/s, egress 100 then 20/s, idle tunnels closed after 10 min) |
-| 7.4 | Review of every host-side input parser | todo |
+| 7.4 | Review of every host-side input parser | done (docs/PARSER_REVIEW.md; two findings fixed, two new fuzzers) |
 | 7.1a | Filter extended to the agreed baseline; `ptrace` off unless `--allow-debugging`; filter hash in facts; every denied call tried by the conformance suite (D-038) | done |
 | 7.5 | Broker push policy by ref, one-use grants from Gitbox's own interface, fuzzed parser; no non-fast-forward claim until designed and tested (D-039) | done (grants API; the screen that issues a grant comes with 13.8/15/16) |
 | 7.6 | GitHub App sign-in with `repository_id`-bound tokens, real expiry in messages; OAuth device flow kept as a supported fallback (D-040) | done (real GitHub UNVERIFIED until Nishant registers the App) |

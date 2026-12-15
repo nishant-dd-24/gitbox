@@ -136,6 +136,8 @@ Install scripts (D-044, PLAN 7.10): strict sessions turn package install scripts
 
 Limits on the host-side services (PLAN 7.3): a stdlib token bucket (`internal/ratelimit`) limits the broker to a burst of 60 requests and then 5 a second, refused with 429 before reaching GitHub, and the egress proxy to a burst of 100 new connections and then 20 a second, refused before any name is resolved. Egress tunnels that move nothing either way for 10 minutes are closed, and the broker's keep-alive connections after 60 s. Unit tests cover each (with `-race`). The numbers are first guesses; a very large `npm install` opening many connections at once has not been tried against them (UNVERIFIED), and a refusal says plainly what happened.
 
+Host-side input review (PLAN 7.4, docs/PARSER_REVIEW.md): every place the host reads bytes chosen by the sandbox, GitHub or the host is listed with its bounds and tests. New fuzzers for the CONNECT parser and the broker's route parser found one thing: the egress port accepted `+443` and `0443` (right port, no bypass; now plain decimal only). Reading the code found a second: code in the sandbox could leave directories without permissions so that `gitbox --destroy` stopped half way; the removal now opens them up through `O_NOFOLLOW` descriptors and never follows a link (test fails without the fix as a normal user).
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|
