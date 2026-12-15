@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -130,7 +131,22 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 	// whole sandbox (--die-with-parent inside).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	becomeSubreaper()
-	err = cmd.Start()
+	// PDEATHSIG fires when the *thread* that forked bwrap exits, not only
+	// the process. Fork from a locked OS thread that stays alive (waiting)
+	// until bwrap has exited, so a Go runtime thread exit can never kill
+	// a running sandbox early.
+	waitErr := make(chan error, 1)
+	started := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread() // never unlocked: the thread ends with this goroutine
+		if err := cmd.Start(); err != nil {
+			started <- err
+			return
+		}
+		started <- nil
+		waitErr <- cmd.Wait()
+	}()
+	err = <-started
 	reportW.Close()
 	proceedR.Close()
 	infoW.Close()
@@ -144,9 +160,7 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 		}
 		return nil, fmt.Errorf("start bwrap: %w", err)
 	}
-	s := &Sandbox{cmd: cmd, cfg: cfg, info: infoR, report: reportR, proceed: proceedW, ptySock: ptyParent, waitErr: make(chan error, 1)}
-	go func() { s.waitErr <- cmd.Wait() }()
-	return s, nil
+	return &Sandbox{cmd: cmd, cfg: cfg, info: infoR, report: reportR, proceed: proceedW, ptySock: ptyParent, waitErr: waitErr}, nil
 }
 
 // PID is the bwrap process id on the host.
