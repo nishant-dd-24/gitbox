@@ -27,7 +27,7 @@ func runCombine(ctx context.Context, a *app.App, repo, from string, env Env) int
 		return ExitFailure
 	}
 	w := env.Stdout
-	sayln(w, app.ExplainCombine)
+	explain(env, w, "combine")
 	n := count(len(plan.Commits), "checkpoint")
 	if plan.More {
 		n = "more than " + n

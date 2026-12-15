@@ -20,7 +20,7 @@ func runDiscard(ctx context.Context, a *app.App, paths []string, env Env) int {
 		return ExitFailure
 	}
 	w := env.Stdout
-	sayln(w, app.ExplainDiscard)
+	explain(env, w, "discard")
 	sayf(w, "\n%s would go back to the last checkpoint:\n", count(len(plan.Files), "file"))
 	for _, f := range plan.Files {
 		what := "put back"
@@ -57,7 +57,7 @@ func runRevert(ctx context.Context, a *app.App, repo string, g GitArgs, env Env)
 		return ExitFailure
 	}
 	w := env.Stdout
-	sayln(w, app.ExplainRevert)
+	explain(env, w, "revert")
 	sayln(w, "\nThe checkpoint to undo:")
 	showLog(w, &gitop.Log{Commits: []gitop.Commit{plan.Commit}})
 	if plan.NeedsParent() {
@@ -110,7 +110,7 @@ func runReset(ctx context.Context, a *app.App, repo string, g GitArgs, env Env) 
 		return ExitFailure
 	}
 	w := env.Stdout
-	sayln(w, app.ExplainReset)
+	explain(env, w, "reset")
 	switch mode {
 	case gitop.ResetSoft:
 		sayln(w, "Soft: their changes stay, ready to save again as a checkpoint.")

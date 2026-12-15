@@ -19,7 +19,7 @@ func runAmend(ctx context.Context, a *app.App, g GitArgs, repo string, env Env) 
 		return ExitFailure
 	}
 	w := env.Stdout
-	sayln(w, app.ExplainAmend)
+	explain(env, w, "amend")
 	sayf(w, "\nThe last checkpoint on %s:\n", oneLine(plan.Branch))
 	showLog(w, &gitop.Log{Commits: []gitop.Commit{plan.Commit}})
 	if plan.Message != "" {
@@ -57,7 +57,7 @@ func runCopy(ctx context.Context, a *app.App, repo string, g GitArgs, env Env) i
 		return ExitFailure
 	}
 	w := env.Stdout
-	sayln(w, app.ExplainCopy)
+	explain(env, w, "copy")
 	sayln(w, "\nThe checkpoint to copy:")
 	showLog(w, &gitop.Log{Commits: []gitop.Commit{plan.Commit}})
 	if plan.NeedsParent() {
@@ -109,7 +109,7 @@ func runRearrange(ctx context.Context, a *app.App, repo string, g GitArgs, env E
 	}
 	w, ws := env.Stdout, oneLine(workspaceName(repo))
 	if len(g.Steps) == 0 {
-		sayln(w, app.ExplainRearrange)
+		explain(env, w, "rearrange")
 		sayf(w, "\nThe checkpoints after %s on %s, oldest first:\n", short(plan.Base.ID), oneLine(plan.Branch))
 		for i, c := range plan.Commits {
 			sayf(w, "  %3d  %s  %s\n", i+1, short(c.ID), clip(oneLine(c.Subject), 60))
@@ -151,7 +151,7 @@ For example: gitbox git %s rearrange %s %s
 		sayf(env.Stderr, "gitbox: give every number from 1 to %d once (drop:N leaves one out); see the list with: gitbox git %s rearrange %s\n", len(plan.Commits), ws, short(plan.Base.ID))
 		return ExitUsage
 	}
-	sayln(w, app.ExplainRearrange)
+	explain(env, w, "rearrange")
 	sayf(w, "\nThe new arrangement after %s, oldest first:\n", short(plan.Base.ID))
 	subject := map[string]string{}
 	for _, c := range plan.Commits {

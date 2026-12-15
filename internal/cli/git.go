@@ -45,6 +45,7 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 	}
 	defer done()
 	a := &app.App{Repo: opts.Repo, Runner: &sessionRunner{p: p}, Identity: hostIdentity()}
+	env.quiet = !cfg.UI.Explanations
 	g := opts.Git
 	var err error
 	switch g.Action {
@@ -85,7 +86,7 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 	case "new-branch":
 		var m *gitop.Moved
 		if m, err = a.NewBranch(ctx, g.Branch, g.From); err == nil {
-			sayln(env.Stdout, app.ExplainBranch)
+			explain(env, env.Stdout, "new-branch")
 			sayf(env.Stdout, "Created %s at %s and switched to it. Unsaved changes came along.\n", oneLine(m.Branch), short(m.New))
 		}
 	case "switch":
@@ -119,6 +120,14 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 		return ExitFailure
 	}
 	return ExitOK
+}
+
+// explain prints the plain explanation of operation id, unless the user
+// turned explanations off and it warns of nothing (D-062).
+func explain(env Env, w io.Writer, id string) {
+	if s := app.Explain(id, !env.quiet); s != "" {
+		sayln(w, s)
+	}
 }
 
 func showProblem(w io.Writer, err error) {
@@ -301,7 +310,7 @@ func runSave(ctx context.Context, a *app.App, g GitArgs, env Env) int {
 		return ExitFailure
 	}
 	w := env.Stdout
-	sayln(w, app.ExplainCheckpoint)
+	explain(env, w, "save")
 	where := "not on a branch"
 	if plan.Branch != "" {
 		where = "on branch " + oneLine(plan.Branch)
@@ -358,7 +367,7 @@ func runUpload(ctx context.Context, a *app.App, env Env) int {
 		return ExitFailure
 	}
 	w := env.Stdout
-	sayln(w, app.ExplainUpload)
+	explain(env, w, "upload")
 	n := count(len(plan.Commits), "checkpoint")
 	if plan.More {
 		n = "more than " + n
@@ -392,7 +401,7 @@ func runUpload(ctx context.Context, a *app.App, env Env) int {
 // runGet gets the latest of the current branch (PLAN 13.4) and lists
 // what arrived.
 func runGet(ctx context.Context, a *app.App, env Env) int {
-	sayln(env.Stdout, app.ExplainGetLatest)
+	explain(env, env.Stdout, "get")
 	m, l, err := a.GetLatestNow(ctx)
 	if err != nil {
 		showProblem(env.Stderr, err)

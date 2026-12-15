@@ -22,7 +22,7 @@ func runReplace(ctx context.Context, a *app.App, repo string, env Env) int {
 		return ExitFailure
 	}
 	w := env.Stdout
-	sayln(w, app.ExplainReplace)
+	explain(env, w, "replace")
 	n := count(len(plan.Leaving), "checkpoint")
 	if plan.MoreLeaving {
 		n = "more than " + n

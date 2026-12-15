@@ -36,6 +36,9 @@ const (
 type Env struct {
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
+	// quiet leaves out explanations that only say what an operation
+	// does (ui.explanations false); warnings are always shown (D-062).
+	quiet bool
 }
 
 // Main runs the CLI and returns the process exit code.
