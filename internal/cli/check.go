@@ -96,6 +96,9 @@ func runCheck(ctx context.Context, opts *Options, cfg *config.Config, env Env) i
 		return ExitFailure
 	}
 	sayf(out, "\nResult: a session would use backend %s, %s\n", s.Backend.Name(), s.Verdict)
+	if e := s.Explain(); e != "" {
+		sayf(out, "%s\n", e)
+	}
 	return ExitOK
 }
 

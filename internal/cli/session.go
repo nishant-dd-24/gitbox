@@ -37,6 +37,9 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 			cfg.Profile, strings.ReplaceAll(err.Error(), "\n", "\n  "))
 		return ExitFailure
 	}
+	if e := sel.Explain(); e != "" {
+		sayf(env.Stderr, "gitbox: %s\n", e)
+	}
 	sb, ok := sel.Backend.(backend.SessionBackend)
 	if !ok {
 		sayf(env.Stderr, "gitbox: backend %s cannot run sessions in this build\n", sel.Backend.Name())

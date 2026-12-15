@@ -77,6 +77,13 @@ func TestAutoOrderAndRejections(t *testing.T) {
 	if err != nil || s.Backend.Name() != "docker" {
 		t.Fatalf("auto should pick docker, got %v %v", s, err)
 	}
+	// PLAN 8.1: the choice says why each earlier backend was not used.
+	e := s.Explain()
+	for _, want := range []string{"auto chose docker; not used:", "\n  bwrap: bwrap not found", "\n  podman: ", "egress"} {
+		if !strings.Contains(e, want) {
+			t.Errorf("Explain() = %q, missing %q", e, want)
+		}
+	}
 	reg["docker"] = &fakeBackend{name: "docker", caps: without(full(), profile.NetNS)}
 	_, err = Select(context.Background(), reg, "auto", strict())
 	var se *SelectionError
@@ -93,6 +100,9 @@ func TestAutoPrefersBwrap(t *testing.T) {
 	s, err := Select(context.Background(), reg, "auto", strict())
 	if err != nil || s.Backend.Name() != "bwrap" {
 		t.Fatalf("got %v %v", s, err)
+	}
+	if e := s.Explain(); e != "" {
+		t.Errorf("nothing was skipped, but Explain() = %q", e)
 	}
 }
 

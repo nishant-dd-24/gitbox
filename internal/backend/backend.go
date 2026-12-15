@@ -75,6 +75,23 @@ type Selected struct {
 	Backend      Backend
 	Capabilities Capabilities
 	Verdict      profile.Verdict
+	// Skipped lists, for "auto", each backend tried before the chosen one
+	// and why it was not used (PLAN 8.1).
+	Skipped []Rejection
+}
+
+// Explain describes how the backend was chosen, one line per backend
+// that "auto" skipped; it is empty when nothing was skipped.
+func (s *Selected) Explain() string {
+	if len(s.Skipped) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "auto chose %s; not used:", s.Backend.Name())
+	for _, r := range s.Skipped {
+		fmt.Fprintf(&b, "\n  %s: %s", r.Backend, strings.ReplaceAll(r.Reason, "\n", "\n    "))
+	}
+	return b.String()
 }
 
 // Select picks a backend for the request and profile. An explicit name is
@@ -120,6 +137,7 @@ func Select(ctx context.Context, reg Registry, requested string, prof profile.Pr
 	for _, name := range AutoOrder {
 		s, rej := try(name)
 		if rej == nil {
+			s.Skipped = serr.Rejections
 			return s, nil
 		}
 		serr.Rejections = append(serr.Rejections, *rej)
