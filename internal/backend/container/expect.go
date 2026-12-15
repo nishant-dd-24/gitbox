@@ -156,14 +156,15 @@ func devOf(path string) (string, error) {
 // from the kernel), the engine's init for the container, and the
 // container's cgroup files.
 type HostView struct {
-	PeerPID  int
-	PeerUID  int
-	PeerPPID int
-	InitPID  int
-	PeerNS   map[string]string
-	InitNS   map[string]string
-	Cgroup   map[string]string // memory.max, memory.swap.max, pids.max, cpu.max
-	Errors   []string
+	PeerPID      int
+	PeerUID      int
+	PeerPPID     int
+	InitPID      int
+	PeerNS       map[string]string
+	InitNS       map[string]string
+	Cgroup       map[string]string // memory.max, memory.swap.max, pids.max, cpu.max
+	Errors       []string          // reading the processes
+	CgroupErrors []string          // reading the cgroup (only limits depend on it)
 }
 
 // ReadHostView collects the host's view under proc (normally /proc) and
@@ -194,20 +195,23 @@ func ReadHostView(proc, cgroupRoot string, peerPID, peerUID, initPID int) *HostV
 			h.PeerPPID, _ = strconv.Atoi(strings.TrimSpace(v))
 		}
 	}
+	cgErr := func(format string, a ...any) { h.CgroupErrors = append(h.CgroupErrors, fmt.Sprintf(format, a...)) }
 	cg, err := os.ReadFile(filepath.Join(proc, strconv.Itoa(peerPID), "cgroup"))
 	if err != nil {
-		errf("cgroup of %d: %v", peerPID, err)
+		cgErr("cgroup of %d: %v", peerPID, err)
 		return h
 	}
 	path, ok := strings.CutPrefix(strings.TrimSpace(string(cg)), "0::")
 	if !ok || strings.Contains(path, "\n") || strings.Contains(path, "..") {
-		errf("cgroup of %d is not a single cgroup v2 path: %q", peerPID, cg)
+		cgErr("cgroup of %d is not a single cgroup v2 path: %q", peerPID, cg)
 		return h
 	}
 	for _, f := range []string{"memory.max", "memory.swap.max", "pids.max", "cpu.max"} {
 		b, err := os.ReadFile(filepath.Join(cgroupRoot, path, f))
 		if err != nil {
-			errf("%s: %v", f, err)
+			if f != "memory.swap.max" || !os.IsNotExist(err) {
+				cgErr("%s: %v", f, err)
+			}
 			continue
 		}
 		h.Cgroup[f] = strings.TrimSpace(string(b))
@@ -275,6 +279,10 @@ func CheckLimits(h *HostView, l Limits) verify.Findings {
 	check := func(name string, want bool, f func() (bool, string)) {
 		if !want {
 			out = append(out, verify.Finding{Check: name, OK: true, Detail: "no limit requested"})
+			return
+		}
+		if h != nil && len(h.CgroupErrors) > 0 {
+			out = append(out, verify.Finding{Check: name, Detail: strings.Join(h.CgroupErrors, "; ")})
 			return
 		}
 		good, detail := f()

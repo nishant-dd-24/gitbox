@@ -245,6 +245,9 @@ func TestCheckLimits(t *testing.T) {
 			t.Errorf("missing %s accepted", f)
 		}
 	}
+	if CheckLimits(&HostView{Cgroup: goodCgroup, CgroupErrors: []string{"hybrid"}}, want).Err() == nil {
+		t.Error("unreadable cgroup accepted")
+	}
 	got := CheckLimits(nil, Limits{})
 	if got.Err() != nil || len(got) != 3 || !strings.Contains(got[0].Detail, "no limit") {
 		t.Fatal(got)
