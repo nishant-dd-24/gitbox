@@ -82,6 +82,8 @@ func Main(args []string, env Env) int {
 		return runGit(context.Background(), opts, cfg, env)
 	case CmdDestroy:
 		return runDestroy(opts, cfg, env)
+	case CmdLevel:
+		return runLevel(opts, cfg, env)
 	}
 	sayf(env.Stderr, "gitbox: %s is not implemented in this build yet\n", opts.Command)
 	return ExitNotBuiltYet
@@ -89,6 +91,10 @@ func Main(args []string, env Env) int {
 
 func loadConfig(opts *Options) (*config.Config, error) {
 	path, explicit := opts.ConfigPath, opts.ConfigPath != ""
+	if explicit && opts.Command == CmdLevel {
+		// `gitbox level LEVEL --config PATH` may create the file.
+		return config.Load(path, false)
+	}
 	if !explicit {
 		p, err := config.DefaultPath()
 		if err != nil {

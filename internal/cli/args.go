@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/nishant-dd-24/gitbox/internal/config"
 )
 
 // Command is the top-level action selected on the command line.
@@ -24,6 +26,7 @@ const (
 	CmdRecover
 	CmdList
 	CmdGit
+	CmdLevel
 )
 
 func (c Command) String() string {
@@ -50,6 +53,8 @@ func (c Command) String() string {
 		return "list"
 	case CmdGit:
 		return "git"
+	case CmdLevel:
+		return "level"
 	}
 	return "unknown"
 }
@@ -75,6 +80,9 @@ type Options struct {
 	Recover RecoverArgs
 	// Git holds `gitbox git`'s arguments.
 	Git GitArgs
+	// Level is `gitbox level`'s level, or "" to show it (and, on a
+	// terminal, ask).
+	Level string
 }
 
 // GitArgs are the arguments of `gitbox git` (PLAN 13.2): read-only Git
@@ -131,6 +139,9 @@ func Parse(args []string) (*Options, error) {
 	}
 	if len(args) > 0 && args[0] == "git" {
 		return parseGit(args[1:])
+	}
+	if len(args) > 0 && args[0] == "level" {
+		return parseLevel(args[1:])
 	}
 	o := &Options{Command: CmdRun}
 	cmdSet := ""
@@ -297,6 +308,38 @@ func Parse(args []string) (*Options, error) {
 }
 
 // parseRecover parses `gitbox recover [ACTION] [ARGS] [OPTIONS]`.
+// parseLevel parses `gitbox level [LEVEL] [--config PATH]`.
+func parseLevel(args []string) (*Options, error) {
+	o := &Options{Command: CmdLevel}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, val, hasVal := strings.Cut(a, "=")
+		switch {
+		case name == "--config":
+			if !hasVal {
+				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+					return nil, usageErr("--config needs a value")
+				}
+				i++
+				val = args[i]
+			}
+			if val == "" {
+				return nil, usageErr("--config needs a value")
+			}
+			o.ConfigPath = val
+		case strings.HasPrefix(a, "-"):
+			return nil, usageErr("level: unknown option %q", a)
+		case o.Level != "":
+			return nil, usageErr("level takes one level, got %q and %q", o.Level, a)
+		case !config.ValidLevel(a):
+			return nil, usageErr("unknown experience level %q (want beginner, advanced or expert)", a)
+		default:
+			o.Level = a
+		}
+	}
+	return o, nil
+}
+
 func parseRecover(args []string) (*Options, error) {
 	o := &Options{Command: CmdRecover}
 	r := &o.Recover
@@ -412,6 +455,9 @@ Commands:
   --cleanup             remove state left by crashed sessions
   --panic               kill every running Gitbox session and wipe its state
                         (workspaces are kept)
+  level [beginner|advanced|expert]
+                        show the experience level, or change it; it decides
+                        what Gitbox shows and explains, never what is allowed
   --apparmor-profile    print an AppArmor profile that lets this host's bwrap
                         use user namespaces (for an administrator to load)
   recover [list [OWNER/REPO|default]]
