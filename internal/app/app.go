@@ -1,0 +1,100 @@
+// Package app is the only home of Gitbox's Git operations (D-047): their
+// preconditions, the snapshot taken before a change, the data a
+// confirmation shows, and the translation of failures into plain
+// language (addendum §5, §7, §9, §10). The TUI, the web UI and the CLI
+// only render what it returns. Git itself always runs inside a sandbox
+// (D-022): App reaches it only through a Runner.
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/nishant-dd-24/gitbox/internal/gitop"
+)
+
+// Runner runs one `__gitop` request for the App's repository and returns
+// the helper's raw answer. In Gitbox it is a session in a verified
+// sandbox (session.GitOp); write says the operation may change the
+// workspace, so the runner takes a recovery snapshot first and fails
+// when it cannot. Tests may run the helper in process.
+type Runner interface {
+	RunGit(ctx context.Context, name string, request []byte, write bool) ([]byte, error)
+}
+
+// App runs operations on one repository's workspace.
+type App struct {
+	Repo   string // OWNER/REPO, for messages
+	Runner Runner
+}
+
+// call runs req and returns the checked result.
+func (a *App) call(ctx context.Context, req gitop.Request, write bool) (*gitop.Result, error) {
+	req.Version = gitop.Version
+	if err := req.Check(); err != nil {
+		return nil, fmt.Errorf("app: %s: %w", req.Op, err) // a bug in App, not a user problem
+	}
+	b, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	out, err := a.Runner.RunGit(ctx, req.Op, b, write)
+	if err != nil {
+		return nil, a.translate(req.Op, err)
+	}
+	r, err := gitop.ParseResult(&req, out)
+	if err != nil {
+		return nil, a.translate(req.Op, err)
+	}
+	return r, nil
+}
+
+// Status is the working tree and the checked-out branch.
+func (a *App) Status(ctx context.Context) (*gitop.Status, error) {
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpStatus}, false)
+	if err != nil {
+		return nil, err
+	}
+	return r.Status, nil
+}
+
+// History lists up to limit commits from rev ("" is the current one),
+// newest first.
+func (a *App) History(ctx context.Context, rev string, limit int) (*gitop.Log, error) {
+	if rev != "" && !gitop.ValidRev(rev) {
+		return nil, &Problem{Kind: ProblemInput, What: "That is not the name of a checkpoint or a branch."}
+	}
+	if limit < 1 || limit > gitop.MaxCommits {
+		limit = 50
+	}
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpLog, Rev: rev, Limit: limit}, false)
+	if err != nil {
+		return nil, err
+	}
+	return r.Log, nil
+}
+
+// Branches lists the local and remote-tracking branches.
+func (a *App) Branches(ctx context.Context) (*gitop.Branches, error) {
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpBranches}, false)
+	if err != nil {
+		return nil, err
+	}
+	return r.Branches, nil
+}
+
+// Changes is the diff of the working tree (or, staged, of what the next
+// checkpoint would hold) against the last checkpoint, limited to paths.
+func (a *App) Changes(ctx context.Context, staged bool, paths []string) (*gitop.Diff, error) {
+	for _, p := range paths {
+		if !gitop.ValidPath(p) {
+			return nil, &Problem{Kind: ProblemInput, What: "That is not a file in the project."}
+		}
+	}
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpDiff, Staged: staged, Paths: paths}, false)
+	if err != nil {
+		return nil, err
+	}
+	return r.Diff, nil
+}

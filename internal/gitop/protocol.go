@@ -210,7 +210,9 @@ func ValidRev(s string) bool {
 	return base == "HEAD" || ValidID(base) || ValidRefName(base)
 }
 
-func validPath(p string) bool {
+// ValidPath says whether p can name a file of the workspace in a request
+// or a result: relative, not an option, no NUL, at most MaxPathBytes.
+func ValidPath(p string) bool {
 	return p != "" && len(p) <= MaxPathBytes && strings.IndexByte(p, 0) < 0 &&
 		!strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "-")
 }
@@ -245,7 +247,7 @@ func (r *Request) Check() error {
 			return errors.New("too many paths")
 		}
 		for _, p := range r.Paths {
-			if !validPath(p) {
+			if !ValidPath(p) {
 				return errors.New("a path is not valid")
 			}
 		}
@@ -367,7 +369,7 @@ func checkStatus(s *Status) error {
 		return errors.New("too many files")
 	}
 	for _, f := range s.Files {
-		if !validPath(f.Path) || (f.Orig != "" && !validPath(f.Orig)) {
+		if !ValidPath(f.Path) || (f.Orig != "" && !ValidPath(f.Orig)) {
 			return errors.New("bad path")
 		}
 		if !checkCode(f.Index) || !checkCode(f.Worktree) {
@@ -451,7 +453,7 @@ func checkDiff(d *Diff) error {
 		return errors.New("diff too large")
 	}
 	for _, f := range d.Files {
-		if !validPath(f.Path) || f.Added < 0 || f.Deleted < 0 || (f.Binary && (f.Added != 0 || f.Deleted != 0)) {
+		if !ValidPath(f.Path) || f.Added < 0 || f.Deleted < 0 || (f.Binary && (f.Added != 0 || f.Deleted != 0)) {
 			return errors.New("bad diff entry")
 		}
 	}
