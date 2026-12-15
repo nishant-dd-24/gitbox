@@ -49,6 +49,11 @@ func child() int {
 	if _, _, e := syscall.RawSyscall(425, 1, 0, 0); e != syscall.ENOSYS {
 		return fail("io_uring_setup: " + e.Error())
 	}
+	for name, got := range Probe() {
+		if got != Expected[name] {
+			return fail("probe " + name + ": " + got + ", want " + Expected[name])
+		}
+	}
 	// Everything else still works, children included.
 	if err := exec.Command("/bin/true").Run(); err != nil {
 		return fail("plain child: " + err.Error())
@@ -71,11 +76,21 @@ func TestInstall(t *testing.T) {
 	}
 }
 
-// The child's keyctl check only means something if keyctl works here
-// without the filter.
-func TestBaseline(t *testing.T) {
-	if _, _, e := syscall.RawSyscall(syscall.SYS_KEYCTL, keyctlGetKeyringID, keySpecSessionKeyring, 0); e != 0 {
-		t.Skipf("keyctl unavailable here (%v); the child's keyctl check is weaker", e)
+// Without the filter no probe gets the filter's answer, so a match in
+// the child is the filter's doing. keyctl may be blocked by the host
+// already (some container runtimes do), which only weakens that probe.
+func TestProbeBaseline(t *testing.T) {
+	if _, ok := current(); !ok {
+		t.Skip("unsupported architecture " + runtime.GOARCH)
+	}
+	for name, got := range Probe() {
+		if got == Expected[name] {
+			if name == "keyctl" {
+				t.Logf("keyctl already blocked here: %s", got)
+				continue
+			}
+			t.Errorf("unfiltered %s already answers %s", name, got)
+		}
 	}
 }
 
