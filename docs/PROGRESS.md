@@ -82,3 +82,41 @@ Review against SRS §6.4 and §6.7:
 - §6.7: limits fail closed when requested and not enforceable (strict), and standard says on one line which limits are missing. tmpfs sizes and `RLIMIT_NOFILE` were verified in Phase 2.
 
 Gate for Phase 5: every Phase 2–4 security test that this host can run passes; the two resource tests skip for a host limitation, not a failure, and are recorded above. Proceeding to Phase 5. Acceptance criterion 7 (mandatory resource limits active) stays UNVERIFIED until the resource tests run on a host with a delegated cgroup v2 (systemd user session).
+
+## Phase 5 — done (2026-12-15)
+Built: device-flow client (`internal/auth`); token store in an `mlock`ed, non-dumped mapping outside the Go heap with checked wipe; non-dumpable supervisor; refresh tokens discarded (D-033); Git smart-HTTP broker restricted to the session's repository (`internal/broker`); `__gitprep` cloning or repointing `origin` inside the verified sandbox; session wiring with cleanup order broker → revocation (reported SKIPPED, D-012) → wipe; SKIPPED cleanup steps reported as such.
+
+Verified on build host:
+- Unit tests (with `-race`): device flow (pending, slow_down, expiry, denial, cancellation, malformed and hostile responses, verification address on another host, no redirects), secret store (wipe, never formatted or serialised), broker (only the four smart-HTTP requests for the one repository; traversal, other repositories, dumb protocol, wrong content types refused before reaching GitHub; sandbox `Authorization` and cookies replaced or dropped; 401 never passed on; redirects refused; pushes need a credential; wiped credential refused), `__gitprep` against `git http-backend`.
+- As `gbtest` against a fake GitHub (device-flow endpoints plus `git http-backend`; `make integration`, 19 tests pass, 2 skip): sign in, clone a private repository, commit with a hook, push (the commit reaches the fake), other repositories refused through the broker; the credential is absent from every file under `/workspace`, `/tmp`, `/run`, `/etc`, `/home` and from every sandbox process's environment and command line (a planted control copy is found, so the search works), and absent from the sandbox output and the logs; cleanup wipes it and reports revocation SKIPPED. Without sign-in: public clone works, push refused, no credential sent. The SIGKILL test still takes the whole sandbox down with the broker in place.
+- Against real GitHub as `gbtest` through the CLI (`--profile standard`, via the host's upstream proxy, no sign-in configured): `gitbox octocat/Hello-World` cloned through the broker, `git fetch` and `git pull` worked, a second session reused the workspace with `origin` repointed, and `git push` was refused with 403.
+
+UNVERIFIED:
+- Device flow and authenticated push against real GitHub: no client ID exists yet (D-011, open; Nishant to register a GitHub App). Covered by the fake GitHub only.
+- `mlock` under a low `RLIMIT_MEMLOCK` (logged, not fatal) was not exercised; the build host allowed it.
+
+Review against SRS §6.5, §6.6:
+- §6.5: the token is in supervisor memory only; never in arguments, environment, shell history, Git configuration or a credential helper; the broker exposes only fetch and push for one repository and executes nothing; sandbox processes, hooks included, cannot retrieve it (tested). Code run by hooks, filters, helpers or signing programs runs in the sandbox and can at most push through the broker with the user's authority over that one repository (THREAT_MODEL residual).
+- §6.6: device flow with the code shown and the phone instruction, cancellation, expiry and denial handled, responses never logged. Deviations recorded: remote revocation is not possible for a public client (D-012, reported SKIPPED); "minimum permissions" depends on the app Nishant registers: a GitHub App with per-repository access and expiring tokens is recommended (D-011); the default `repo` scope applies only to an OAuth App and is account-wide.
+- Sign-in happens before the workspace lock is taken, so a busy workspace is refused only after signing in. Minor; noted for Phase 9 (failure handling).
+
+## v0.1 acceptance (SRS §13), as of Phase 5
+| # | Criterion | Status |
+|---|-----------|--------|
+| 1 | Installs without root | Static binary; installer is Phase 11. Runs as unprivileged `gbtest`. |
+| 2 | Launches a Bubblewrap sandbox | Verified |
+| 3 | No arbitrary host files | Verified (escape probes) |
+| 4 | No host credentials | Verified (escape probes, credential search) |
+| 5 | No unrelated host processes | Verified |
+| 6 | Enforced network restrictions | Verified |
+| 7 | Mandatory resource limits active | Implemented, fail closed in strict; enforcement UNVERIFIED on this host (no cgroup v2 controllers) |
+| 8 | Repository writable and persistent | Verified |
+| 9 | GitHub device authentication works | Verified against a fake GitHub; real GitHub UNVERIFIED until a client ID exists (D-011) |
+| 10 | Raw credentials inaccessible to project processes | Verified |
+| 11 | Normal Git operations through the broker | Verified (fake GitHub; real GitHub fetch/pull) |
+| 12 | Closing the terminal ends the session | Verified |
+| 13 | Temporary auth and filesystem state destroyed | Verified (wipe checked, runtime dir and tmpfs gone) |
+| 14 | No managed child processes survive | Verified |
+| 15 | Failed security checks prevent execution | Verified |
+| 16 | No automatic fallback weakens security | Verified for strict (refuses); standard prints what is NOT ENFORCED |
+| 17 | Conformance suite passes | Passes on this host, with the two resource tests skipped as UNVERIFIED |
