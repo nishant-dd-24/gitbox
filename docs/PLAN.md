@@ -24,7 +24,7 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 | 1.5 | Security profiles (`strict`, `standard`) and requirement evaluation | done |
 | 1.6 | Host probes: kernel, arch, namespaces (via bwrap probe), AppArmor userns restriction, bwrap version/setuid, cgroup v2 delegation, runtime dir | done |
 | 1.7 | `gitbox --check` report with per-profile verdict and exit codes | done |
-| 1.R | Phase 1 review | todo |
+| 1.R | Phase 1 review | done |
 
 ## Phase 2 — Bubblewrap MVP
 | ID | Task | Status |
