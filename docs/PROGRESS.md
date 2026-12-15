@@ -122,6 +122,8 @@ Built so far: the seccomp denylist (D-035), RLIMIT_CORE=0 (D-036), and its exten
 Verified: on the bwrap backend locally and in CI (filter installed, every probe answered as expected, the hash matched, `--allow-debugging` sessions verified with the debugging filter); arm64 tables checked against the Go `syscall` package at build time, not run on arm64 hardware (UNVERIFIED there).
 Also verified in CI on rootless Podman: the whole session conformance suite passes, including the terminal tests (a container's init starts as a process-group leader; it now joins its parent's group to take the terminal), the memory and process limit tests, `--allow-debugging`, and 27 escape probes blocked with 7 recorded exceptions. One test is skipped there with its reason: a container outlives a killed supervisor until the next start (D-034 k, Phase 9). The resource and escape probes now use only tools every image has (perl, sh) and fail when one is missing, instead of passing by accident.
 
+Push policy (D-039): the broker reads each push's commands before forwarding and refuses deletions, tag changes, `refs/gitbox/` and other namespaces, and updates whose old value is stale, answering git itself so the push fails with a reason. One-use grants exist as an API; the screen that issues them comes with the UI phases. Verified with unit tests, fuzzing of both parsers (about 3.6 million inputs, no failure) and real git through the fake GitHub (allowed branch push and new tag; refused tag move, deletion, notes ref and `refs/gitbox/`, nothing reaching the fake repository). NOT enforced: a force push of a branch (non-fast-forward) still goes through; the test documents it.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

@@ -119,17 +119,19 @@ func TestBrokerForwardsFetchWithCredential(t *testing.T) {
 		t.Fatal("token leaked to the sandbox or the log")
 	}
 
+	h.advertise(map[string]string{"refs/heads/main": oidA})
 	h.reply = func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
 		io.WriteString(w, "0000")
 	}
+	push := pushBody([]Command{{oidA, oidB, "refs/heads/main"}}, "report-status") + "PACKDATA"
 	resp, _ = h.do("POST", "/octo/hello.git/git-receive-pack",
-		map[string]string{"Content-Type": "application/x-git-receive-pack-request", "User-Agent": "curl/8"}, "PACKDATA")
+		map[string]string{"Content-Type": "application/x-git-receive-pack-request", "User-Agent": "curl/8"}, push)
 	if resp.StatusCode != 200 {
 		t.Fatalf("push status %d", resp.StatusCode)
 	}
-	g = h.got[1]
-	if g.URL != "/Octo/hello.git/git-receive-pack" || g.Body != "PACKDATA" || g.UA != "git/gitbox" || g.CT != "application/x-git-receive-pack-request" {
+	g = h.got[2]
+	if g.URL != "/Octo/hello.git/git-receive-pack" || g.Body != push || g.UA != "git/gitbox" || g.CT != "application/x-git-receive-pack-request" {
 		t.Errorf("push forwarded as %+v", g)
 	}
 }

@@ -6,6 +6,8 @@
 package broker
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -39,11 +41,15 @@ type Broker struct {
 	Token     *auth.Secret
 	Transport http.RoundTripper
 	Log       *logx.Logger
+	// Refused, if set, is told about every push the policy refuses
+	// (D-039), so the user's interface can explain it.
+	Refused func(*PushRefused)
 
 	mu     sync.Mutex
 	srv    *http.Server
 	closed bool
 	sem    chan struct{}
+	push   policy
 }
 
 var (
@@ -184,6 +190,10 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	limit := int64(MaxFetchBody)
 	if rt.service == "git-receive-pack" {
 		limit = MaxPushBody
+		if !rt.advert && r.Header.Get("Content-Encoding") != "" && r.Header.Get("Content-Encoding") != "identity" {
+			b.refuse(w, r, http.StatusForbidden, "compressed push requests are not supported")
+			return
+		}
 	}
 	target := b.Upstream + "/" + b.Owner + "/" + b.Repo + ".git/"
 	var body io.Reader = http.NoBody
@@ -192,6 +202,12 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		target += rt.service
 		body = http.MaxBytesReader(w, r.Body, limit)
+		if rt.service == "git-receive-pack" {
+			var ok bool
+			if body, ok = b.checkPush(w, r, body); !ok {
+				return
+			}
+		}
 	}
 	up, err := http.NewRequestWithContext(r.Context(), r.Method, target, body)
 	if err != nil {
@@ -261,13 +277,69 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(h, v)
 		}
 	}
+	var src io.Reader = resp.Body
+	if rt.advert && rt.service == "git-receive-pack" && resp.StatusCode == http.StatusOK {
+		// The ref list is read whole: the push policy compares every
+		// push with it (D-039).
+		adv, err := io.ReadAll(io.LimitReader(resp.Body, maxAdvertBody+1))
+		if err != nil || len(adv) > maxAdvertBody {
+			b.refuse(w, r, http.StatusBadGateway, "cannot read GitHub's list of refs")
+			return
+		}
+		if err := b.push.recordAdvert(adv); err != nil {
+			b.refuse(w, r, http.StatusBadGateway, "GitHub's list of refs is unreadable: "+err.Error())
+			return
+		}
+		src = bytes.NewReader(adv)
+	}
 	w.WriteHeader(resp.StatusCode)
-	n, err := io.Copy(flushWriter{w}, resp.Body)
+	n, err := io.Copy(flushWriter{w}, src)
 	if err != nil {
 		b.Log.Infof("git broker: %s %s: stream ended after %d bytes: %v", r.Method, rt.service, n, err)
 		return
 	}
 	b.Log.Debugf("git broker: %s %s -> %d (%d bytes)", r.Method, rt.service, resp.StatusCode, n)
+}
+
+// checkPush reads the command list of a push and applies the policy. It
+// returns the body to forward, or false when it has answered the request.
+func (b *Broker) checkPush(w http.ResponseWriter, r *http.Request, body io.Reader) (io.Reader, bool) {
+	br := bufio.NewReader(body)
+	req, err := ReadCommands(br)
+	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			b.refuse(w, r, http.StatusRequestEntityTooLarge, "request too large")
+		} else {
+			b.refuse(w, r, http.StatusForbidden, "unreadable push request: "+err.Error())
+		}
+		return nil, false
+	}
+	err = b.push.check(req.Commands)
+	if err == nil {
+		for _, c := range req.Commands {
+			b.Log.Infof("git broker: push %s", c)
+		}
+		return io.MultiReader(bytes.NewReader(req.Raw), br), true
+	}
+	var pr *PushRefused
+	if !errors.As(err, &pr) {
+		b.refuse(w, r, http.StatusForbidden, err.Error())
+		return nil, false
+	}
+	for _, f := range pr.Refusals {
+		b.Log.Infof("git broker: refused push %s: %s", f.Command, f.Reason)
+	}
+	if b.Refused != nil {
+		b.Refused(pr)
+	}
+	// Git sends the whole pack before it reads the answer.
+	_, _ = io.Copy(io.Discard, br)
+	w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(refusalResult(pr, req.Commands, req.Sideband()))
+	return nil, false
 }
 
 // flushWriter flushes after every write so progress reaches git promptly.

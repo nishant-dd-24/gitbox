@@ -109,3 +109,58 @@ git push origin HEAD:main 2>&1 | tail -2
 		}
 	}
 }
+
+// git-push-policy (D-039): through the broker a real git can create and
+// update branches and create tags; deleting a branch, moving a tag and
+// writing outside refs/heads and refs/tags are refused before GitHub sees
+// the push, and git shows the reason next to the ref.
+func TestPushPolicyThroughBroker(t *testing.T) {
+	script := `
+c() { git -c user.name=t -c user.email=t@example.com "$@"; }
+try() { name=$1; shift; if out=$("$@" 2>&1); then echo "$name: pushed"; else echo "$name: refused"; printf '%s\n' "$out" | sed "s/^/$name| /"; fi; }
+c checkout -qb feature
+echo f >> README; c commit -qam feature
+try branch git push origin feature
+c tag v1
+try tag git push origin v1
+echo g >> README; c commit -qam more
+c tag -f v1 >/dev/null
+try move-tag git push -f origin v1
+try delete git push origin :feature
+try notes git push origin HEAD:refs/notes/x
+try gitbox-ref git push origin HEAD:refs/gitbox/recovery/x
+c commit -q --amend -m amended
+try force git push -f origin feature
+`
+	p, msgs, outPath, gh := sessionParamsGH(t, "octo/policy", "/bin/bash", "-c", script)
+	bare := filepath.Join(gh.projects, "octo/policy.git")
+	p.SignIn = gh.flow(t)
+	code, err := session.Run(context.Background(), p)
+	b, _ := os.ReadFile(outPath)
+	out := string(b)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d err %v\n%s\n%s", code, err, out, msgs)
+	}
+	for _, want := range []string{
+		"branch: pushed", "tag: pushed",
+		"move-tag: refused", "[remote rejected] v1 -> v1 (gitbox: changing an existing tag",
+		"delete: refused", "[remote rejected] feature (gitbox: deleting a ref",
+		"notes: refused", "gitbox-ref: refused",
+		// Not detected by design until D-039's non-fast-forward check
+		// exists: a force push whose old id is current goes through.
+		"force: pushed",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(gh.git(bare, "for-each-ref", "--format=%(refname)"), "refs/notes/") {
+		t.Error("a refused ref reached the fake GitHub")
+	}
+	if got := gh.git(bare, "log", "-1", "--format=%s", "refs/tags/v1"); got != "feature" {
+		t.Errorf("tag v1 moved on the fake GitHub: %q", got)
+	}
+	if !strings.Contains(msgs.String(), "git broker: refused push refs/heads/feature") {
+		t.Errorf("refusal not logged:\n%s", msgs)
+	}
+}
