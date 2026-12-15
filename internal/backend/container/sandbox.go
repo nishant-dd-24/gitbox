@@ -26,18 +26,21 @@ import (
 
 // StartConfig describes one container session.
 type StartConfig struct {
-	Engine  string // path of the docker or podman binary
-	Run     Runner // for inspect, kill and ps; Exec when nil
-	Spec    Spec   // Command is the user's command; Control and EnvFile are set by Start
-	RunDir  string // session runtime directory on the host (private, 0700)
-	Env     map[string]string
-	NoFile  uint64
-	PTY     bool
-	Forward []string
-	RootAs  int // Backend.RootAs
-	Stdin   *os.File
-	Stdout  *os.File
-	Stderr  *os.File
+	Engine string // path of the docker or podman binary
+	Run    Runner // for inspect, kill and ps; Exec when nil
+	Spec   Spec   // Command is the user's command; Control and EnvFile are set by Start
+	RunDir string // session runtime directory on the host (private, 0700)
+	Env    map[string]string
+	NoFile uint64
+	PTY    bool
+	// Debugging builds the system call filter with ptrace and
+	// process_vm_* allowed (D-038); the verification expects that filter.
+	Debugging bool
+	Forward   []string
+	RootAs    int // Backend.RootAs
+	Stdin     *os.File
+	Stdout    *os.File
+	Stderr    *os.File
 	// ReportTimeout bounds waiting for the container to connect and
 	// report (an image that is slow to start counts against it).
 	ReportTimeout time.Duration
@@ -100,7 +103,7 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 	}
 	spec.Command = sandboxinit.ArgsFor(InsideBinary, sandboxinit.Options{
 		NoFile: cfg.NoFile, PTY: cfg.PTY, Tmpfs: WritableTmpfs, Forward: cfg.Forward,
-		Control: ControlDir, EnvFile: EnvFile, Command: cfg.Spec.Command,
+		Control: ControlDir, EnvFile: EnvFile, Debugging: cfg.Debugging, Command: cfg.Spec.Command,
 	})
 	args, err := Args(spec)
 	if err != nil {
@@ -301,6 +304,9 @@ func (s *Sandbox) Verify() (verify.Findings, error) {
 	}
 	sort.Strings(env)
 	exp, err := Expect(s.cfg.Spec, s.cfg.NoFile, env, s.cfg.RootAs)
+	if err == nil {
+		exp.Filter.Debugging = s.cfg.Debugging
+	}
 	if err != nil {
 		return fail(err)
 	}

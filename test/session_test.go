@@ -16,6 +16,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/logx"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/session"
+	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
@@ -137,5 +138,26 @@ func TestInheritedDescriptorNeverReachesSandbox(t *testing.T) {
 	code, err := session.Run(context.Background(), p)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v\n%s", code, err, msgs)
+	}
+}
+
+// --allow-debugging (D-038): the sandbox installs the filter that lets
+// ptrace through, and the verification accepts it only because the
+// session asked for it (the filter's hash is compared).
+func TestSessionAllowDebugging(t *testing.T) {
+	p, msgs, _ := sessionParams(t, "", "/bin/true")
+	p.AllowDebugging = true
+	code, err := session.Run(context.Background(), p)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d err %v\n%s", code, err, msgs)
+	}
+	hash, err := sysfilter.Hash(sysfilter.Options{Debugging: true})
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, want := range []string{"system call filter " + hash[:12], "debugging allowed", "debugging is allowed in this session"} {
+		if !strings.Contains(msgs.String(), want) {
+			t.Errorf("missing %q in\n%s", want, msgs)
+		}
 	}
 }

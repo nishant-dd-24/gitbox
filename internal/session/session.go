@@ -25,6 +25,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/profile"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxfs"
+	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
@@ -57,6 +58,10 @@ type Params struct {
 	// Limits are the limits a backend that applies its own enforces
 	// (BackendLimits); zero fields are not requested.
 	Limits backend.Limits
+	// AllowDebugging lets ptrace and process_vm_* through the sandbox's
+	// system call filter for this session only (`--allow-debugging`,
+	// D-038). It is never read from the configuration.
+	AllowDebugging bool
 	// EgressResolve replaces the egress proxy's name resolver; nil uses
 	// the system resolver. Only tests set it, to name hosts that resolve
 	// to forbidden addresses.
@@ -192,10 +197,16 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		}
 		cleanup.add("remove session cgroup", func() error { return removeCgroup(cg) })
 	}
+	filter := sysfilter.Options{Debugging: p.AllowDebugging}
+	filterHash, err := sysfilter.Hash(filter)
+	if err != nil {
+		return -1, fmt.Errorf("system call filter: %w", err)
+	}
 	meta, err := runtimedir.NewMeta(id, wid.String(), p.Backend.Name())
 	if cg != nil {
 		meta.Cgroup = cg.Path
 	}
+	meta.FilterHash, meta.Debugging = filterHash, p.AllowDebugging
 	if err == nil {
 		err = rt.WriteMeta(meta)
 	}
@@ -254,7 +265,13 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		ExtraRO: p.Config.Toolchain.ExtraROPaths, Sockets: sockets, Forward: forward,
 		Env:     backend.SandboxEnv(id, shell, os.Getenv("TERM"), env),
 		Command: cmd, TmpfsBytes: int64(lim.TmpfsMiB) << 20, NoFile: uint64(lim.OpenFiles),
-		PTY: sio.PTY, Stdin: sio.Stdin, Stdout: sio.Stdout, Stderr: sio.Stderr,
+		PTY: sio.PTY, Debugging: p.AllowDebugging,
+		Stdin: sio.Stdin, Stdout: sio.Stdout, Stderr: sio.Stderr,
+	}
+	log.Infof("system call filter %s", filterHash[:12])
+	if p.AllowDebugging {
+		log.Infof("debugging allowed: ptrace and process_vm_readv/writev reach the kernel")
+		fmt.Fprintln(p.Stderr, "gitbox: debugging is allowed in this session: debuggers can attach to its processes (--allow-debugging).")
 	}
 	if cg != nil {
 		launch.Cgroup = cg.Dir()

@@ -70,7 +70,10 @@ type Launch struct {
 	// PTY makes the sandbox allocate its terminal and pass the master
 	// back; Stdin, Stdout and Stderr then carry only the backend's own
 	// messages.
-	PTY                   bool
+	PTY bool
+	// Debugging lets ptrace and process_vm_* through the sandbox's
+	// system call filter (`--allow-debugging`, D-038).
+	Debugging             bool
 	Stdin, Stdout, Stderr *os.File
 }
 

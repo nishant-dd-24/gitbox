@@ -106,6 +106,8 @@ gitbox [options] [OWNER/REPO] [-- COMMAND [ARGS...]]
   --config PATH      default ~/.config/gitbox/config.json
   --log-file PATH    also write the session log to PATH (off by default)
   -v, --verbose      debug output
+  --allow-debugging  let debuggers attach inside this session (off by default,
+                     never set from the config file)
 
   --check            inspect host capabilities; no session is created
   --cleanup          remove state left by crashed sessions

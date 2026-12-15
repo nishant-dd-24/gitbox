@@ -31,7 +31,7 @@ func (b *Backend) Identity() backend.Identity {
 func (b *Backend) Start(ctx context.Context, l backend.Launch) (backend.Sandbox, error) {
 	sb, err := Start(ctx, StartConfig{
 		Engine: b.path, Run: b.Run, RunDir: l.RunDir, Env: l.Env,
-		NoFile: l.NoFile, PTY: l.PTY, Forward: l.Forward, RootAs: b.RootAs(),
+		NoFile: l.NoFile, PTY: l.PTY, Debugging: l.Debugging, Forward: l.Forward, RootAs: b.RootAs(),
 		Stdin: l.Stdin, Stdout: l.Stdout, Stderr: l.Stderr,
 		Spec: Spec{
 			Kind: b.Kind, Image: b.Image, Name: "gitbox-" + l.ID, Label: l.ID,

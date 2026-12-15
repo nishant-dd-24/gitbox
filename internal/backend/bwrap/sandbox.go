@@ -34,6 +34,9 @@ type StartConfig struct {
 	// the master back (ReceivePTY). Stdin/Stdout/Stderr then only carry
 	// bwrap's own messages and must not be a terminal.
 	PTY bool
+	// Debugging builds the system call filter with ptrace and
+	// process_vm_* allowed (D-038); the verification expects that filter.
+	Debugging bool
 	// Forward lists loopback ports inside the sandbox that `__shim`
 	// forwards to sockets in Spec.Sockets ("127.0.0.1:3128=/run/gitbox/egress.sock").
 	Forward []string
@@ -92,7 +95,10 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 		}
 	}
 	spec.InfoFD = infoFDNum
-	spec.Command = sandboxinit.Args(InsideBinary, cfg.NoFile, cfg.PTY, writableTmpfs, cfg.Forward, cfg.Spec.Command)
+	spec.Command = sandboxinit.ArgsFor(InsideBinary, sandboxinit.Options{
+		NoFile: cfg.NoFile, PTY: cfg.PTY, Tmpfs: writableTmpfs, Forward: cfg.Forward,
+		Debugging: cfg.Debugging, Command: cfg.Spec.Command,
+	})
 	args, err := Args(spec)
 	if err != nil {
 		return nil, err
@@ -214,6 +220,7 @@ type Expectation struct {
 	NoFile     uint64
 	MaxPids    int
 	Namespaces []string
+	Filter     sysfilter.Options // the filter __init must have installed
 }
 
 // Expect derives the expectation for a spec. It stats the host paths that
@@ -315,7 +322,7 @@ func Evaluate(r *verify.Report, info *Info, host map[string]string, e *Expectati
 	f = append(f, verify.CheckPrivileges(r)...)
 	f = append(f, verify.CheckUID(r, -1))
 	f = append(f, verify.CheckNestedUserNS(r))
-	f = append(f, verify.CheckSyscallFilter(r, sysfilter.Options{}))
+	f = append(f, verify.CheckSyscallFilter(r, e.Filter))
 	f = append(f, verify.CheckNetwork(r), verify.CheckRoutes(r), verify.CheckDirectEgress(r))
 	f = append(f, verify.CheckPids(r, e.MaxPids))
 	f = append(f, verify.CheckTmpfsSize(r, e.Tmpfs)...)
@@ -375,6 +382,9 @@ func (s *Sandbox) Verify() (verify.Findings, error) {
 		return fail(err)
 	}
 	exp, err := Expect(s.cfg.Spec, s.cfg.NoFile)
+	if err == nil {
+		exp.Filter.Debugging = s.cfg.Debugging
+	}
 	if err != nil {
 		return fail(err)
 	}

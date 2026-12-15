@@ -49,8 +49,11 @@ type Options struct {
 	ConfigPath string
 	LogFile    string
 	Verbose    bool
-	ExecArgs   []string // command to run instead of the interactive shell
-	Raw        []string // the arguments as given, for re-execution
+	// AllowDebugging lets debuggers attach inside this session (D-038);
+	// there is deliberately no configuration key for it.
+	AllowDebugging bool
+	ExecArgs       []string // command to run instead of the interactive shell
+	Raw            []string // the arguments as given, for re-execution
 }
 
 // ErrUsage marks errors caused by invalid arguments.
@@ -149,6 +152,10 @@ func Parse(args []string) (*Options, error) {
 			if err = noVal(); err == nil {
 				o.Verbose = true
 			}
+		case "--allow-debugging":
+			if err = noVal(); err == nil {
+				o.AllowDebugging = true
+			}
 		case "--check":
 			if err = noVal(); err == nil {
 				err = setCmd(name, CmdCheck)
@@ -194,6 +201,9 @@ func Parse(args []string) (*Options, error) {
 			return nil, usageErr("%s does not take a repository or command", cmdSet)
 		}
 	}
+	if o.AllowDebugging && o.Command != CmdRun {
+		return nil, usageErr("--allow-debugging only applies to a session")
+	}
 	return o, nil
 }
 
@@ -213,6 +223,8 @@ Options:
   --config PATH         config file (default ~/.config/gitbox/config.json)
   --log-file PATH       also write the session log to PATH (off by default)
   -v, --verbose         debug output
+  --allow-debugging     let debuggers (gdb, strace) attach inside this session;
+                        off by default, and never set by the config file
 
 Commands:
   --check               inspect host capabilities; no session is created

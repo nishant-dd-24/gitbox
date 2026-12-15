@@ -116,6 +116,11 @@ UNVERIFIED:
 - Docker and Podman on hosts with a hybrid cgroup layout.
 - Known gap until Phase 9: a container started for a supervisor that is killed keeps running until the next Gitbox start removes it (D-034 k).
 
+## Phase 7 — in progress
+Built so far: the seccomp denylist (D-035), RLIMIT_CORE=0 (D-036), and its extension (D-038): personality changes, `modify_ldt`, `uselib`, `syslog`, the NUMA calls, `TIOCSTI`/`TIOCLINUX`, and socket families other than unix, IPv4, IPv6 and netlink are refused; `ptrace` and `process_vm_*` only with `--allow-debugging`, a per-session flag with no configuration key, announced at start and recorded in `session.json`. Every session calls every refused call with harmless arguments and requires the filter's answer to each, and compares the SHA-256 of the installed program with Gitbox's own.
+
+Verified: on the bwrap backend locally and in CI (filter installed, every probe answered as expected, the hash matched, `--allow-debugging` sessions verified with the debugging filter); arm64 tables checked against the Go `syscall` package at build time, not run on arm64 hardware (UNVERIFIED there).
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

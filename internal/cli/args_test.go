@@ -29,6 +29,7 @@ func TestParseValid(t *testing.T) {
 		{[]string{"--config", "/x.json", "--log-file=/tmp/l"}, Options{Command: CmdRun, ConfigPath: "/x.json", LogFile: "/tmp/l"}},
 		{[]string{"octo/repo", "--", "make", "--test", "-v"}, Options{Command: CmdRun, Repo: "octo/repo", ExecArgs: []string{"make", "--test", "-v"}}},
 		{[]string{"--", "sh", "-c", "echo hi"}, Options{Command: CmdRun, ExecArgs: []string{"sh", "-c", "echo hi"}}},
+		{[]string{"--allow-debugging", "octo/repo"}, Options{Command: CmdRun, Repo: "octo/repo", AllowDebugging: true}},
 	}
 	for _, c := range cases {
 		got, err := Parse(c.args)
@@ -60,6 +61,8 @@ func TestParseInvalid(t *testing.T) {
 		{"--destroy", "a/b", "--", "rm"},   // destroy runs nothing
 		{"--"},                             // empty command
 		{"--panic", "--", "x"},             // panic takes no command
+		{"--check", "--allow-debugging"},   // debugging is per session
+		{"--allow-debugging=yes"},          // boolean with value
 	}
 	for _, args := range cases {
 		_, err := Parse(args)

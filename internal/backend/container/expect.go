@@ -28,6 +28,7 @@ type Expectation struct {
 	Namespaces []string
 	RootAs     int
 	Limits     Limits
+	Filter     sysfilter.Options // the filter __init must have installed
 }
 
 // Limits are the resource limits the engine must have applied.
@@ -236,7 +237,7 @@ func Evaluate(r *verify.Report, h *HostView, host map[string]string, e *Expectat
 	f = append(f, verify.CheckPrivileges(r)...)
 	f = append(f, verify.CheckUID(r, e.RootAs))
 	f = append(f, verify.CheckNestedUserNS(r))
-	f = append(f, verify.CheckSyscallFilter(r, sysfilter.Options{}))
+	f = append(f, verify.CheckSyscallFilter(r, e.Filter))
 	f = append(f, verify.CheckNetwork(r), verify.CheckRoutes(r), verify.CheckDirectEgress(r))
 	f = append(f, verify.CheckPids(r, e.MaxPids))
 	f = append(f, verify.CheckTmpfsSize(r, e.Tmpfs)...)

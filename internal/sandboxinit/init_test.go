@@ -35,6 +35,19 @@ func TestParseArgsRejects(t *testing.T) {
 	}
 }
 
+func TestArgsForDebugging(t *testing.T) {
+	for _, dbg := range []bool{false, true} {
+		in := Options{NoFile: 512, Helper: "/h", Debugging: dbg, Command: []string{"/bin/sh"}}
+		o, err := ParseArgs(ArgsFor("/h", in)[2:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(*o, in) {
+			t.Errorf("debugging %v: %+v", dbg, o)
+		}
+	}
+}
+
 func TestArgsForControl(t *testing.T) {
 	in := Options{NoFile: 512, Helper: "/run/gitbox/gitbox", Control: "/run/gitbox/ctl", EnvFile: "/run/gitbox/env", Command: []string{"/bin/sh"}}
 	a := ArgsFor("/run/gitbox/gitbox", in)

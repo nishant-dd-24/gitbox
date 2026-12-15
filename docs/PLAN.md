@@ -91,7 +91,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 7.2 | Optional `mlock` of token buffer (done in Phase 5); RLIMIT_CORE=0 for supervisor and sandbox, verified (D-036) | done |
 | 7.3 | Broker request size and rate limits; proxy connection limits | todo |
 | 7.4 | Review of every host-side input parser | todo |
-| 7.1a | Filter extended to the agreed baseline; `ptrace` off unless `--allow-debugging`; filter hash in facts; every denied call tried by the conformance suite (D-038) | todo |
+| 7.1a | Filter extended to the agreed baseline; `ptrace` off unless `--allow-debugging`; filter hash in facts; every denied call tried by the conformance suite (D-038) | done |
 | 7.5 | Broker push policy by ref, one-use grants from Gitbox's own interface, fuzzed parser; no non-fast-forward claim until designed and tested (D-039) | todo |
 | 7.6 | GitHub App sign-in with `repository_id`-bound tokens, real expiry in messages; OAuth `repo` path removed only after Nishant confirms (D-040) | todo |
 | 7.7 | AppArmor: exact per-binary profile in the `--check` finding; CI job with the restriction on (D-041) | todo |

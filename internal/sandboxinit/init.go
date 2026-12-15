@@ -56,7 +56,10 @@ type Options struct {
 	// EnvFile, if set, is a JSON object that replaces the environment
 	// before the report is collected (container engines add their own).
 	EnvFile string
-	Command []string
+	// Debugging lets ptrace and process_vm_* through the system call
+	// filter (`--allow-debugging`, D-038).
+	Debugging bool
+	Command   []string
 }
 
 // Socket names in a control directory.
@@ -83,6 +86,7 @@ func ParseArgs(args []string) (*Options, error) {
 	fs.Var(listFlag{&o.Forward}, "forward", "")
 	fs.StringVar(&o.Control, "control", "", "")
 	fs.StringVar(&o.EnvFile, "env", "", "")
+	fs.BoolVar(&o.Debugging, "allow-debugging", false, "")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -124,7 +128,7 @@ func Main(args []string) int {
 	}
 	// Gitbox's own system call filter, in both backends, before anything
 	// is probed or run; the report shows it (D-035).
-	if err := sysfilter.Install(sysfilter.Options{}); err != nil {
+	if err := sysfilter.Install(sysfilter.Options{Debugging: o.Debugging}); err != nil {
 		fmt.Fprintln(os.Stderr, "gitbox __init:", err)
 		return ExitAborted
 	}
@@ -402,6 +406,9 @@ func ArgsFor(helper string, o Options) []string {
 	}
 	if ptyMode {
 		a = append(a, "--pty")
+	}
+	if o.Debugging {
+		a = append(a, "--allow-debugging")
 	}
 	for _, f := range forward {
 		a = append(a, "--forward", f)

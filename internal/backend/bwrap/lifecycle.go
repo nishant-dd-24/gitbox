@@ -29,7 +29,7 @@ func (b *Backend) Identity() backend.Identity {
 func (b *Backend) Start(ctx context.Context, l backend.Launch) (backend.Sandbox, error) {
 	sb, err := Start(ctx, StartConfig{
 		Bwrap: b.path, NoFile: l.NoFile, Forward: l.Forward, Cgroup: l.Cgroup,
-		PTY: l.PTY, Stdin: l.Stdin, Stdout: l.Stdout, Stderr: l.Stderr,
+		PTY: l.PTY, Debugging: l.Debugging, Stdin: l.Stdin, Stdout: l.Stdout, Stderr: l.Stderr,
 		Spec: Spec{
 			Self: b.self, Workspace: l.Workspace, Etc: l.Etc, ExtraRO: l.ExtraRO,
 			TmpfsBytes: l.TmpfsBytes, Env: l.Env, Sockets: l.Sockets, Command: l.Command,

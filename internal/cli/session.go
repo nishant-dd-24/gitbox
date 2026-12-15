@@ -88,7 +88,7 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 		Backend: sb, Limits: session.BackendLimits(cfg.Limits, sel.Capabilities.Set),
 		Config: cfg, Repo: opts.Repo, Command: opts.ExecArgs,
 		RuntimeBase: f.RuntimeBase, Stdin: stdin, Stdout: stdout, Stderr: env.Stderr,
-		Log: log, Cgroups: plan == cgroupUse,
+		Log: log, Cgroups: plan == cgroupUse, AllowDebugging: opts.AllowDebugging,
 	})
 	if err != nil {
 		var t *session.Terminated

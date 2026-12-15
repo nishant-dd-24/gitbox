@@ -26,6 +26,10 @@ type Meta struct {
 	Workspace       string    `json:"workspace,omitempty"`
 	Backend         string    `json:"backend,omitempty"`
 	Cgroup          string    `json:"cgroup,omitempty"` // session cgroup directory, if any
+	// FilterHash is the SHA-256 of the sandbox's system call filter, and
+	// Debugging whether it lets ptrace through (D-038).
+	FilterHash string `json:"filter_hash,omitempty"`
+	Debugging  bool   `json:"debugging,omitempty"`
 }
 
 // NewMeta describes the calling process as the session's supervisor.
