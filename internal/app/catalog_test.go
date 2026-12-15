@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nishant-dd-24/gitbox/internal/config"
@@ -111,5 +112,46 @@ func TestVisibleAndPalette(t *testing.T) {
 	// Names first: "save" finds "Save a checkpoint" before others.
 	if got := Palette("save"); got[0].ID != "save" {
 		t.Errorf("save: %v", got[0].ID)
+	}
+}
+
+// D-062: every operation is explained, with optional detail; an
+// explanation that says what is lost or set aside is shown even with
+// explanations off.
+func TestExplanations(t *testing.T) {
+	for _, o := range Operations() {
+		if o.Explain == "" || o.Technical == "" {
+			t.Errorf("%s: missing explanation or detail", o.ID)
+		}
+		if o.Rewrites && !o.Warns {
+			t.Errorf("%s rewrites but does not warn", o.ID)
+		}
+		if Explain(o.ID, true) != o.Explain {
+			t.Errorf("%s: Explain on", o.ID)
+		}
+		if got := Explain(o.ID, false); (got != "") != o.Warns {
+			t.Errorf("%s: Explain off = %q", o.ID, got)
+		}
+	}
+	for _, id := range []string{"discard", "reset", "replace", "abort", "recover-discard"} {
+		if Explain(id, false) == "" {
+			t.Errorf("%s hidden with explanations off", id)
+		}
+	}
+	for _, id := range []string{"save", "upload", "status"} {
+		if Explain(id, false) != "" {
+			t.Errorf("%s shown with explanations off", id)
+		}
+	}
+	if Explain("nope", true) != "" {
+		t.Error("unknown operation explained")
+	}
+	for _, term := range []string{"commit", "branch", "merge", "conflict", "push", "pull", "rebase", "cherry-pick", "force push", "force-with-lease", "recovery snapshot"} {
+		if Glossary[term] == "" {
+			t.Errorf("glossary lacks %q", term)
+		}
+	}
+	if !strings.Contains(Glossary["force-with-lease"], "does not remove") {
+		t.Error("the lease must not be presented as a guarantee (addendum §7.4)")
 	}
 }
