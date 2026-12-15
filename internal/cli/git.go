@@ -253,7 +253,6 @@ func showDiff(w io.Writer, d *gitop.Diff, staged bool) {
 	}
 }
 
-// aheadBehind is the upload state of a branch, as last fetched.
 func short(id string) string {
 	if len(id) > 12 {
 		return id[:12]
