@@ -1,0 +1,281 @@
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const fakeToken = "ghu_0123456789abcdefghijABCDEFGHIJ0123"
+
+func TestSecretUseAndWipe(t *testing.T) {
+	src := []byte("ghu_secretvalue")
+	s, err := NewSecret(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(s) != "[credential]" || fmt.Sprintf("%#v", s) != "[credential]" {
+		t.Fatal("secret formats as its value")
+	}
+	if _, err := json.Marshal(s); err == nil {
+		t.Fatal("secret serialised")
+	}
+	var got string
+	if err := s.Use(func(b []byte) error { got = string(b); return nil }); err != nil || got != "ghu_secretvalue" {
+		t.Fatalf("Use: %q %v", got, err)
+	}
+	t.Logf("locked in memory: %v", s.Locked())
+	if err := s.Wipe(); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Wiped() || s.Use(func([]byte) error { return nil }) != ErrWiped {
+		t.Fatal("wiped secret still usable")
+	}
+	if err := s.Wipe(); err != nil {
+		t.Fatal("second wipe:", err)
+	}
+	if _, err := NewSecret(nil); err == nil {
+		t.Fatal("empty secret accepted")
+	}
+}
+
+// fakeGitHub serves the two device-flow endpoints. tokenReplies are
+// returned in order, one per poll.
+type fakeGitHub struct {
+	srv          *httptest.Server
+	mu           sync.Mutex
+	polls        int
+	tokenReplies []string
+	deviceReply  func(base string) string
+	forms        []string
+}
+
+func newFake(t *testing.T, replies ...string) *fakeGitHub {
+	f := &fakeGitHub{tokenReplies: replies}
+	f.deviceReply = func(base string) string {
+		return fmt.Sprintf(`{"device_code":"dc-123","user_code":"WDJB-MJHT","verification_uri":"%s/login/device","expires_in":900,"interval":5}`, base)
+	}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Accept") != "application/json" {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		_ = r.ParseForm()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.forms = append(f.forms, r.URL.Path+"?"+r.PostForm.Encode())
+		switch r.URL.Path {
+		case "/login/device/code":
+			fmt.Fprint(w, f.deviceReply(f.srv.URL))
+		case "/login/oauth/access_token":
+			if f.polls >= len(f.tokenReplies) {
+				http.Error(w, "no more replies", 500)
+				return
+			}
+			fmt.Fprint(w, f.tokenReplies[f.polls])
+			f.polls++
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeGitHub) flow(t *testing.T) (*Flow, *[]time.Duration) {
+	hc, err := NewHTTPClient("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var slept []time.Duration
+	now := time.Unix(1_700_000_000, 0)
+	return &Flow{
+		ClientID: "Iv1.test", Scopes: []string{"repo"},
+		Endpoints: Endpoints{DeviceCode: f.srv.URL + "/login/device/code", AccessToken: f.srv.URL + "/login/oauth/access_token"},
+		HTTP:      hc,
+		Now:       func() time.Time { return now },
+		Sleep: func(ctx context.Context, d time.Duration) error {
+			slept = append(slept, d)
+			now = now.Add(d)
+			return ctx.Err()
+		},
+	}, &slept
+}
+
+func TestDeviceFlowSuccess(t *testing.T) {
+	f := newFake(t,
+		`{"error":"authorization_pending"}`,
+		`{"error":"slow_down","interval":10}`,
+		`{"error":"authorization_pending"}`,
+		`{"access_token":"`+fakeToken+`","token_type":"bearer","scope":"repo","expires_in":28800,"refresh_token":"ghr_refreshrefreshrefresh0123456789"}`,
+	)
+	fl, slept := f.flow(t)
+	c, err := fl.Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.UserCode != "WDJB-MJHT" || !strings.HasSuffix(c.VerificationURI, "/login/device") {
+		t.Fatalf("code %+v", c)
+	}
+	if d := c.Describe(); !strings.Contains(d, "on your phone") || !strings.Contains(d, "WDJB-MJHT") || strings.Contains(d, "dc-123") {
+		t.Fatalf("describe: %s", d)
+	}
+	tok, err := fl.Wait(context.Background(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tok.Secret.Wipe()
+	want := []time.Duration{5 * time.Second, 5 * time.Second, 10 * time.Second, 10 * time.Second}
+	if fmt.Sprint(*slept) != fmt.Sprint(want) {
+		t.Errorf("poll intervals %v, want %v", *slept, want)
+	}
+	var got string
+	tok.Secret.Use(func(b []byte) error { got = string(b); return nil })
+	if got != fakeToken || tok.Expires.IsZero() || len(tok.Scopes) != 1 {
+		t.Fatalf("token %q %+v", got, tok)
+	}
+	if !strings.Contains(f.forms[0], "client_id=Iv1.test") || !strings.Contains(f.forms[0], "scope=repo") {
+		t.Errorf("device request %s", f.forms[0])
+	}
+	if !strings.Contains(f.forms[1], "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code") || !strings.Contains(f.forms[1], "device_code=dc-123") {
+		t.Errorf("token request %s", f.forms[1])
+	}
+}
+
+func TestDeviceFlowEndings(t *testing.T) {
+	cases := []struct {
+		name  string
+		reply string
+		want  error
+		text  string
+	}{
+		{"denied", `{"error":"access_denied"}`, ErrDenied, ""},
+		{"expired", `{"error":"expired_token"}`, ErrExpired, ""},
+		{"disabled", `{"error":"device_flow_disabled"}`, nil, "does not allow device sign-in"},
+		{"odd error", `{"error":"<script>"}`, nil, "GitHub returned an error"},
+		{"no token", `{"token_type":"bearer"}`, nil, "no usable token"},
+		{"bad token chars", `{"access_token":"gh u\n","token_type":"bearer"}`, nil, "no usable token"},
+		{"wrong type", `{"access_token":"` + fakeToken + `","token_type":"mac"}`, nil, "unexpected token type"},
+		{"not json", `<html>`, nil, "not valid JSON"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t, tc.reply)
+			fl, _ := f.flow(t)
+			c, err := fl.Start(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			tok, err := fl.Wait(context.Background(), c)
+			if tok != nil || err == nil {
+				t.Fatalf("got token %v err %v", tok, err)
+			}
+			if tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("err %v, want %v", err, tc.want)
+			}
+			if tc.text != "" && !strings.Contains(err.Error(), tc.text) {
+				t.Fatalf("err %q, want %q", err, tc.text)
+			}
+			if strings.Contains(err.Error(), fakeToken) || strings.Contains(err.Error(), "<script>") {
+				t.Fatalf("error echoes response content: %v", err)
+			}
+		})
+	}
+}
+
+func TestDeviceFlowExpiresWhilePending(t *testing.T) {
+	replies := make([]string, 400)
+	for i := range replies {
+		replies[i] = `{"error":"authorization_pending"}`
+	}
+	f := newFake(t, replies...)
+	fl, slept := f.flow(t)
+	c, err := fl.Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fl.Wait(context.Background(), c); !errors.Is(err, ErrExpired) {
+		t.Fatalf("err %v", err)
+	}
+	if n := len(*slept); n < 170 || n > 180 {
+		t.Fatalf("%d polls in 900 s at 5 s", n)
+	}
+}
+
+func TestDeviceFlowCancel(t *testing.T) {
+	f := newFake(t, `{"error":"authorization_pending"}`)
+	fl, _ := f.flow(t)
+	fl.Sleep, fl.Now = nil, nil // real clock
+	c, err := fl.Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	go func() { time.Sleep(50 * time.Millisecond); cancel(errors.New("interrupted")) }()
+	start := time.Now()
+	if _, err := fl.Wait(ctx, c); err == nil || err.Error() != "interrupted" {
+		t.Fatalf("err %v", err)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("cancel took too long")
+	}
+}
+
+func TestDeviceStartRefusals(t *testing.T) {
+	t.Run("no client id", func(t *testing.T) {
+		f := newFake(t)
+		fl, _ := f.flow(t)
+		fl.ClientID = ""
+		if _, err := fl.Start(context.Background()); !errors.Is(err, ErrNoClient) {
+			t.Fatal(err)
+		}
+	})
+	for name, reply := range map[string]string{
+		"other host":     `{"device_code":"d","user_code":"ABCD-EFGH","verification_uri":"https://evil.example/login/device","expires_in":900,"interval":5}`,
+		"query in uri":   `{"device_code":"d","user_code":"ABCD-EFGH","verification_uri":"%s/login/device?x=1","expires_in":900,"interval":5}`,
+		"bad user code":  `{"device_code":"d","user_code":"abcd efgh","verification_uri":"%s/login/device","expires_in":900,"interval":5}`,
+		"long lifetime":  `{"device_code":"d","user_code":"ABCD-EFGH","verification_uri":"%s/login/device","expires_in":99999,"interval":5}`,
+		"error":          `{"error":"incorrect_client_credentials"}`,
+		"no device code": `{"user_code":"ABCD-EFGH","verification_uri":"%s/login/device","expires_in":900}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			f.deviceReply = func(base string) string {
+				if strings.Contains(reply, "%s") {
+					return fmt.Sprintf(reply, base)
+				}
+				return reply
+			}
+			fl, _ := f.flow(t)
+			if c, err := fl.Start(context.Background()); err == nil {
+				t.Fatalf("accepted: %+v", c)
+			}
+		})
+	}
+}
+
+func TestNoRedirectsFollowed(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("redirect followed")
+	}))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	hc, _ := NewHTTPClient("")
+	fl := &Flow{ClientID: "x", HTTP: hc, Endpoints: Endpoints{DeviceCode: srv.URL + "/code", AccessToken: srv.URL + "/token"}}
+	if _, err := fl.Start(context.Background()); err == nil {
+		t.Fatal("redirect accepted")
+	}
+	if _, err := NewHTTPClient("socks5://x:1"); err == nil {
+		t.Fatal("bad upstream proxy accepted")
+	}
+}

@@ -1,0 +1,339 @@
+package auth
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/version"
+)
+
+// Endpoints are the device-flow URLs (RFC 8628 as implemented by GitHub).
+type Endpoints struct {
+	DeviceCode  string
+	AccessToken string
+}
+
+// GitHub is the production endpoint set.
+var GitHub = Endpoints{
+	DeviceCode:  "https://github.com/login/device/code",
+	AccessToken: "https://github.com/login/oauth/access_token",
+}
+
+// Errors the caller can tell apart.
+var (
+	ErrDenied   = errors.New("sign-in was denied on GitHub")
+	ErrExpired  = errors.New("the sign-in code expired before it was used")
+	ErrNoClient = errors.New("GitHub sign-in is not configured: set auth.client_id in config.json (DECISIONS D-011)")
+)
+
+// Flow runs one device authorization.
+type Flow struct {
+	ClientID  string
+	Scopes    []string
+	Endpoints Endpoints
+	// HTTP must not follow redirects; NewHTTPClient builds a suitable one.
+	HTTP *http.Client
+	// Sleep waits between polls; tests replace it.
+	Sleep func(ctx context.Context, d time.Duration) error
+	Now   func() time.Time
+}
+
+// Code is what the user needs to authorise the device.
+type Code struct {
+	UserCode        string
+	VerificationURI string
+	Expires         time.Time
+	Interval        time.Duration
+	deviceCode      string
+}
+
+// Token is the result of a successful flow.
+type Token struct {
+	Secret  *Secret
+	Type    string
+	Scopes  []string
+	Expires time.Time // zero when the token does not expire
+}
+
+var (
+	userCodeRE = regexp.MustCompile(`^[A-Z0-9-]{4,32}$`)
+	tokenRE    = regexp.MustCompile(`^[A-Za-z0-9_]{20,255}$`)
+	errCodeRE  = regexp.MustCompile(`^[a-z_]{1,64}$`)
+	// The device code is opaque; bound it to printable non-space ASCII.
+	deviceCodeRE = regexp.MustCompile(`^[\x21-\x7e]{1,128}$`)
+)
+
+const (
+	maxBody         = 64 << 10
+	defaultInterval = 5 * time.Second
+	slowDownStep    = 5 * time.Second
+)
+
+// NewHTTPClient returns a client for GitHub's auth endpoints: TLS
+// verified, no redirects, an optional upstream proxy (http://host:port)
+// and a 30 s request timeout.
+func NewHTTPClient(upstream string) (*http.Client, error) {
+	tr := &http.Transport{
+		ForceAttemptHTTP2:   true,
+		TLSHandshakeTimeout: 15 * time.Second,
+		Proxy:               nil, // the host environment's proxy variables are not used (D-033)
+	}
+	if upstream != "" {
+		u, err := url.Parse(upstream)
+		if err != nil || u.Scheme != "http" || u.Host == "" {
+			return nil, fmt.Errorf("upstream proxy %q: want http://host:port", upstream)
+		}
+		tr.Proxy = http.ProxyURL(u)
+	}
+	return &http.Client{
+		Transport: tr,
+		Timeout:   30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}, nil
+}
+
+func (f *Flow) now() time.Time {
+	if f.Now != nil {
+		return f.Now()
+	}
+	return time.Now()
+}
+
+func (f *Flow) sleep(ctx context.Context, d time.Duration) error {
+	if f.Sleep != nil {
+		return f.Sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-t.C:
+		return nil
+	}
+}
+
+// post sends a form and returns the response body, which the caller zeroes.
+func (f *Flow) post(ctx context.Context, endpoint string, form url.Values) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "gitbox/"+version.Version)
+	resp, err := f.HTTP.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, nil, context.Cause(ctx)
+		}
+		// The URL holds no secret; the error is safe to show.
+		return 0, nil, fmt.Errorf("cannot reach GitHub: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		zero(body)
+		return 0, nil, fmt.Errorf("reading GitHub's response: %w", err)
+	}
+	if len(body) > maxBody {
+		zero(body)
+		return 0, nil, errors.New("GitHub's response is too large")
+	}
+	return resp.StatusCode, body, nil
+}
+
+// Start requests a device code.
+func (f *Flow) Start(ctx context.Context) (*Code, error) {
+	if f.ClientID == "" {
+		return nil, ErrNoClient
+	}
+	form := url.Values{"client_id": {f.ClientID}}
+	if len(f.Scopes) > 0 {
+		form.Set("scope", strings.Join(f.Scopes, " "))
+	}
+	status, body, err := f.post(ctx, f.Endpoints.DeviceCode, form)
+	if err != nil {
+		return nil, err
+	}
+	defer zero(body)
+	var r struct {
+		DeviceCode      string `json:"device_code"`
+		UserCode        string `json:"user_code"`
+		VerificationURI string `json:"verification_uri"`
+		ExpiresIn       int    `json:"expires_in"`
+		Interval        int    `json:"interval"`
+		Error           string `json:"error"`
+	}
+	if err := json.Unmarshal(body, &r); err != nil {
+		return nil, fmt.Errorf("GitHub's device-code response (HTTP %d) is not valid JSON", status)
+	}
+	if r.Error != "" {
+		return nil, githubError(r.Error)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("GitHub refused the device-code request (HTTP %d)", status)
+	}
+	if !deviceCodeRE.MatchString(r.DeviceCode) || !userCodeRE.MatchString(r.UserCode) {
+		return nil, errors.New("GitHub's device-code response is malformed")
+	}
+	if err := f.checkVerificationURI(r.VerificationURI); err != nil {
+		return nil, err
+	}
+	if r.ExpiresIn <= 0 || r.ExpiresIn > 3600 {
+		return nil, fmt.Errorf("GitHub's device code has an implausible lifetime (%d s)", r.ExpiresIn)
+	}
+	interval := time.Duration(r.Interval) * time.Second
+	if interval < defaultInterval {
+		interval = defaultInterval
+	}
+	return &Code{
+		UserCode:        r.UserCode,
+		VerificationURI: r.VerificationURI,
+		Expires:         f.now().Add(time.Duration(r.ExpiresIn) * time.Second),
+		Interval:        interval,
+		deviceCode:      r.DeviceCode,
+	}, nil
+}
+
+// checkVerificationURI accepts only an https URL on the device-code
+// endpoint's own host, so a tampered response cannot send the user to
+// another site (scheme follows the endpoint for loopback tests).
+func (f *Flow) checkVerificationURI(s string) error {
+	ep, err := url.Parse(f.Endpoints.DeviceCode)
+	if err != nil {
+		return err
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != ep.Scheme || u.Host != ep.Host || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("GitHub's verification address is not on " + ep.Host)
+	}
+	return nil
+}
+
+// Wait polls until the user authorises the device, denies it, the code
+// expires or ctx ends (Ctrl-C).
+func (f *Flow) Wait(ctx context.Context, c *Code) (*Token, error) {
+	interval := c.Interval
+	form := url.Values{
+		"client_id":   {f.ClientID},
+		"device_code": {c.deviceCode},
+		"grant_type":  {"urn:ietf:params:oauth:grant-type:device_code"},
+	}
+	for {
+		if !f.now().Add(interval).Before(c.Expires) {
+			return nil, ErrExpired
+		}
+		if err := f.sleep(ctx, interval); err != nil {
+			return nil, err
+		}
+		status, body, err := f.post(ctx, f.Endpoints.AccessToken, form)
+		if err != nil {
+			return nil, err
+		}
+		tok, next, err := parseTokenResponse(status, body, interval)
+		zero(body)
+		if err != nil || tok != nil {
+			return tok, err
+		}
+		interval = next
+	}
+}
+
+// parseTokenResponse returns a token, or the interval for the next poll
+// while authorisation is pending.
+func parseTokenResponse(status int, body []byte, interval time.Duration) (*Token, time.Duration, error) {
+	var r struct {
+		AccessToken  json.RawMessage `json:"access_token"`
+		RefreshToken json.RawMessage `json:"refresh_token"`
+		TokenType    string          `json:"token_type"`
+		Scope        string          `json:"scope"`
+		ExpiresIn    int             `json:"expires_in"`
+		Error        string          `json:"error"`
+		Interval     int             `json:"interval"`
+	}
+	err := json.Unmarshal(body, &r)
+	// The refresh token is never kept (D-033).
+	defer zero(r.RefreshToken)
+	defer zero(r.AccessToken)
+	if err != nil {
+		return nil, 0, fmt.Errorf("GitHub's token response (HTTP %d) is not valid JSON", status)
+	}
+	switch r.Error {
+	case "":
+	case "authorization_pending":
+		return nil, interval, nil
+	case "slow_down":
+		next := interval + slowDownStep
+		if s := time.Duration(r.Interval) * time.Second; s > next {
+			next = s
+		}
+		return nil, next, nil
+	case "expired_token":
+		return nil, 0, ErrExpired
+	case "access_denied":
+		return nil, 0, ErrDenied
+	default:
+		return nil, 0, githubError(r.Error)
+	}
+	if status != http.StatusOK {
+		return nil, 0, fmt.Errorf("GitHub refused the token request (HTTP %d)", status)
+	}
+	raw := r.AccessToken
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' || !tokenRE.Match(raw[1:len(raw)-1]) {
+		return nil, 0, errors.New("GitHub's token response holds no usable token")
+	}
+	if !strings.EqualFold(r.TokenType, "bearer") {
+		return nil, 0, fmt.Errorf("unexpected token type %q", r.TokenType)
+	}
+	sec, err := NewSecret(raw[1 : len(raw)-1])
+	if err != nil {
+		return nil, 0, err
+	}
+	t := &Token{Secret: sec, Type: "bearer"}
+	if r.Scope != "" {
+		t.Scopes = strings.Split(r.Scope, ",")
+	}
+	if r.ExpiresIn > 0 {
+		t.Expires = time.Now().Add(time.Duration(r.ExpiresIn) * time.Second)
+	}
+	return t, 0, nil
+}
+
+// githubError turns an OAuth error code into a message, never echoing
+// anything but a plain error code.
+func githubError(code string) error {
+	switch code {
+	case "device_flow_disabled":
+		return errors.New("the configured GitHub app does not allow device sign-in (enable Device Flow in its settings)")
+	case "incorrect_client_credentials":
+		return errors.New("GitHub does not recognise auth.client_id")
+	case "unsupported_grant_type", "incorrect_device_code":
+		return fmt.Errorf("GitHub rejected the sign-in request (%s)", code)
+	}
+	if errCodeRE.MatchString(code) {
+		return fmt.Errorf("GitHub returned error %s", code)
+	}
+	return errors.New("GitHub returned an error")
+}
+
+// Describe returns the lines to show the user for c.
+func (c *Code) Describe() string {
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "Sign in to GitHub on your phone, not on this computer:\n")
+	fmt.Fprintf(&b, "  open    %s\n", c.VerificationURI)
+	fmt.Fprintf(&b, "  enter   %s\n", c.UserCode)
+	fmt.Fprintf(&b, "The code expires at %s. Press Ctrl-C to cancel.\n", c.Expires.Format("15:04"))
+	return b.String()
+}
