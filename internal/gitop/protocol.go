@@ -65,7 +65,27 @@ const (
 	// Rewriting checkpoints (PLAN 13.9).
 	OpAmend = "amend"       // change the last commit's message or add files to it
 	OpCopy  = "cherry-pick" // copy one commit onto the current branch
+	// OpRebase rearranges the commits of the current branch after Rev:
+	// in a new order, some dropped, some folded into the one before.
+	OpRebase = "rebase"
 )
+
+// Steps of a rearrangement (git rebase --interactive), one per commit.
+const (
+	StepPick   = "pick"   // keep the commit
+	StepDrop   = "drop"   // leave it out
+	StepSquash = "squash" // fold it into the one before, keeping both messages
+	StepFixup  = "fixup"  // fold it into the one before, keeping that message
+)
+
+// MaxSteps bounds how many commits one rearrangement covers.
+const MaxSteps = 1000
+
+// Step is what a rearrangement does with one commit.
+type Step struct {
+	Action string `json:"action"`
+	ID     string `json:"id"`
+}
 
 // EmptyAfterSettling is the detail of ErrNothingToSave when finishing a
 // revert or copy whose files were settled so that nothing changes: it is
@@ -125,7 +145,7 @@ func validMessage(m string) bool {
 // Writes says whether op changes the workspace or the repository.
 func Writes(op string) bool {
 	switch op {
-	case OpCommit, OpSwitch, OpDeleteBranch, OpMerge, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset, OpAmend, OpCopy:
+	case OpCommit, OpSwitch, OpDeleteBranch, OpMerge, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset, OpAmend, OpCopy, OpRebase:
 		return true
 	}
 	return Network(op)
@@ -165,6 +185,9 @@ type Request struct {
 	// Commit: the name and email to record when the repository sets
 	// none (the user's own, from the host's global Git configuration).
 	Identity *Identity `json:"identity,omitempty"`
+	// Rebase: every commit after Rev on the current branch, each once,
+	// in the order wanted (oldest first).
+	Steps []Step `json:"steps,omitempty"`
 }
 
 // Identity is who a commit is recorded as.
@@ -293,9 +316,13 @@ type Status struct {
 	Merging   string `json:"merging,omitempty"`   // the commit being combined in, mid-merge
 	Reverting string `json:"reverting,omitempty"` // the commit being undone, mid-revert
 	Copying   string `json:"copying,omitempty"`   // the commit being copied, mid-cherry-pick
-	Ahead     int    `json:"ahead"`
-	Behind    int    `json:"behind"`
-	Files     []File `json:"files"`
+	// Mid-rebase: the branch being rearranged (HEAD is detached until it
+	// ends) and the commit being placed when it stopped.
+	Rearranging string `json:"rearranging,omitempty"`
+	Placing     string `json:"placing,omitempty"`
+	Ahead       int    `json:"ahead"`
+	Behind      int    `json:"behind"`
+	Files       []File `json:"files"`
 }
 
 // File kinds.
@@ -445,6 +472,9 @@ func (r *Request) Check() error {
 	if r.Parent != 0 && r.Op != OpRevert && r.Op != OpCopy || r.Mode != "" && r.Op != OpReset {
 		return errors.New("parent is for revert and cherry-pick, mode for reset")
 	}
+	if len(r.Steps) > 0 && r.Op != OpRebase {
+		return errors.New("steps are for rebase")
+	}
 	if r.Lease != "" && (r.Op != OpPush || !ValidID(r.Lease)) {
 		return errors.New("a lease is a commit id, for push")
 	}
@@ -471,6 +501,13 @@ func (r *Request) Check() error {
 		}
 		if r.Op == OpReset && (r.Identity != nil || r.Mode != ResetSoft && r.Mode != ResetMixed && r.Mode != ResetHard) {
 			return errors.New("reset takes a revision and soft, mixed or hard")
+		}
+	case OpRebase:
+		if !ValidRev(r.Rev) || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" {
+			return errors.New("rebase takes a revision and steps")
+		}
+		if err := checkSteps(r.Steps); err != nil {
+			return err
 		}
 	case OpDiscard:
 		if r.Branch != "" || r.Rev != "" || r.Limit != 0 || r.Staged || r.Message != "" || r.Identity != nil {
@@ -570,6 +607,34 @@ func (r *Request) Check() error {
 		}
 	default:
 		return fmt.Errorf("unknown op %q", r.Op)
+	}
+	return nil
+}
+
+// checkSteps checks a rearrangement on its own: each commit once, known
+// actions, and nothing folded into a commit that is not there.
+func checkSteps(steps []Step) error {
+	if len(steps) == 0 || len(steps) > MaxSteps {
+		return errors.New("rebase takes between one and MaxSteps steps")
+	}
+	seen := map[string]bool{}
+	kept := false
+	for _, st := range steps {
+		if !ValidID(st.ID) || seen[st.ID] {
+			return errors.New("each step names a different commit by its id")
+		}
+		seen[st.ID] = true
+		switch st.Action {
+		case StepPick:
+			kept = true
+		case StepDrop:
+		case StepSquash, StepFixup:
+			if !kept {
+				return errors.New("a commit can only be folded into one kept before it")
+			}
+		default:
+			return fmt.Errorf("unknown step %q", st.Action)
+		}
 	}
 	return nil
 }
@@ -686,12 +751,12 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		if m == nil || !ValidRefName(m.Branch) || !ValidID(m.Old) || !ValidID(m.New) {
 			err = errors.New("bad reset")
 		}
-	case OpMerge, OpRevert, OpCopy:
+	case OpMerge, OpRevert, OpCopy, OpRebase:
 		c := r.Combined
 		switch {
 		case c == nil || !ValidRefName(c.Branch) || !ValidID(c.Old) || len(c.Conflicts) > MaxFiles:
 			err = errors.New("bad merge result")
-		case (c.New == "") == (len(c.Conflicts) == 0) || (c.New != "" && !ValidID(c.New)):
+		case (c.New == "") == (len(c.Conflicts) == 0) || (c.New != "" && !ValidID(c.New)) || (req.Op == OpRebase && c.New == c.Old):
 			err = errors.New("a merge result needs a commit or conflicts")
 		}
 		for _, p := range r.Combined.conflicts() {
@@ -731,6 +796,9 @@ func checkStatus(s *Status) error {
 	}
 	if s.Merging != "" && !ValidID(s.Merging) || s.Reverting != "" && !ValidID(s.Reverting) || s.Copying != "" && !ValidID(s.Copying) {
 		return errors.New("bad merge, revert or cherry-pick head")
+	}
+	if s.Rearranging != "" && !ValidRefName(s.Rearranging) || s.Placing != "" && (s.Rearranging == "" || !ValidID(s.Placing)) {
+		return errors.New("bad rebase state")
 	}
 	if s.Ahead < 0 || s.Behind < 0 || (s.Upstream == "" && (s.Ahead != 0 || s.Behind != 0)) {
 		return errors.New("bad ahead/behind")

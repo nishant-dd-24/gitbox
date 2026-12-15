@@ -110,6 +110,8 @@ func Run(dir, remote string, in io.Reader) *Result {
 		r.Moved, oerr = g.reset(req.Rev, req.Mode)
 	case OpAmend:
 		r.Moved, oerr = g.amend(req.Message, req.Paths, req.Identity)
+	case OpRebase:
+		r.Combined, oerr = g.rebase(req.Rev, req.Steps, req.Identity)
 	}
 	if oerr != nil {
 		return &Result{Version: Version, Error: oerr}
@@ -136,6 +138,7 @@ func fail(kind, detail string) *Result {
 
 type gitRunner struct {
 	bin, dir string
+	env      []string // more environment for the next commands
 }
 
 func open(dir string) (*gitRunner, *Result) {
@@ -182,6 +185,7 @@ func (g *gitRunner) runAll(max int, args ...string) ([]byte, bool, *Error) {
 	c.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_PAGER=cat",
 		// A path is a name, never pathspec magic such as ":(glob)" or ":!".
 		"GIT_LITERAL_PATHSPECS=1", "GIT_EDITOR=true")
+	c.Env = append(c.Env, g.env...)
 	var out bytes.Buffer
 	var errb strings.Builder
 	lim := &limited{w: &out, n: max}
@@ -246,6 +250,12 @@ func (g *gitRunner) status() (*Status, *Error) {
 	}
 	if s.Copying, err = g.revID("CHERRY_PICK_HEAD"); err != nil {
 		return nil, err
+	}
+	if on, branch := g.rebasing(); on && ValidRefName(branch) {
+		s.Rearranging = branch
+		if s.Placing, err = g.revID("REBASE_HEAD"); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -944,8 +954,29 @@ func noIdentity(d string) bool {
 		strings.Contains(d, "empty ident") || strings.Contains(d, "auto-detection is disabled")
 }
 
-// ongoing says what is in progress: "merge", "revert" or "".
+// rebasing says whether a rebase is in progress, and the branch it is
+// rearranging ("" when that is not a branch).
+func (g *gitRunner) rebasing() (bool, string) {
+	for _, d := range []string{"rebase-merge", "rebase-apply"} {
+		dir := filepath.Join(g.dir, ".git", d)
+		if fi, err := os.Lstat(dir); err == nil && fi.IsDir() {
+			b, _ := os.ReadFile(filepath.Join(dir, "head-name"))
+			name, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "refs/heads/")
+			if !ok {
+				name = ""
+			}
+			return true, name
+		}
+	}
+	return false, ""
+}
+
+// ongoing says what is in progress: "merge", "revert", "cherry-pick",
+// "rebase" or "".
 func (g *gitRunner) ongoing() (string, *Error) {
+	if on, _ := g.rebasing(); on {
+		return "rebase", nil
+	}
 	for _, k := range []struct{ ref, kind string }{{"MERGE_HEAD", "merge"}, {"REVERT_HEAD", "revert"}, {"CHERRY_PICK_HEAD", "cherry-pick"}} {
 		id, err := g.revID(k.ref)
 		if err != nil {
@@ -972,6 +1003,8 @@ func (g *gitRunner) idle() *Error {
 		return &Error{Kind: ErrConflict, Detail: "an undo (revert) is already in progress"}
 	case "cherry-pick":
 		return &Error{Kind: ErrConflict, Detail: "copying a checkpoint (cherry-pick) is already in progress"}
+	case "rebase":
+		return &Error{Kind: ErrConflict, Detail: "rearranging checkpoints (rebase) is already in progress"}
 	}
 	return nil
 }
@@ -1203,10 +1236,16 @@ func (g *gitRunner) finish(id *Identity) (*Saved, *Error) {
 		return nil, &Error{Kind: ErrConflict}
 	}
 	args := append(g.identity(id), "commit", "--quiet", "--no-edit")
-	if k == "revert" || k == "cherry-pick" {
+	if k == "revert" || k == "cherry-pick" || k == "rebase" {
 		args = append(g.identity(id), k, "--continue")
 	}
 	if _, err := g.run(MaxDetailBytes, args...); err != nil {
+		if k == "rebase" {
+			if c, cerr := g.conflicts(); cerr == nil && len(c) > 0 {
+				// The next checkpoint conflicts too: settle it the same way.
+				return nil, &Error{Kind: ErrConflict, Detail: "the next checkpoint conflicts too"}
+			}
+		}
 		if noIdentity(err.Detail) {
 			return nil, &Error{Kind: ErrNoIdentity, Detail: err.Detail}
 		}
@@ -1441,3 +1480,106 @@ func (g *gitRunner) head() (*Saved, *Error) {
 	}
 	return s, nil
 }
+
+// rebase rearranges the commits after base on the current branch as
+// steps say: steps must name each of them exactly once, base must be on
+// the branch, and none may be a merge. The commit the branch was at is
+// first kept at RewrittenRef. When a commit conflicts it stops, with the
+// conflicts listed; the rest is then finished or aborted.
+func (g *gitRunner) rebase(base string, steps []Step, id *Identity) (*Combined, *Error) {
+	if err := g.idle(); err != nil {
+		return nil, err
+	}
+	if c, err := g.conflicts(); err != nil {
+		return nil, err
+	} else if len(c) > 0 {
+		return nil, &Error{Kind: ErrConflict}
+	}
+	c, target, err := g.onBranch(base)
+	if err != nil {
+		return nil, err
+	}
+	if !g.ancestor(target, c.Old) || target == c.Old {
+		return nil, &Error{Kind: ErrBadRequest, Detail: "the base is not an earlier commit of this branch"}
+	}
+	out, err := g.run(MaxResultBytes/4, "rev-list", "--reverse", "--parents", target+".."+c.Old)
+	if err != nil {
+		return nil, err
+	}
+	var order []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			return nil, &Error{Kind: ErrIsMerge, Detail: "a combination (merge) is among these commits"}
+		}
+		order = append(order, f[0])
+	}
+	if len(order) != len(steps) {
+		return nil, &Error{Kind: ErrBadRequest, Detail: "the steps must name every commit after the base, once"}
+	}
+	have := map[string]bool{}
+	for _, id := range order {
+		have[id] = true
+	}
+	same := true
+	var todo strings.Builder
+	for i, st := range steps {
+		if !have[st.ID] {
+			return nil, &Error{Kind: ErrBadRequest, Detail: "the steps must name every commit after the base, once"}
+		}
+		same = same && st.Action == StepPick && st.ID == order[i]
+		fmt.Fprintf(&todo, "%s %s\n", st.Action, st.ID)
+	}
+	if same {
+		return nil, &Error{Kind: ErrNothingToSave, Detail: "nothing changes"}
+	}
+	file := filepath.Join(g.dir, ".git", "gitbox-rebase-todo")
+	if e := os.WriteFile(file, []byte(todo.String()), 0o600); e != nil {
+		return nil, &Error{Kind: ErrGitFailed, Detail: cut(e.Error())}
+	}
+	defer os.Remove(file)
+	if _, err := g.run(MaxDetailBytes, "update-ref", RewrittenRef(c.Branch, c.Old), c.Old); err != nil {
+		return nil, err
+	}
+	g.env = []string{"GIT_SEQUENCE_EDITOR=cp " + shellQuote(file)}
+	args := append(g.identity(id), "-c", "submodule.recurse=false", "-c", "rebase.updateRefs=false", "-c", "rebase.autoSquash=false",
+		"-c", "rebase.autoStash=false", "-c", "rebase.missingCommitsCheck=error", "-c", "rebase.abbreviateCommands=false",
+		"rebase", "--interactive", "--empty=drop", "--no-rebase-merges", target)
+	_, _, rerr := g.runAll(MaxDetailBytes, args...)
+	g.env = nil
+	if rerr != nil {
+		conflicts, err := g.conflicts()
+		if err != nil {
+			return nil, err
+		}
+		if len(conflicts) > MaxFiles {
+			return nil, &Error{Kind: ErrTooLarge}
+		}
+		if len(conflicts) > 0 {
+			c.Conflicts = conflicts
+			return c, nil
+		}
+		// Stopped for any other reason: leave nothing half done.
+		if on, _ := g.rebasing(); on {
+			_, _ = g.run(MaxDetailBytes, "rebase", "--abort")
+		}
+		switch {
+		case strings.Contains(rerr.Detail, "would be overwritten") || strings.Contains(rerr.Detail, "unstaged changes") ||
+			strings.Contains(rerr.Detail, "uncommitted changes"):
+			return nil, &Error{Kind: ErrLocalChanges, Detail: rerr.Detail}
+		case noIdentity(rerr.Detail):
+			return nil, &Error{Kind: ErrNoIdentity, Detail: rerr.Detail}
+		}
+		return nil, rerr
+	}
+	if c.New, err = g.revID("HEAD"); err != nil {
+		return nil, err
+	}
+	if c.New == c.Old {
+		return nil, &Error{Kind: ErrNothingToSave, Detail: "nothing changes"}
+	}
+	return c, nil
+}
+
+// shellQuote quotes s for sh, which runs GIT_SEQUENCE_EDITOR.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

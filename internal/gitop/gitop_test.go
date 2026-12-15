@@ -1167,7 +1167,7 @@ func TestParseResultWrongKind(t *testing.T) {
 		`"conflict":{"path":"a","has_base":false,"has_ours":false,"has_theirs":false,"binary":false,"truncated":false}`,
 	}
 	for _, op := range []string{OpStatus, OpLog, OpBranches, OpDiff, OpCommit, OpFetch, OpPush, OpPull, OpSwitch,
-		OpDeleteBranch, OpMerge, OpConflict, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset, OpAmend, OpCopy} {
+		OpDeleteBranch, OpMerge, OpConflict, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset, OpAmend, OpCopy, OpRebase} {
 		req := &Request{Version: Version, Op: op, Limit: 1, Branch: "main", Paths: []string{"a"}}
 		for _, b := range bodies {
 			func() {
@@ -1265,5 +1265,146 @@ func TestCopy(t *testing.T) {
 	git(t, dir, "checkout", "-q", "main")
 	if _, err := do(t, dir, Request{Op: OpCopy, Rev: merge, Identity: id}); !isKind(err, ErrIsMerge) {
 		t.Fatalf("copy a merge: %v", err)
+	}
+}
+
+func TestRebase(t *testing.T) {
+	dir, _ := repo(t)
+	id := &Identity{Name: "Ada", Email: "ada@example.com"}
+	base := git(t, dir, "rev-parse", "HEAD")
+	commit := func(name, body, msg string) string {
+		write(t, dir, name, body)
+		git(t, dir, "add", name)
+		git(t, dir, "commit", "-q", "--author=Grace <grace@example.com>", "-m", msg)
+		return git(t, dir, "rev-parse", "HEAD")
+	}
+	c1 := commit("b.txt", "1\n", "Add b")
+	c2 := commit("c.txt", "c\n", "Add c")
+	c3 := commit("d.txt", "d\n", "Add d")
+	subjects := func() string { return strings.ReplaceAll(git(t, dir, "log", "--format=%s", base+"..HEAD"), "\n", ",") }
+
+	// Same order: nothing changes. A missing or foreign commit is refused.
+	same := []Step{{StepPick, c1}, {StepPick, c2}, {StepPick, c3}}
+	if _, err := do(t, dir, Request{Op: OpRebase, Rev: base, Steps: same, Identity: id}); !isKind(err, ErrNothingToSave) {
+		t.Fatalf("same order: %v", err)
+	}
+	if _, err := do(t, dir, Request{Op: OpRebase, Rev: base, Steps: same[:2], Identity: id}); !isKind(err, ErrBadRequest) {
+		t.Fatalf("a commit left out: %v", err)
+	}
+	if _, err := do(t, dir, Request{Op: OpRebase, Rev: c1, Steps: same, Identity: id}); !isKind(err, ErrBadRequest) {
+		t.Fatalf("a commit before the base: %v", err)
+	}
+	if _, err := do(t, dir, Request{Op: OpRebase, Rev: c3, Steps: same[:1], Identity: id}); !isKind(err, ErrBadRequest) {
+		t.Fatalf("the base is HEAD: %v", err)
+	}
+
+	// Reorder, drop one, fold one in.
+	r, err := do(t, dir, Request{Op: OpRebase, Rev: base, Steps: []Step{{StepPick, c3}, {StepFixup, c1}, {StepDrop, c2}}, Identity: id})
+	if err != nil || r.Combined.Old != c3 || r.Combined.New == "" || r.Combined.Branch != "main" {
+		t.Fatalf("rebase: %+v %v", r, err)
+	}
+	if got := subjects(); got != "Add d" {
+		t.Fatalf("after rebase: %q", got)
+	}
+	if got := git(t, dir, "log", "-1", "--format=%an"); got != "Grace" {
+		t.Fatalf("author: %q", got)
+	}
+	if git(t, dir, "rev-parse", RewrittenRef("main", c3)) != c3 {
+		t.Fatal("the old commit was not kept")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "c.txt")); !os.IsNotExist(err) {
+		t.Fatalf("dropped commit's file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "gitbox-rebase-todo")); !os.IsNotExist(err) {
+		t.Fatal("the todo file was left behind")
+	}
+
+	// Squash keeps both messages, without Git's comments.
+	git(t, dir, "reset", "-q", "--hard", c3)
+	if _, err := do(t, dir, Request{Op: OpRebase, Rev: base, Steps: []Step{{StepPick, c1}, {StepSquash, c2}, {StepPick, c3}}, Identity: id}); err != nil {
+		t.Fatal(err)
+	}
+	if msg := git(t, dir, "log", "-1", "--format=%B", "HEAD~1"); !strings.Contains(msg, "Add b") || !strings.Contains(msg, "Add c") || strings.Contains(msg, "#") {
+		t.Fatalf("squashed message: %q", msg)
+	}
+
+	// A conflict stops it; the state says what is being placed.
+	git(t, dir, "reset", "-q", "--hard", c3)
+	c4 := commit("b.txt", "4\n", "Change b")
+	r, err = do(t, dir, Request{Op: OpRebase, Rev: base, Steps: []Step{{StepPick, c4}, {StepPick, c1}, {StepPick, c2}, {StepPick, c3}}, Identity: id})
+	if err != nil || r.Combined.New != "" || len(r.Combined.Conflicts) != 1 {
+		t.Fatalf("rebase with a conflict: %+v %v", r, err)
+	}
+	st, err := do(t, dir, Request{Op: OpStatus})
+	if err != nil || st.Status.Rearranging != "main" || st.Status.Placing != c4 || st.Status.Branch != "" {
+		t.Fatalf("status mid-rebase: %+v %v", st.Status, err)
+	}
+	if _, err := do(t, dir, Request{Op: OpMerge, Rev: base, Identity: id}); !isKind(err, ErrConflict) {
+		t.Fatalf("merge mid-rebase: %v", err)
+	}
+	if _, err := do(t, dir, Request{Op: OpAbort}); err != nil {
+		t.Fatal(err)
+	}
+	if git(t, dir, "rev-parse", "HEAD") != c4 || git(t, dir, "symbolic-ref", "--short", "HEAD") != "main" {
+		t.Fatal("abort did not go back")
+	}
+
+	// Settle each conflict and finish; the next one conflicts too.
+	if _, err := do(t, dir, Request{Op: OpRebase, Rev: base, Steps: []Step{{StepPick, c4}, {StepPick, c1}, {StepPick, c2}, {StepPick, c3}}, Identity: id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := do(t, dir, Request{Op: OpResolve, Paths: []string{"b.txt"}, Take: TakeTheirs}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := do(t, dir, Request{Op: OpFinish, Identity: id}); !isKind(err, ErrConflict) {
+		t.Fatalf("finish into the next conflict: %v", err)
+	}
+	if st, _ := do(t, dir, Request{Op: OpStatus}); st.Status.Placing != c1 {
+		t.Fatalf("placing: %+v", st.Status)
+	}
+	if _, err := do(t, dir, Request{Op: OpResolve, Paths: []string{"b.txt"}, Take: TakeOurs}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := do(t, dir, Request{Op: OpFinish, Identity: id})
+	if err != nil || s.Commit.Branch != "main" {
+		t.Fatalf("finish: %+v %v", s, err)
+	}
+	if got := subjects(); got != "Add d,Add c,Change b" {
+		t.Fatalf("after settling: %q", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "b.txt")); string(b) != "4\n" {
+		t.Fatalf("b.txt: %q", b)
+	}
+
+	// A merge among the commits is refused.
+	git(t, dir, "checkout", "-q", "-b", "side", base)
+	commit("e.txt", "e\n", "Add e")
+	git(t, dir, "checkout", "-q", "main")
+	git(t, dir, "merge", "-q", "--no-ff", "-m", "Merge side", "side")
+	if _, err := do(t, dir, Request{Op: OpRebase, Rev: base, Steps: []Step{{StepPick, c1}}, Identity: id}); !isKind(err, ErrIsMerge) {
+		t.Fatalf("merge in range: %v", err)
+	}
+}
+
+func TestRebaseSteps(t *testing.T) {
+	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	for _, steps := range [][]Step{
+		nil,
+		{{StepSquash, a}},
+		{{StepDrop, a}, {StepFixup, b}},
+		{{StepPick, a}, {StepPick, a}},
+		{{"edit", a}},
+		{{StepPick, "abc"}},
+	} {
+		r := Request{Version: Version, Op: OpRebase, Rev: "main", Steps: steps}
+		if r.Check() == nil {
+			t.Errorf("accepted %v", steps)
+		}
+	}
+	if r := (Request{Version: Version, Op: OpRevert, Rev: "main", Steps: []Step{{StepPick, a}}}); r.Check() == nil {
+		t.Error("steps accepted for revert")
+	}
+	if r := (Request{Version: Version, Op: OpRebase, Rev: "main", Steps: []Step{{StepDrop, a}, {StepPick, b}, {StepSquash, a}}}); r.Check() == nil {
+		t.Error("a repeated commit accepted")
 	}
 }
