@@ -180,8 +180,8 @@ The design brief is Nishant's `docs/ui/DESIGN.md`. Every UI task follows it and 
 |----|------|--------|
 | 15.0 | TUI token module mapping `docs/ui/DESIGN.md` tokens to colour roles (256/16-colour and `NO_COLOR` fallbacks), before any UI code (D-066) | done |
 | 15.1 | Bubbletea app skeleton (screens, lists, prompts, resize), started by `gitbox ui`; dependencies recorded in D-065 | done (screens are filled in by 15.2–15.5) |
-| 15.2 | Preflight and device-auth gates; workbench: file changes and diff viewer | todo |
-| 15.3 | Checkpoint, upload, get latest, branches, activity | todo |
+| 15.2 | Preflight and device-auth gates; workbench: file changes and diff viewer | done (preflight gate and diff viewer; the sign-in gate moves to 15.3, where upload and get latest first need it) |
+| 15.3 | Checkpoint, upload, get latest, branches, activity; the device sign-in gate | todo |
 | 15.4 | Recovery notices and actions; destructive-operation confirmations | todo |
 | 15.5 | Inspector, session teardown ledger, diagnostics (expert) | todo |
 | 15.6 | UI rules verification: pty captures at 80×24/120×40/200×60, bans audit, token grep, extreme content | todo |
