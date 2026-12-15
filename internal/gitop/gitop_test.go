@@ -1408,3 +1408,123 @@ func TestRebaseSteps(t *testing.T) {
 		t.Error("a repeated commit accepted")
 	}
 }
+
+func TestKeptCommits(t *testing.T) {
+	dir, _ := repo(t)
+	if r, err := do(t, dir, Request{Op: OpKept}); err != nil || len(r.Kept.Commits) != 0 || r.Kept.More {
+		t.Fatalf("none kept: %+v %v", r, err)
+	}
+	head := git(t, dir, "rev-parse", "HEAD")
+	first := git(t, dir, "rev-parse", "HEAD~1")
+	// A reset keeps the commit it leaves; deleting a branch keeps its tip.
+	if _, err := do(t, dir, Request{Op: OpReset, Rev: first, Mode: ResetMixed}); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "checkout", "-q", "-b", "idea")
+	write(t, dir, "idea.txt", "x\n")
+	git(t, dir, "add", "idea.txt")
+	git(t, dir, "-c", "core.quotepath=off", "commit", "-q", "-m", "idea")
+	idea := git(t, dir, "rev-parse", "HEAD")
+	git(t, dir, "checkout", "-q", "main")
+	if _, err := do(t, dir, Request{Op: OpDeleteBranch, Branch: "idea", Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	// Refs Gitbox would not make, or not at a commit, are left out.
+	git(t, dir, "update-ref", "refs/gitbox/reset/main/notanid", first)
+	git(t, dir, "update-ref", "refs/gitbox/other/main/"+first, first)
+	r, err := do(t, dir, Request{Op: OpKept})
+	if err != nil || len(r.Kept.Commits) != 2 {
+		t.Fatalf("kept: %+v %v", r, err)
+	}
+	byRef := map[string]KeptCommit{}
+	for _, c := range r.Kept.Commits {
+		byRef[c.Ref] = c
+	}
+	reset, deleted := byRef[ResetRef("main", head)], byRef[KeptRef("idea", idea)]
+	// "second" was never uploaded, so only the kept ref holds it.
+	if reset.ID != head || !strings.HasPrefix(reset.Subject, "second") || reset.Time != 1700000000 || reset.Only != 1 {
+		t.Errorf("reset: %+v", reset)
+	}
+	if deleted.ID != idea || deleted.Subject != "idea" || deleted.Only != 1 {
+		t.Errorf("deleted: %+v", deleted)
+	}
+	for _, c := range r.Kept.Commits {
+		if k, _, _, ok := ParseKeptRef(c.Ref); !ok || (k != KeptReset && k != KeptDeleted) {
+			t.Errorf("listed %s", c.Ref)
+		}
+	}
+
+	// Forgetting needs each ref still at its commit, and checks all first.
+	git(t, dir, "update-ref", ResetRef("main", head), first)
+	stale := []KeptCommit{{Ref: KeptRef("idea", idea), ID: idea}, {Ref: ResetRef("main", head), ID: head}}
+	if _, err := do(t, dir, Request{Op: OpForgetKept, Forget: stale}); !isKind(err, ErrBadRevision) {
+		t.Fatalf("stale: %v", err)
+	}
+	git(t, dir, "update-ref", ResetRef("main", head), head)
+	if git(t, dir, "for-each-ref", "--count=1", "refs/gitbox/deleted/") == "" {
+		t.Fatal("a refused forget deleted something")
+	}
+	forget := []KeptCommit{{Ref: KeptRef("idea", idea), ID: idea}}
+	r, err = do(t, dir, Request{Op: OpForgetKept, Forget: forget})
+	if err != nil || len(r.Kept.Commits) != 1 || r.Kept.Commits[0].Ref != forget[0].Ref {
+		t.Fatalf("forget: %+v %v", r, err)
+	}
+	if git(t, dir, "for-each-ref", "refs/gitbox/deleted/") != "" || git(t, dir, "for-each-ref", "--format=%(refname)", "refs/gitbox/reset/main/"+head) == "" {
+		t.Fatal("forgot the wrong refs")
+	}
+	if _, err := do(t, dir, Request{Op: OpForgetKept, Forget: forget}); !isKind(err, ErrBadRevision) {
+		t.Fatalf("forgotten twice: %v", err)
+	}
+	// Branches and other refs are untouched.
+	if git(t, dir, "rev-parse", "refs/gitbox/other/main/"+first) != first || git(t, dir, "rev-parse", "main") != first {
+		t.Fatal("other refs changed")
+	}
+}
+
+func TestKeptRequests(t *testing.T) {
+	id := strings.Repeat("a", 40)
+	good := KeptCommit{Ref: ResetRef("main", id), ID: id}
+	for _, req := range []Request{
+		{Op: OpKept, Rev: "HEAD"},
+		{Op: OpForgetKept},
+		{Op: OpForgetKept, Forget: []KeptCommit{good, good}},
+		{Op: OpForgetKept, Forget: []KeptCommit{{Ref: "refs/heads/main", ID: id}}},
+		{Op: OpForgetKept, Forget: []KeptCommit{{Ref: "refs/gitbox/other/main/" + id, ID: id}}},
+		{Op: OpForgetKept, Forget: []KeptCommit{{Ref: ResetRef("main", id), ID: strings.Repeat("b", 40)}}},
+		{Op: OpForgetKept, Forget: []KeptCommit{{Ref: ResetRef("-x", id), ID: id}}},
+		{Op: OpForgetKept, Forget: []KeptCommit{{Ref: good.Ref, ID: id, Subject: "x"}}},
+		{Op: OpForgetKept, Forget: []KeptCommit{good}, Branch: "main"},
+		{Op: OpStatus, Forget: []KeptCommit{good}},
+	} {
+		req.Version = Version
+		if err := req.Check(); err == nil {
+			t.Errorf("accepted %+v", req)
+		}
+	}
+	ok := Request{Version: Version, Op: OpForgetKept, Forget: []KeptCommit{good, {Ref: RewrittenRef("feature/x", id), ID: id}}}
+	if err := ok.Check(); err != nil || !Writes(OpForgetKept) || Writes(OpKept) {
+		t.Fatal(err)
+	}
+	// The answer to forget-kept must be exactly what was asked.
+	for _, answer := range []string{
+		`{"version":1,"kept":{"commits":[]}}`,
+		`{"version":1,"kept":{"commits":[{"ref":"` + good.Ref + `","id":"` + id + `"}]}}`,
+		`{"version":1,"kept":{"commits":[{"ref":"` + good.Ref + `","id":"` + id + `"},{"ref":"` + KeptRef("x", id) + `","id":"` + id + `"}]}}`,
+	} {
+		if _, err := ParseResult(&ok, []byte(strings.Replace(answer, `"version":1`, `"version":`+strconv.Itoa(Version), 1))); err == nil {
+			t.Errorf("accepted %s", answer)
+		}
+	}
+	list := Request{Version: Version, Op: OpKept}
+	for _, answer := range []string{
+		`{"kept":{"commits":[{"ref":"refs/heads/main","id":"` + id + `"}]}}`,
+		`{"kept":{"commits":[{"ref":"` + good.Ref + `","id":"x"}]}}`,
+		`{"kept":{"commits":[{"ref":"` + good.Ref + `","id":"` + id + `","only":-1}]}}`,
+		`{"kept":{"commits":[{"ref":"` + good.Ref + `","id":"` + id + `"},{"ref":"` + good.Ref + `","id":"` + id + `"}]}}`,
+	} {
+		b := strings.Replace(answer, `{"kept"`, `{"version":`+strconv.Itoa(Version)+`,"kept"`, 1)
+		if _, err := ParseResult(&list, []byte(b)); err == nil {
+			t.Errorf("accepted %s", b)
+		}
+	}
+}

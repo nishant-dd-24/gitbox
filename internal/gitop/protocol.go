@@ -68,6 +68,12 @@ const (
 	// OpRebase rearranges the commits of the current branch after Rev:
 	// in a new order, some dropped, some folded into the one before.
 	OpRebase = "rebase"
+
+	// OpKept lists the commits Gitbox kept under refs/gitbox/ when a
+	// branch was reset, deleted, rewritten or replaced on GitHub;
+	// OpForgetKept stops keeping the ones named (D-064).
+	OpKept       = "kept"
+	OpForgetKept = "forget-kept"
 )
 
 // Steps of a rearrangement (git rebase --interactive), one per commit.
@@ -130,6 +136,55 @@ const MaxVersionBytes = 1 << 20
 // branch never loses work (D-055).
 func KeptRef(branch, id string) string { return "refs/gitbox/deleted/" + branch + "/" + id }
 
+// The kinds of kept commit, by the part of refs/gitbox/ they are under.
+const (
+	KeptReset     = "reset"
+	KeptDeleted   = "deleted"
+	KeptRewritten = "rewritten"
+	KeptReplaced  = "replaced"
+)
+
+// KeptKinds are where Gitbox keeps commits, in the order listed.
+var KeptKinds = []string{KeptReset, KeptDeleted, KeptRewritten, KeptReplaced}
+
+// MaxKept bounds how many kept commits are listed or forgotten at once.
+const MaxKept = 500
+
+// ParseKeptRef splits a kept commit's ref into its kind, the branch it
+// came from and the commit id, and says whether it is one Gitbox makes.
+func ParseKeptRef(ref string) (kind, branch, id string, ok bool) {
+	for _, k := range KeptKinds {
+		rest, found := strings.CutPrefix(ref, "refs/gitbox/"+k+"/")
+		if !found {
+			continue
+		}
+		i := strings.LastIndexByte(rest, '/')
+		if i < 0 || !ValidRefName(rest[:i]) || !ValidID(rest[i+1:]) || len(ref) > MaxTextBytes {
+			return "", "", "", false
+		}
+		return k, rest[:i], rest[i+1:], true
+	}
+	return "", "", "", false
+}
+
+// KeptCommit is one kept commit.
+type KeptCommit struct {
+	Ref string `json:"ref"` // refs/gitbox/KIND/BRANCH/ID
+	ID  string `json:"id"`  // what the ref points at
+	// Listing only: the commit's date (Unix seconds), its subject, and how
+	// many commits only it still holds: none is on a branch or GitHub's
+	// copy as last fetched.
+	Time    int64  `json:"time,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	Only    int    `json:"only,omitempty"`
+}
+
+// Kept lists kept commits, newest first; More says some were left out.
+type Kept struct {
+	Commits []KeptCommit `json:"commits"`
+	More    bool         `json:"more,omitempty"`
+}
+
 var remoteRE = regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]{1,5}/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\.git$`)
 
 // RemoteOK says whether u is a session broker's repository URL, the only
@@ -149,7 +204,7 @@ func validMessage(m string) bool {
 // Writes says whether op changes the workspace or the repository.
 func Writes(op string) bool {
 	switch op {
-	case OpCommit, OpSwitch, OpDeleteBranch, OpMerge, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset, OpAmend, OpCopy, OpRebase:
+	case OpCommit, OpSwitch, OpDeleteBranch, OpMerge, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset, OpAmend, OpCopy, OpRebase, OpForgetKept:
 		return true
 	}
 	return Network(op)
@@ -192,6 +247,9 @@ type Request struct {
 	// Rebase: every commit after Rev on the current branch, each once,
 	// in the order wanted (oldest first).
 	Steps []Step `json:"steps,omitempty"`
+	// Forget-kept: the kept commits to stop keeping, each by its ref and
+	// the commit it must still point at.
+	Forget []KeptCommit `json:"forget,omitempty"`
 }
 
 // Identity is who a commit is recorded as.
@@ -265,6 +323,7 @@ type Result struct {
 	Moved    *Moved    `json:"moved,omitempty"`
 	Combined *Combined `json:"combined,omitempty"`
 	Conflict *Conflict `json:"conflict,omitempty"`
+	Kept     *Kept     `json:"kept,omitempty"`
 }
 
 // Combined is the outcome of a merge: New is the new commit, or "" when
@@ -479,6 +538,9 @@ func (r *Request) Check() error {
 	if len(r.Steps) > 0 && r.Op != OpRebase {
 		return errors.New("steps are for rebase")
 	}
+	if len(r.Forget) > 0 && r.Op != OpForgetKept {
+		return errors.New("forget is for forget-kept")
+	}
 	if r.Lease != "" && (r.Op != OpPush || !ValidID(r.Lease)) {
 		return errors.New("a lease is a commit id, for push")
 	}
@@ -551,7 +613,22 @@ func (r *Request) Check() error {
 		if !ValidRefName(r.Branch) || r.Rev != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" || r.Identity != nil {
 			return fmt.Errorf("%s takes a branch", r.Op)
 		}
-	case OpStatus, OpBranches, OpFetch:
+	case OpForgetKept:
+		if r.Rev != "" || r.Branch != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" || r.Identity != nil {
+			return errors.New("forget-kept takes only the kept commits")
+		}
+		if len(r.Forget) == 0 || len(r.Forget) > MaxKept {
+			return fmt.Errorf("forget-kept takes 1 to %d kept commits", MaxKept)
+		}
+		seen := map[string]bool{}
+		for _, k := range r.Forget {
+			_, _, id, ok := ParseKeptRef(k.Ref)
+			if !ok || k.ID != id || seen[k.Ref] || k.Time != 0 || k.Subject != "" || k.Only != 0 {
+				return errors.New("forget-kept names each kept commit once, by its ref and id")
+			}
+			seen[k.Ref] = true
+		}
+	case OpStatus, OpBranches, OpFetch, OpKept:
 		if r.Rev != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" || r.Identity != nil {
 			return fmt.Errorf("%s takes no arguments", r.Op)
 		}
@@ -692,7 +769,7 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		return nil, bad("protocol version %d", r.Version)
 	}
 	set := 0
-	for _, p := range []bool{r.Status != nil, r.Log != nil, r.Branches != nil, r.Diff != nil, r.Commit != nil, r.Moved != nil, r.Combined != nil, r.Conflict != nil} {
+	for _, p := range []bool{r.Status != nil, r.Log != nil, r.Branches != nil, r.Diff != nil, r.Commit != nil, r.Moved != nil, r.Combined != nil, r.Conflict != nil, r.Kept != nil} {
 		if p {
 			set++
 		}
@@ -768,6 +845,10 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 				err = errors.New("bad conflicted path")
 			}
 		}
+	case OpKept:
+		err = checkKept(r.Kept, nil)
+	case OpForgetKept:
+		err = checkKept(r.Kept, req.Forget)
 	case OpConflict:
 		c := r.Conflict
 		if c == nil || c.Path != req.Paths[0] || len(c.Base) > MaxVersionBytes || len(c.Ours) > MaxVersionBytes || len(c.Theirs) > MaxVersionBytes ||
@@ -781,6 +862,29 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		return nil, bad("%v", err)
 	}
 	return &r, nil
+}
+
+// checkKept checks a list of kept commits; for forget-kept, it must be
+// exactly the ones asked for, in order.
+func checkKept(k *Kept, asked []KeptCommit) error {
+	if k == nil || len(k.Commits) > MaxKept {
+		return errors.New("bad kept list")
+	}
+	if asked != nil && (k.More || len(k.Commits) != len(asked)) {
+		return errors.New("forgot other kept commits than asked")
+	}
+	seen := map[string]bool{}
+	for i, c := range k.Commits {
+		if _, _, _, ok := ParseKeptRef(c.Ref); !ok || !ValidID(c.ID) || seen[c.Ref] || c.Time < 0 || c.Only < 0 ||
+			len(c.Subject) > MaxTextBytes || !utf8.ValidString(c.Subject) {
+			return errors.New("bad kept commit")
+		}
+		seen[c.Ref] = true
+		if asked != nil && (c.Ref != asked[i].Ref || c.ID != asked[i].ID) {
+			return errors.New("forgot other kept commits than asked")
+		}
+	}
+	return nil
 }
 
 func checkCode(c string) bool { return len(c) == 1 && strings.Contains(codes, c) }

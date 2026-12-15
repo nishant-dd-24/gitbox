@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -112,6 +113,10 @@ func Run(dir, remote string, in io.Reader) *Result {
 		r.Moved, oerr = g.amend(req.Message, req.Paths, req.Identity)
 	case OpRebase:
 		r.Combined, oerr = g.rebase(req.Rev, req.Steps, req.Identity)
+	case OpKept:
+		r.Kept, oerr = g.kept()
+	case OpForgetKept:
+		r.Kept, oerr = g.forgetKept(req.Forget)
 	}
 	if oerr != nil {
 		return &Result{Version: Version, Error: oerr}
@@ -1583,3 +1588,91 @@ func (g *gitRunner) rebase(base string, steps []Step, id *Identity) (*Combined, 
 
 // shellQuote quotes s for sh, which runs GIT_SEQUENCE_EDITOR.
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// kept lists the commits Gitbox kept, newest first (D-064). A ref under
+// refs/gitbox/ that Gitbox would not have made, or that does not point
+// at a commit, is left out.
+func (g *gitRunner) kept() (*Kept, *Error) {
+	args := []string{"for-each-ref", "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(committerdate:unix)%00%(contents:subject)"}
+	for _, k := range KeptKinds {
+		args = append(args, "refs/gitbox/"+k+"/")
+	}
+	out, cutShort, err := g.runAll(MaxResultBytes/2, args...)
+	if err != nil {
+		return nil, err
+	}
+	k := &Kept{Commits: []KeptCommit{}, More: cutShort}
+	if cutShort {
+		// The last line may be cut part-way.
+		if i := strings.LastIndexByte(string(out), '\n'); i >= 0 {
+			out = out[:i+1]
+		}
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
+		f := strings.SplitN(line, "\x00", 5)
+		if len(f) != 5 || f[2] != "commit" {
+			continue
+		}
+		if _, _, _, ok := ParseKeptRef(f[0]); !ok || !ValidID(f[1]) {
+			continue
+		}
+		t, perr := strconv.ParseInt(f[3], 10, 64)
+		if perr != nil || t < 0 {
+			t = 0
+		}
+		if len(k.Commits) == MaxKept {
+			k.More = true
+			break
+		}
+		k.Commits = append(k.Commits, KeptCommit{Ref: f[0], ID: f[1], Time: t, Subject: cutText(f[4])})
+	}
+	sort.SliceStable(k.Commits, func(i, j int) bool { return k.Commits[i].Time > k.Commits[j].Time })
+	for i := range k.Commits {
+		c := &k.Commits[i]
+		out, err := g.run(4096, "rev-list", "--count", c.ID, "--not", "--branches", "--remotes")
+		if err != nil {
+			return nil, err
+		}
+		n, perr := strconv.Atoi(strings.TrimSpace(string(out)))
+		if perr != nil || n < 0 {
+			return nil, &Error{Kind: ErrGitFailed, Detail: "unexpected git rev-list output"}
+		}
+		c.Only = n
+	}
+	return k, nil
+}
+
+// cutText keeps s within MaxTextBytes, on a UTF-8 boundary.
+func cutText(s string) string {
+	if len(s) <= MaxTextBytes {
+		return s
+	}
+	s = s[:MaxTextBytes]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+// forgetKept deletes the refs of the kept commits named, each only while
+// it still points at the commit named. All are checked before any is
+// deleted.
+func (g *gitRunner) forgetKept(list []KeptCommit) (*Kept, *Error) {
+	for _, c := range list {
+		id, err := g.revID(c.Ref)
+		if err != nil {
+			return nil, err
+		}
+		if id != c.ID {
+			return nil, &Error{Kind: ErrBadRevision, Detail: "a kept commit changed or is gone: " + c.Ref}
+		}
+	}
+	done := &Kept{Commits: []KeptCommit{}}
+	for _, c := range list {
+		if _, err := g.run(4096, "update-ref", "-d", c.Ref, c.ID); err != nil {
+			return nil, err
+		}
+		done.Commits = append(done.Commits, KeptCommit{Ref: c.Ref, ID: c.ID})
+	}
+	return done, nil
+}
