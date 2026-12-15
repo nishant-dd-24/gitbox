@@ -1230,6 +1230,21 @@ func TestCopy(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "main's a\n" {
 		t.Fatalf("abort left %q", b)
 	}
+	// Settled with this branch's version, nothing changes: it ends,
+	// recording nothing.
+	if _, err := do(t, dir, Request{Op: OpCopy, Rev: clash, Identity: id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := do(t, dir, Request{Op: OpResolve, Paths: []string{"a.txt"}, Take: TakeOurs}); err != nil {
+		t.Fatal(err)
+	}
+	before := git(t, dir, "rev-parse", "HEAD")
+	if _, err := do(t, dir, Request{Op: OpFinish, Identity: id}); !isKind(err, ErrNothingToSave) {
+		t.Fatalf("finish an empty copy: %v", err)
+	}
+	if st, err := do(t, dir, Request{Op: OpStatus}); err != nil || st.Status.Copying != "" || st.Status.Head != before {
+		t.Fatalf("after an empty copy: %+v %v", st, err)
+	}
 	if _, err := do(t, dir, Request{Op: OpCopy, Rev: clash, Identity: id}); err != nil {
 		t.Fatal(err)
 	}

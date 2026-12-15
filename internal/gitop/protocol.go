@@ -67,6 +67,11 @@ const (
 	OpCopy  = "cherry-pick" // copy one commit onto the current branch
 )
 
+// EmptyAfterSettling is the detail of ErrNothingToSave when finishing a
+// revert or copy whose files were settled so that nothing changes: it is
+// over, and nothing was recorded.
+const EmptyAfterSettling = "nothing changes as settled"
+
 // Reset modes.
 const (
 	ResetSoft  = "soft"  // keep every change, ready to record

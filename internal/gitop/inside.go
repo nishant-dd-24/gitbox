@@ -1210,6 +1210,13 @@ func (g *gitRunner) finish(id *Identity) (*Saved, *Error) {
 		if noIdentity(err.Detail) {
 			return nil, &Error{Kind: ErrNoIdentity, Detail: err.Detail}
 		}
+		if k != "merge" && strings.Contains(err.Detail, "is now empty") {
+			// Settled so that nothing changes: end it, recording nothing.
+			if _, serr := g.run(MaxDetailBytes, k, "--skip"); serr != nil {
+				return nil, serr
+			}
+			return nil, &Error{Kind: ErrNothingToSave, Detail: EmptyAfterSettling}
+		}
 		return nil, err
 	}
 	return g.head()
