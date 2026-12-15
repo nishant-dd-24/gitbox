@@ -36,7 +36,12 @@ jobs:
         with:
           go-version: stable
       - name: install bubblewrap
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
+        # A third-party package source on the runner image sometimes
+        # answers 403 for a while; Ubuntu's own, which has bubblewrap, is
+        # what matters, so the update is tried again before giving up.
+        run: |
+          for i in 1 2 3; do sudo apt-get update && break; sleep 20; done
+          sudo apt-get install -y --no-install-recommends bubblewrap
       # Ubuntu 24.04 restricts unprivileged user namespaces through
       # AppArmor; Gitbox needs them (gitbox --check names this setting).
       # This changes the throwaway CI runner only.
@@ -67,7 +72,12 @@ jobs:
         with:
           go-version: stable
       - name: install bubblewrap
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
+        # A third-party package source on the runner image sometimes
+        # answers 403 for a while; Ubuntu's own, which has bubblewrap, is
+        # what matters, so the update is tried again before giving up.
+        run: |
+          for i in 1 2 3; do sudo apt-get update && break; sleep 20; done
+          sudo apt-get install -y --no-install-recommends bubblewrap
       - name: the restriction is on, and what the system ships for bwrap
         run: |
           test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
@@ -101,7 +111,12 @@ jobs:
         with:
           go-version: stable
       - name: install bubblewrap
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
+        # A third-party package source on the runner image sometimes
+        # answers 403 for a while; Ubuntu's own, which has bubblewrap, is
+        # what matters, so the update is tried again before giving up.
+        run: |
+          for i in 1 2 3; do sudo apt-get update && break; sleep 20; done
+          sudo apt-get install -y --no-install-recommends bubblewrap
       - name: allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Gitbox only runs images pinned by digest and never pulls, so the
