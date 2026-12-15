@@ -22,6 +22,9 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
       - name: make check (gofmt, vet, unit tests, build)
+        env:
+          # The installer and release tests must run here, not skip.
+          GITBOX_TEST_REQUIRE: curl,shellcheck,ssh-keygen,git
         run: make check
 
   integration:

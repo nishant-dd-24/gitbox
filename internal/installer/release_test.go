@@ -74,9 +74,7 @@ func newSignFixture(t *testing.T, signers string, keygen bool) *signFixture {
 	if testing.Short() {
 		t.Skip("builds release archives")
 	}
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	need(t, "git")
 	f := &signFixture{repo: filepath.Join(t.TempDir(), "repo"), draft: t.TempDir(), bin: t.TempDir()}
 	src, _ := filepath.Abs("../..")
 	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
@@ -192,9 +190,7 @@ func TestSignReleaseRefuses(t *testing.T) {
 }
 
 func TestSignReleaseSigns(t *testing.T) {
-	if _, err := exec.LookPath("ssh-keygen"); err != nil {
-		t.Skip("ssh-keygen not installed")
-	}
+	need(t, "ssh-keygen")
 	dir := t.TempDir()
 	keygen := func(name string) (string, string) {
 		k := filepath.Join(dir, name)

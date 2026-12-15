@@ -148,10 +148,21 @@ func (res result) installed() bool {
 	return err == nil
 }
 
-func needCurl(t *testing.T) {
-	if _, err := exec.LookPath("curl"); err != nil {
-		t.Skip("curl not installed")
+func needCurl(t *testing.T) { need(t, "curl") }
+
+// need skips a test whose tool is missing, unless GITBOX_TEST_REQUIRE
+// lists the tool (CI sets it), so CI cannot pass by skipping.
+func need(t *testing.T, tool string) {
+	t.Helper()
+	if _, err := exec.LookPath(tool); err == nil {
+		return
 	}
+	for _, r := range strings.Split(os.Getenv("GITBOX_TEST_REQUIRE"), ",") {
+		if strings.TrimSpace(r) == tool {
+			t.Fatalf("%s is required here (GITBOX_TEST_REQUIRE) but not installed", tool)
+		}
+	}
+	t.Skip(tool + " not installed")
 }
 
 func refused(t *testing.T, res result, why string) {
@@ -162,9 +173,7 @@ func refused(t *testing.T, res result, why string) {
 }
 
 func TestShellcheck(t *testing.T) {
-	if _, err := exec.LookPath("shellcheck"); err != nil {
-		t.Skip("shellcheck not installed")
-	}
+	need(t, "shellcheck")
 	if out, err := exec.Command("shellcheck", "-s", "sh", "../../install.sh").CombinedOutput(); err != nil {
 		t.Fatalf("shellcheck: %v\n%s", err, out)
 	}
@@ -240,9 +249,7 @@ func TestRefusals(t *testing.T) {
 
 func TestSignature(t *testing.T) {
 	needCurl(t)
-	if _, err := exec.LookPath("ssh-keygen"); err != nil {
-		t.Skip("ssh-keygen not installed")
-	}
+	need(t, "ssh-keygen")
 	keygen := func(name string) (key, signer string) {
 		key = filepath.Join(t.TempDir(), name)
 		if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", key).CombinedOutput(); err != nil {
