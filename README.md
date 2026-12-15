@@ -66,7 +66,7 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
 | Cleanup leaves no processes or temporary state | Verified |
 | Git through the credential broker | Verified against a test GitHub server; anonymous clone, fetch and pull verified against real GitHub |
 | GitHub device sign-in | Verified against a test server. **Unverified** against real GitHub: no OAuth/GitHub App client ID is registered yet |
-| Memory, process and CPU limits (cgroup v2) | Verified in CI under a delegated cgroup, and on rootless Podman; the strict profile refuses to start without them |
+| Memory, process and CPU limits (cgroup v2) | Memory and process limits verified in CI by exceeding them, on Bubblewrap under a delegated cgroup and on rootless Podman; the CPU limit is checked as set, not measured. The strict profile refuses to start without them |
 | Remote token revocation | Not available: GitHub requires a client secret, which a public client must not hold. Tokens are wiped locally and expire |
 | Podman backend (rootless) | Verified in CI: the whole session conformance suite passes, with one recorded gap (a container outlives a killed supervisor until the next start) |
 | Docker backend (rootless) | Implemented; **Unverified**: no rootless Docker on the test hosts |
