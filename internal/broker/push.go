@@ -21,7 +21,8 @@ import (
 // (refs/tags/*), where the old object id is the one GitHub advertised for
 // that ref in this session (zero for a ref that did not exist). Refused:
 // deletions, updating or deleting a tag, refs/gitbox/* and every other
-// namespace, and a stale old object id. A one-use Grant, created by the
+// namespace, any branch under refs/heads/gitbox/recovery/ (D-052), and a
+// stale old object id. A one-use Grant, created by the
 // user through Gitbox's own interface on the host, allows exactly one
 // command that the policy would refuse.
 //
@@ -171,6 +172,8 @@ func (p *policy) reason(c Command) string {
 	}
 	adv, exists := p.advertised[c.Ref]
 	switch {
+	case strings.HasPrefix(c.Ref, "refs/heads/gitbox/recovery/"):
+		return "recovery branches are created only by 'gitbox recover upload'"
 	case strings.HasPrefix(c.Ref, "refs/heads/"):
 	case strings.HasPrefix(c.Ref, "refs/tags/"):
 		if exists || !isZero(c.Old) {

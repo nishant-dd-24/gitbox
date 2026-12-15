@@ -137,7 +137,7 @@ func TestParseAdvert(t *testing.T) {
 
 func TestPolicy(t *testing.T) {
 	p := &policy{}
-	if err := p.recordAdvert([]byte(advertBody(map[string]string{"refs/heads/main": oidA, "refs/tags/v1": oidA, "refs/gitbox/recovery/1": oidA}))); err != nil {
+	if err := p.recordAdvert([]byte(advertBody(map[string]string{"refs/heads/main": oidA, "refs/tags/v1": oidA, "refs/gitbox/recovery/1": oidA, "refs/heads/gitbox/recovery/x": oidA}))); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -156,6 +156,9 @@ func TestPolicy(t *testing.T) {
 		{"delete tag", Command{oidA, zero, "refs/tags/v1"}, false},
 		{"recovery ref", Command{oidA, oidB, "refs/gitbox/recovery/1"}, false},
 		{"new gitbox ref", Command{zero, oidB, "refs/gitbox/other"}, false},
+		{"create recovery branch", Command{zero, oidB, "refs/heads/gitbox/recovery/1a2b3c4d5e6f7089/20261215T204734Z-09d55502"}, false},
+		{"update recovery branch", Command{oidA, oidB, "refs/heads/gitbox/recovery/x"}, false},
+		{"branch named like recovery", Command{zero, oidB, "refs/heads/gitbox/recoveryx"}, true},
 		{"notes", Command{zero, oidB, "refs/notes/commits"}, false},
 		{"pull ref", Command{zero, oidB, "refs/pull/1/head"}, false},
 		{"bare name", Command{zero, oidB, "main"}, false},
@@ -205,6 +208,23 @@ func TestGrantsAreOneUse(t *testing.T) {
 	}
 	if err := b.push.check([]Command{del}); err == nil {
 		t.Fatal("grant used twice")
+	}
+	// A recovery branch is created only through a grant, and only once.
+	rec := Command{zero, oidB, "refs/heads/gitbox/recovery/1a2b3c4d5e6f7089/20261215T204734Z-09d55502"}
+	if err := b.push.check([]Command{rec}); err == nil {
+		t.Fatal("recovery branch created without a grant")
+	}
+	if err := b.AddGrant(Grant{Ref: rec.Ref, Old: rec.Old, New: rec.New}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.push.check([]Command{{zero, oidC, rec.Ref}}); err == nil {
+		t.Fatal("a recovery grant allowed another commit")
+	}
+	if err := b.push.check([]Command{rec}); err != nil {
+		t.Fatalf("granted recovery branch refused: %v", err)
+	}
+	if err := b.push.check([]Command{rec}); err == nil {
+		t.Fatal("recovery grant used twice")
 	}
 	for _, g := range []Grant{{"main", oidA, zero}, {"refs/heads/x", "nope", zero}, {"refs/heads/x", oidA, strings.Repeat("0", 64)}} {
 		if b.AddGrant(g) == nil {
