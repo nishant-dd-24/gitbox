@@ -22,6 +22,7 @@ import (
 
 	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
+	"github.com/nishant-dd-24/gitbox/internal/ratelimit"
 )
 
 // Request body limits: fetch negotiation is small, a push carries a pack.
@@ -29,6 +30,13 @@ const (
 	MaxFetchBody = 256 << 20
 	MaxPushBody  = 2 << 30
 	maxConns     = 16
+	// A fetch or push is a handful of requests (a large negotiation a few
+	// dozen), so the default allows a burst of 60 and 5 a second after
+	// that. Each request reaches GitHub with the user's credential, so a
+	// loop in the sandbox must not spend their rate limit (PLAN 7.3).
+	defaultRate  = 5
+	defaultBurst = 60
+	idleTimeout  = 60 * time.Second
 )
 
 // Broker forwards Git requests for one repository.
@@ -44,11 +52,16 @@ type Broker struct {
 	// Refused, if set, is told about every push the policy refuses
 	// (D-039), so the user's interface can explain it.
 	Refused func(*PushRefused)
+	// Rate and Burst limit requests (requests a second after a burst);
+	// zero uses the defaults.
+	Rate  float64
+	Burst int
 
 	mu     sync.Mutex
 	srv    *http.Server
 	closed bool
 	sem    chan struct{}
+	rate   *ratelimit.Bucket
 	push   policy
 }
 
@@ -92,9 +105,18 @@ func (b *Broker) Serve(l net.Listener) error {
 		return nil
 	}
 	b.sem = make(chan struct{}, maxConns)
+	rate, burst := b.Rate, b.Burst
+	if rate <= 0 {
+		rate = defaultRate
+	}
+	if burst < 1 {
+		burst = defaultBurst
+	}
+	b.rate = ratelimit.New(rate, burst)
 	b.srv = &http.Server{
 		Handler:           b,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          nil,
 	}
@@ -176,6 +198,11 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-b.sem }()
 	default:
 		b.refuse(w, r, http.StatusServiceUnavailable, "too many Git requests at once")
+		return
+	}
+	if !b.rate.Allow() {
+		w.Header().Set("Retry-After", "1")
+		b.refuse(w, r, http.StatusTooManyRequests, "too many Git requests in a short time; wait a moment and try again")
 		return
 	}
 	rt, why := b.parse(r)

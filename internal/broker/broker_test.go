@@ -33,7 +33,7 @@ type harness struct {
 	log    *bytes.Buffer
 }
 
-func newHarness(t *testing.T, withToken bool) *harness {
+func newHarness(t *testing.T, withToken bool, opts ...func(*Broker)) *harness {
 	h := &harness{t: t, log: &bytes.Buffer{}}
 	h.reply = func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
@@ -61,6 +61,9 @@ func newHarness(t *testing.T, withToken bool) *harness {
 		}
 		t.Cleanup(func() { s.Wipe() })
 		h.b.Token = s
+	}
+	for _, o := range opts {
+		o(h.b)
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -217,4 +220,23 @@ func TestBrokerCheck(t *testing.T) {
 	}
 	b.Close()
 	b.Close()
+}
+
+// PLAN 7.3: past the burst, requests are refused with 429 and never
+// reach GitHub, so a loop in the sandbox cannot spend the user's limit.
+func TestBrokerRateLimit(t *testing.T) {
+	h := newHarness(t, true, func(b *Broker) { b.Rate, b.Burst = 0.001, 3 })
+	path := "/octo/hello.git/info/refs?service=git-upload-pack"
+	for i := 0; i < 3; i++ {
+		if resp, body := h.do("GET", path, nil, ""); resp.StatusCode != 200 {
+			t.Fatalf("request %d within the burst: %d %q", i, resp.StatusCode, body)
+		}
+	}
+	resp, body := h.do("GET", path, nil, "")
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" || !strings.Contains(body, "too many Git requests") {
+		t.Fatalf("past the burst: %d %v %q", resp.StatusCode, resp.Header, body)
+	}
+	if n := len(h.got); n != 3 {
+		t.Fatalf("%d requests reached upstream, want 3", n)
+	}
 }
