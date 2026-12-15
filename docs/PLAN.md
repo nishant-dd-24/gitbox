@@ -33,7 +33,7 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 | 2.2 | Workspace manager: id validation, path safety, ownership, metadata, conflict detection | done |
 | 2.3 | Runtime dir (memory-backed, 0700, fs-type check) and generated `/etc` | done |
 | 2.4 | bwrap argument builder (layout §5 of DESIGN) | done |
-| 2.5 | `__init`: control pipes, in-sandbox verifier, shell launch | todo |
+| 2.5 | `__init`: control pipes, in-sandbox verifier, shell launch | done |
 | 2.6 | Host-side verifier (namespace inode comparison) | todo |
 | 2.7 | Run shell / command end to end; integration tests as unprivileged user | todo |
 | 2.8 | Adversarial conformance suite v1 (fs, sock, env, proc, priv) | todo |
