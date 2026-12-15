@@ -96,7 +96,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 7.6 | GitHub App sign-in with `repository_id`-bound tokens, real expiry in messages; OAuth `repo` path removed only after Nishant confirms (D-040) | done (OAuth path kept, pending Nishant; real GitHub UNVERIFIED until the App is registered) |
 | 7.7 | AppArmor: exact per-binary profile in the `--check` finding; CI job with the restriction on (D-041) | done |
 | 7.8 | `internal/textsafe` for all sandbox-derived text, with hostile-string tests (D-042) | done (the TUI and web UI use it when they exist) |
-| 7.9 | git version floor 2.50.1 with `--allow-old-git`; no recursive submodules on clone (D-043) | partly done: clone never fetches submodules; the version is checked and warned about; refusing waits on Nishant (see D-043) |
+| 7.9 | git version floor 2.50.1, warned about; no recursive submodules on clone (D-043) | done: clone never fetches submodules; an older git is warned about, not refused (Nishant's choice, D-043) |
 | 7.10 | Install scripts off in `strict`, per-session flag shown in status, docs on what the allowlist does not prevent (D-044) | todo |
 
 ## Phase 8 — Fallbacks (never weakening; see D-015)
