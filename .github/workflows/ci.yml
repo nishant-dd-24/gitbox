@@ -43,3 +43,36 @@ jobs:
         run: make build && ./bin/gitbox --check --profile standard
       - name: make integration (as the unprivileged runner user)
         run: make integration
+
+  container:
+    name: container integration (rootless podman)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: install bubblewrap
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
+      - name: allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Gitbox only runs images pinned by digest and never pulls, so the
+      # runtime image is built, pushed to a throwaway local registry and
+      # pulled back by digest.
+      - name: build the runtime image and pin it by digest
+        run: |
+          docker run -d --name registry -p 127.0.0.1:5000:5000 registry:2
+          podman build -t localhost:5000/gitbox-runtime contrib/container
+          podman push --tls-verify=false --digestfile /tmp/digest localhost:5000/gitbox-runtime
+          image="localhost:5000/gitbox-runtime@$(cat /tmp/digest)"
+          podman pull --tls-verify=false "$image"
+          echo "GITBOX_TEST_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: gitbox --check with podman
+        run: |
+          make build
+          printf '{"backend":"podman","profile":"standard","container":{"image":"%s"}}\n' "$GITBOX_TEST_IMAGE" > /tmp/gitbox.json
+          ./bin/gitbox --config /tmp/gitbox.json --check || true
+      - name: container conformance tests
+        env:
+          GITBOX_TEST_ENGINE: podman
+        run: GITBOX_BIN=$PWD/bin/gitbox go test -tags integration -count=1 -v -run Container ./test/
