@@ -35,6 +35,7 @@ func containerBackend(t *testing.T) *container.Backend {
 		t.Skip("UNVERIFIED here: no rootless container engine configured (set GITBOX_TEST_BACKEND or GITBOX_TEST_ENGINE, and GITBOX_TEST_IMAGE)")
 	}
 	b := container.New(kind, image, hostcheck.Gather(), nil)
+	b.Executable = os.Getenv("GITBOX_BIN")
 	if err := b.Detect(context.Background()); err != nil {
 		t.Fatalf("GITBOX_TEST_ENGINE=%s is set but unusable: %v", kind, err)
 	}

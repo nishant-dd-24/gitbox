@@ -125,6 +125,10 @@ type Backend struct {
 	Supervisor func(*hostcheck.Facts) []backend.Finding
 	Getenv     func(string) string
 	Run        Runner
+	// Executable is the gitbox binary bound into containers; empty means
+	// this process's own executable. Tests run from a test binary and
+	// set it.
+	Executable string
 
 	path   string
 	self   string
@@ -190,7 +194,10 @@ func (b *Backend) Detect(ctx context.Context) error {
 	if _, err := b.Run(ctx, p, "image", "inspect", "--format", "{{.Id}}", b.Image); err != nil {
 		return fmt.Errorf("image %s is not present; Gitbox never pulls by itself. Run: %s pull %s", b.Image, b.Kind, b.Image)
 	}
-	self, err := os.Executable()
+	self, err := b.Executable, error(nil)
+	if self == "" {
+		self, err = os.Executable()
+	}
 	if err == nil {
 		self, err = filepath.EvalSymlinks(self)
 	}
