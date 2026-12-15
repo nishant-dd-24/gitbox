@@ -35,7 +35,8 @@ gitbox (supervisor, host, trusted)
 | `internal/backend/container` | Docker and Podman backends (5.3, 5.4) |
 | `internal/session` | state machine, supervisor, cleanup (4.2 B, 8) |
 | `internal/pty` | pty allocation, raw mode, window size, descriptor passing |
-| `internal/sandboxinit` | in-sandbox init: verifier, shims, shell launch |
+| `internal/sandboxinit` | in-sandbox init: verifier, forwarder start, shell launch |
+| `internal/shim` | in-sandbox loopback port forwarder to supervisor sockets (`__shim`) |
 | `internal/verify` | mountinfo / status / namespace checks (4.2 G, 6.2) |
 | `internal/egress` | allowlisting CONNECT proxy (6.4) |
 | `internal/cgroup` | cgroup v2 delegation, limits, kill (6.7, 8.3) |
