@@ -1101,7 +1101,7 @@ func TestAmend(t *testing.T) {
 	// A new message only: staged changes elsewhere stay out.
 	write(t, dir, "staged.txt", "s\n")
 	git(t, dir, "add", "staged.txt")
-	r, err := do(t, dir, Request{Op: OpAmend, Message: "Second, described better"})
+	r, err := do(t, dir, Request{Op: OpAmend, Message: "Second, described better", Identity: &Identity{Name: "Ada", Email: "ada@example.com"}})
 	if err != nil || r.Moved.Branch != "main" || r.Moved.Old != old || r.Moved.New == old {
 		t.Fatalf("amend message: %+v %v", r, err)
 	}
@@ -1121,7 +1121,7 @@ func TestAmend(t *testing.T) {
 	// Add a file, keeping the message.
 	write(t, dir, "forgot.txt", "f\n")
 	prev := r.Moved.New
-	if r, err = do(t, dir, Request{Op: OpAmend, Paths: []string{"forgot.txt"}}); err != nil || r.Moved.Old != prev {
+	if r, err = do(t, dir, Request{Op: OpAmend, Paths: []string{"forgot.txt"}, Identity: &Identity{Name: "Ada", Email: "ada@example.com"}}); err != nil || r.Moved.Old != prev {
 		t.Fatalf("amend a file: %+v %v", r, err)
 	}
 	if got := git(t, dir, "log", "-1", "--format=%s"); got != "Second, described better" {
@@ -1136,7 +1136,7 @@ func TestAmend(t *testing.T) {
 
 	// Refused in a conflict and when detached.
 	git(t, dir, "checkout", "-q", "--detach")
-	if _, err := do(t, dir, Request{Op: OpAmend, Message: "x"}); !isKind(err, ErrBadRequest) {
+	if _, err := do(t, dir, Request{Op: OpAmend, Message: "x", Identity: &Identity{Name: "Ada", Email: "ada@example.com"}}); !isKind(err, ErrBadRequest) {
 		t.Fatalf("amend detached: %v", err)
 	}
 	for _, req := range []Request{
