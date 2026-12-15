@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/backend/container"
 	"github.com/nishant-dd-24/gitbox/internal/hostcheck"
 	"github.com/nishant-dd-24/gitbox/internal/session"
@@ -49,10 +50,9 @@ func containerSession(t *testing.T, repo string, cmd ...string) (session.Params,
 			t.Logf("session messages:\n%s", msgs.String())
 		}
 	})
-	p.Container = &session.Container{
-		Kind: b.Kind, Engine: b.Path(), Image: b.Image, RootAs: b.RootAs(), Run: b.Run,
-		Limits: p.Config.Limits,
-	}
+	p.Backend = b
+	l := p.Config.Limits
+	p.Limits = backend.Limits{MemoryMiB: l.MemoryMiB, CPUs: l.CPUs, Pids: l.Pids}
 	p.Config.Limits.TmpfsMiB = 16
 	return p, b, out
 }

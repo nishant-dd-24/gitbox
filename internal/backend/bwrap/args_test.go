@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxfs"
 )
 
@@ -147,5 +148,12 @@ func TestSandboxEnv(t *testing.T) {
 		if _, ok := SandboxEnv("x", "/bin/sh", "", nil)[k]; ok {
 			t.Errorf("%s present", k)
 		}
+	}
+}
+
+func TestIdentity(t *testing.T) {
+	id := Detected("/usr/bin/bwrap", "/opt/gitbox").Identity()
+	if id.Self != "/opt/gitbox" || id.InsideBinary != InsideBinary || id.UID != os.Getuid() || id.LimitsBy != backend.LimitsBySupervisor {
+		t.Fatalf("%+v", id)
 	}
 }

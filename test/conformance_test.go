@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
@@ -41,7 +42,7 @@ func runChildSupervisor() int {
 	}
 	devnull, _ := os.Open(os.DevNull)
 	code, err := session.Run(context.Background(), session.Params{
-		Bwrap: os.Getenv("GBT_BWRAP"), Self: os.Getenv("GBT_SELF"), Config: cfg, Repo: "octo/crash",
+		Backend: bwrap.Detected(os.Getenv("GBT_BWRAP"), os.Getenv("GBT_SELF")), Config: cfg, Repo: "octo/crash",
 		Command: []string{"/bin/sh", "-c", os.Getenv("GBT_SCRIPT")}, RuntimeBase: os.Getenv("GBT_BASE"),
 		Stdin: devnull, Stdout: out, Stderr: io.Discard, Log: logx.New(io.Discard, logx.LevelError),
 		GitHubURL: os.Getenv("GBT_GITHUB"),

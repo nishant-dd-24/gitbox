@@ -16,16 +16,15 @@ import (
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/auth"
-	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
-	"github.com/nishant-dd-24/gitbox/internal/backend/container"
+	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/broker"
 	"github.com/nishant-dd-24/gitbox/internal/cgroup"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/gitprep"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
+	"github.com/nishant-dd-24/gitbox/internal/profile"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxfs"
-	"github.com/nishant-dd-24/gitbox/internal/verify"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
@@ -40,8 +39,8 @@ func NewID() (string, error) {
 
 // Params describe a session.
 type Params struct {
-	Bwrap       string // bubblewrap executable
-	Self        string // gitbox executable bound into the sandbox
+	// Backend runs the sandbox; it has passed Detect and the profile.
+	Backend     backend.SessionBackend
 	Config      *config.Config
 	Repo        string   // OWNER/REPO, or "" for the default workspace
 	Command     []string // inside the sandbox; default: the login shell
@@ -51,9 +50,13 @@ type Params struct {
 	Stderr      io.Writer // user-facing messages
 	Log         *logx.Logger
 	// Cgroups makes the session run under its own cgroup with the
-	// configured memory, process and CPU limits. When set, failing to
-	// create or verify the cgroup aborts the session.
+	// configured memory, process and CPU limits, for a backend whose
+	// limits are applied by the supervisor. When set, failing to create
+	// or verify the cgroup aborts the session.
 	Cgroups bool
+	// Limits are the limits a backend that applies its own enforces
+	// (BackendLimits); zero fields are not requested.
+	Limits backend.Limits
 	// EgressResolve replaces the egress proxy's name resolver; nil uses
 	// the system resolver. Only tests set it, to name hosts that resolve
 	// to forbidden addresses.
@@ -63,34 +66,23 @@ type Params struct {
 	// tests set them, to use a fake GitHub.
 	SignIn    *auth.Flow
 	GitHubURL string
-	// Container, when set, runs the session in a rootless Docker or
-	// Podman container instead of bwrap; Bwrap and Cgroups are unused
-	// (the engine applies the limits).
-	Container *Container
 }
 
-// Container selects a container engine for a session.
-type Container struct {
-	Kind   string // container.Docker or container.Podman
-	Engine string // engine binary
-	Image  string // pinned by digest
-	RootAs int    // Backend.RootAs
-	// Limits are the limits the engine enforces; zero fields are not
-	// requested (the profile allowed running without them).
-	Limits config.Limits
-	Run    container.Runner // nil: container.Exec
-}
-
-// ContainerShell is the login shell in a container session. The runtime
-// image (contrib/container) provides it.
-const ContainerShell = "/bin/bash"
-
-// sandbox is what Run needs of a started sandbox, bwrap or container.
-type sandbox interface {
-	ptySource
-	Verify() (verify.Findings, error)
-	Proceed() error
-	Wait() (int, error)
+// BackendLimits are the configured limits a backend can apply itself:
+// a limit it cannot enforce is not requested (the profile has already
+// allowed running without it, and the user is told).
+func BackendLimits(lim config.Limits, enforced profile.Set) backend.Limits {
+	var l backend.Limits
+	if enforced.Has(profile.MemoryLimit) {
+		l.MemoryMiB = lim.MemoryMiB
+	}
+	if enforced.Has(profile.PidsLimit) {
+		l.Pids = lim.Pids
+	}
+	if enforced.Has(profile.CPULimit) {
+		l.CPUs = lim.CPUs
+	}
+	return l
 }
 
 // ErrCleanup reports that the session ended but cleanup was incomplete.
@@ -189,6 +181,10 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, fmt.Errorf("runtime directory: %w", err)
 	}
 	cleanup.add("remove runtime directory", rt.Remove)
+	ident := p.Backend.Identity()
+	if p.Cgroups && ident.LimitsBy != backend.LimitsBySupervisor {
+		return -1, fmt.Errorf("backend %s applies its own limits; a session cgroup is not used", p.Backend.Name())
+	}
 	var cg *cgroup.Session
 	if p.Cgroups {
 		if cg, err = setupCgroup(id, p.Config.Limits, log); err != nil {
@@ -196,11 +192,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		}
 		cleanup.add("remove session cgroup", func() error { return removeCgroup(cg) })
 	}
-	backendName := "bwrap"
-	if p.Container != nil {
-		backendName = p.Container.Kind
-	}
-	meta, err := runtimedir.NewMeta(id, wid.String(), backendName)
+	meta, err := runtimedir.NewMeta(id, wid.String(), p.Backend.Name())
 	if cg != nil {
 		meta.Cgroup = cg.Path
 	}
@@ -235,18 +227,8 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		}
 	}
 
-	insideBin := bwrap.InsideBinary
-	shell := sandboxfs.ShellFor("/usr")
-	uid, gid := os.Getuid(), os.Getgid()
-	if c := p.Container; c != nil {
-		insideBin, shell = container.InsideBinary, ContainerShell
-		if c.RootAs >= 0 {
-			// Rootless Docker: the session is uid 0 of the engine's user
-			// namespace, which is the invoking user on the host.
-			uid, gid = 0, 0
-		}
-	}
-	etc, err := sandboxfs.WriteEtc(rt.Join("etc"), uid, gid, shell)
+	insideBin, shell := ident.InsideBinary, ident.Shell
+	etc, err := sandboxfs.WriteEtc(rt.Join("etc"), ident.UID, ident.GID, shell)
 	if err != nil {
 		return -1, err
 	}
@@ -267,71 +249,37 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	lim := p.Config.Limits
 	sio := term.configure()
-	sandboxEnv := bwrap.SandboxEnv(id, shell, os.Getenv("TERM"), env)
-	var sb sandbox
-	if c := p.Container; c != nil {
-		csb, err := container.Start(ctx, container.StartConfig{
-			Engine: c.Engine, Run: c.Run, RunDir: rt.Path, Env: sandboxEnv,
-			NoFile: uint64(lim.OpenFiles), PTY: sio.PTY, Forward: forward, RootAs: c.RootAs,
-			Stdin: sio.Stdin, Stdout: sio.Stdout, Stderr: sio.Stderr,
-			Spec: container.Spec{
-				Kind: c.Kind, Image: c.Image, Name: "gitbox-" + id, Label: id,
-				Self: p.Self, Workspace: ws.Path, Etc: etc,
-				ExtraRO: p.Config.Toolchain.ExtraROPaths, Sockets: sockets,
-				TmpfsBytes: int64(lim.TmpfsMiB) << 20, UID: os.Getuid(), GID: os.Getgid(),
-				MemoryMiB: c.Limits.MemoryMiB, CPUs: c.Limits.CPUs, Pids: c.Limits.Pids,
-				Command: cmd,
-			},
-		})
-		if err != nil {
-			return -1, err
-		}
-		term.started()
-		cleanup.add("terminate sandbox", func() error {
-			csb.Kill()
-			return csb.VerifyGone(15 * time.Second)
-		})
-		sb = csb
-	} else {
-		spec := bwrap.Spec{
-			Self:       p.Self,
-			Workspace:  ws.Path,
-			Etc:        etc,
-			ExtraRO:    p.Config.Toolchain.ExtraROPaths,
-			TmpfsBytes: int64(lim.TmpfsMiB) << 20,
-			Env:        sandboxEnv,
-			Sockets:    sockets,
-			Command:    cmd,
-		}
-		sc := bwrap.StartConfig{
-			Bwrap: p.Bwrap, Spec: spec, NoFile: uint64(lim.OpenFiles),
-			Forward: forward,
-			PTY:     sio.PTY, Stdin: sio.Stdin, Stdout: sio.Stdout, Stderr: sio.Stderr,
-		}
+	launch := backend.Launch{
+		ID: id, RunDir: rt.Path, Workspace: ws.Path, Etc: etc,
+		ExtraRO: p.Config.Toolchain.ExtraROPaths, Sockets: sockets, Forward: forward,
+		Env:     backend.SandboxEnv(id, shell, os.Getenv("TERM"), env),
+		Command: cmd, TmpfsBytes: int64(lim.TmpfsMiB) << 20, NoFile: uint64(lim.OpenFiles),
+		PTY: sio.PTY, Stdin: sio.Stdin, Stdout: sio.Stdout, Stderr: sio.Stderr,
+	}
+	if cg != nil {
+		launch.Cgroup = cg.Dir()
+	}
+	if ident.LimitsBy == backend.LimitsByBackend {
+		launch.Limits = p.Limits
+	}
+	sb, err := p.Backend.Start(ctx, launch)
+	if err != nil {
+		return -1, err
+	}
+	term.started()
+	cleanup.add("terminate sandbox", func() error {
 		if cg != nil {
-			sc.Cgroup = cg.Dir()
-		}
-		bsb, err := bwrap.Start(ctx, sc)
-		if err != nil {
-			return -1, err
-		}
-		term.started()
-		cleanup.add("terminate sandbox", func() error {
-			if cg != nil {
-				if err := cg.Kill(); err != nil {
-					log.Errorf("cgroup.kill: %v", err)
-				}
-			}
-			bsb.Kill()
-			return bsb.VerifyGone(5 * time.Second)
-		})
-		if cg != nil {
-			in, err := cg.Contains(bsb.PID())
-			if err != nil || !in {
-				return -1, fmt.Errorf("resource limits: the sandbox did not start in its cgroup (%v)", err)
+			if err := cg.Kill(); err != nil {
+				log.Errorf("cgroup.kill: %v", err)
 			}
 		}
-		sb = bsb
+		return sb.Terminate()
+	})
+	if cg != nil {
+		in, err := cg.Contains(sb.PID())
+		if err != nil || !in {
+			return -1, fmt.Errorf("resource limits: the sandbox did not start in its cgroup (%v)", err)
+		}
 	}
 	// Runs first in cleanup (DESIGN §7 step 1); the later step above is
 	// a no-op by then.
@@ -345,7 +293,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, ierr
 	}
 	if err != nil {
-		fmt.Fprintf(p.Stderr, "gitbox: the sandbox did not pass verification; nothing was run.\n%s", bwrap.Describe(findings))
+		fmt.Fprintf(p.Stderr, "gitbox: the sandbox did not pass verification; nothing was run.\n%s", backend.Describe(findings))
 		return -1, err
 	}
 	log.Infof("sandbox verified: %d checks passed", len(findings))

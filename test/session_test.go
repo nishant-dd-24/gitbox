@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
@@ -43,7 +44,7 @@ func sessionParamsGH(t *testing.T, repo string, cmd ...string) (session.Params, 
 	t.Cleanup(func() { devnull.Close() })
 	msgs := &bytes.Buffer{}
 	p := session.Params{
-		Bwrap: setupBwrap(t), Self: e.self, Config: cfg, Repo: repo, Command: cmd,
+		Backend: bwrap.Detected(setupBwrap(t), e.self), Config: cfg, Repo: repo, Command: cmd,
 		RuntimeBase: base, Stdin: devnull, Stdout: out, Stderr: msgs,
 		Log: logx.New(msgs, logx.LevelDebug),
 	}
