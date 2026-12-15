@@ -144,6 +144,7 @@ gitbox recover diff ID [--with ID2] [--files] [--sensitive]
 gitbox recover restore ID [--to DIR]
 gitbox recover discard ID [--yes]
 gitbox recover upload ID
+gitbox git OWNER/REPO status | log | branches | diff | save
 ```
 
 - **Recovery.** Each session keeps a snapshot of the workspace's files
@@ -152,6 +153,10 @@ gitbox recover upload ID
   new directory; it never changes the workspace. `gitbox recover upload`
   pushes one, after review and without its sensitive files, to a new
   branch `gitbox/recovery/...` that Gitbox never merges.
+- **Git without Git on the host.** `gitbox git` shows the state, history,
+  branches and changes of a workspace and saves checkpoints, each in its
+  own sandbox with no network. Saving a checkpoint asks first and takes a
+  recovery snapshot before Git runs.
 
 - **Profiles.** `strict` requires every control, including resource
   limits. `standard` runs when limits are unavailable and prints exactly
@@ -240,7 +245,8 @@ owner.
 | 10 | Emergency protocols: `--panic`, time limits | Done |
 | 11 | Installer, signed releases, documentation | Done; first signed release pending |
 | 12 | Recovery review, compare and upload (`recover diff`, `recover upload`) | Done in the CLI; screens come with 15–16 |
-| 13–14 | Guided Git operations, experience levels | Planned |
+| 13 | Guided Git operations (`gitbox git`) | In progress: status, history, branches, changes and checkpoints done |
+| 14 | Experience levels | Planned |
 | 15–17 | Terminal UI (Bubbletea), local web UI, external editors | Planned |
 
 ## Contributing

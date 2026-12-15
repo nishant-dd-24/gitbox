@@ -90,6 +90,25 @@ gitbox recover upload ID          # push it to a new branch on GitHub, after rev
 
 Restoring never touches the workspace; copy back what you need.
 
+## Git operations
+
+`gitbox git` works on a workspace without a session and without running
+Git on your computer: each command runs Git in its own sandbox, with no
+network, and Gitbox checks its answer before showing it.
+
+```sh
+gitbox git OWNER/REPO status              # changed files and the branch
+gitbox git OWNER/REPO log [--limit N]     # the latest checkpoints
+gitbox git OWNER/REPO branches            # branches here and on GitHub
+gitbox git OWNER/REPO diff [-- FILE...]   # changes since the last checkpoint
+gitbox git OWNER/REPO save [-m TEXT] [-- FILE...]
+```
+
+`save` shows what the checkpoint will hold and a suggested description,
+and saves only after you answer `y`. A recovery snapshot of the workspace
+is taken first. The checkpoint is recorded with the project's own name and
+email, or else with yours from `git config --global`.
+
 `gitbox recover upload ID` puts a snapshot on GitHub as a new branch,
 `gitbox/recovery/SESSION/ID`, so the work is safe even if this computer is
 not. It first shows every file that will go and every file that will

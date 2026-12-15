@@ -152,10 +152,10 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 ## Phase 13 — Safe Git operations engine (addendum §5, §7, §10; D-022)
 | ID | Task | Status |
 |----|------|--------|
-| 13.0 | `internal/app`: the only home of operations, preconditions, snapshot-before-action, confirmation data and error translation; the user journeys written down as acceptance tests (D-047) | todo |
-| 13.1 | Git runner inside a verified sandbox with structured, validated output | todo |
-| 13.2 | Status, diff, log, branches (local/remote), ahead/behind | todo |
-| 13.3 | Checkpoint (commit) with file selection and preview | todo |
+| 13.0 | `internal/app`: the only home of operations, preconditions, snapshot-before-action, confirmation data and error translation; the user journeys written down as acceptance tests (D-047) | done (reads and checkpoint; more operations join as they are built) |
+| 13.1 | Git runner inside a verified sandbox with structured, validated output | done |
+| 13.2 | Status, diff, log, branches (local/remote), ahead/behind | done |
+| 13.3 | Checkpoint (commit) with file selection and preview | done |
 | 13.4 | Upload (push) and get latest (pull) with previews, conflict detection, auth-expiry handling, no silent history change | todo |
 | 13.5 | Branch create/switch/delete with uncommitted-change warnings | todo |
 | 13.6 | Merge and guided conflict resolution | todo |
