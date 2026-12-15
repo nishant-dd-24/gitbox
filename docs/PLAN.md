@@ -54,7 +54,7 @@ Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could n
 ## Phase 4 — Network and resource controls
 | ID | Task | Status |
 |----|------|--------|
-| 4.1 | Egress proxy with allowlist and address vetting | todo |
+| 4.1 | Egress proxy with allowlist and address vetting | done |
 | 4.2 | In-sandbox shims and proxy env; network verification | todo |
 | 4.3 | cgroup v2: discovery, systemd-run delegation, limits, CLONE_INTO_CGROUP, cgroup.kill | todo |
 | 4.4 | tmpfs sizes, RLIMIT_NOFILE, execution timeout | todo |

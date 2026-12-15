@@ -1,0 +1,402 @@
+package egress
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/logx"
+)
+
+// Rule is one allowlist entry: an exact hostname or "*.suffix", and a port.
+type Rule struct {
+	Host string
+	Port int
+}
+
+// ParseRules parses config allowlist entries (config.ParseAllow syntax).
+func ParseRules(entries []string) ([]Rule, error) {
+	var rules []Rule
+	for _, e := range entries {
+		h, p, err := config.ParseAllow(e)
+		if err != nil {
+			return nil, fmt.Errorf("allowlist entry %q: %w", e, err)
+		}
+		rules = append(rules, Rule{Host: h, Port: p})
+	}
+	return rules, nil
+}
+
+// Match reports whether host:port is allowed by the rule. "*.example.com"
+// matches any name below example.com but not example.com itself.
+func (r Rule) Match(host string, port int) bool {
+	if port != r.Port {
+		return false
+	}
+	if suffix, ok := strings.CutPrefix(r.Host, "*"); ok {
+		return strings.HasSuffix(host, suffix) && len(host) > len(suffix)
+	}
+	return host == r.Host
+}
+
+// Proxy is the egress CONNECT proxy. Zero values of the optional fields
+// select safe defaults.
+type Proxy struct {
+	Rules []Rule
+	// Upstream, if set, is a host:port HTTP proxy that the host itself
+	// must use; vetted connections are tunnelled through it (D-029).
+	Upstream string
+	Log      *logx.Logger
+
+	// Resolve and Dial are replaceable for tests.
+	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
+	Dial    func(ctx context.Context, addr string) (net.Conn, error)
+	// Local holds the host's own addresses (LocalAddrs), never dialled.
+	Local map[netip.Addr]bool
+
+	MaxConns      int           // concurrent tunnels; default 64
+	HeaderTimeout time.Duration // to receive the CONNECT request; default 10 s
+	DialTimeout   time.Duration // resolve + connect; default 15 s
+
+	mu    sync.Mutex
+	conns map[net.Conn]bool
+	ln    net.Listener
+	done  bool
+}
+
+const maxHeaderBytes = 8 << 10
+
+// Serve accepts connections on l until Close. It returns nil after Close.
+func (p *Proxy) Serve(l net.Listener) error {
+	if p.MaxConns <= 0 {
+		p.MaxConns = 64
+	}
+	if p.HeaderTimeout <= 0 {
+		p.HeaderTimeout = 10 * time.Second
+	}
+	if p.DialTimeout <= 0 {
+		p.DialTimeout = 15 * time.Second
+	}
+	if p.Resolve == nil {
+		p.Resolve = defaultResolve
+	}
+	if p.Dial == nil {
+		d := &net.Dialer{}
+		p.Dial = func(ctx context.Context, addr string) (net.Conn, error) { return d.DialContext(ctx, "tcp", addr) }
+	}
+	p.mu.Lock()
+	if p.done {
+		p.mu.Unlock()
+		return nil
+	}
+	p.ln = l
+	p.conns = map[net.Conn]bool{}
+	p.mu.Unlock()
+
+	sem := make(chan struct{}, p.MaxConns)
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			p.mu.Lock()
+			done := p.done
+			p.mu.Unlock()
+			if done {
+				return nil
+			}
+			return err
+		}
+		select {
+		case sem <- struct{}{}:
+		default:
+			p.Log.Infof("egress: refused connection: %d tunnels already open", p.MaxConns)
+			reply(c, 503, "too many connections")
+			c.Close()
+			continue
+		}
+		if !p.track(c) {
+			c.Close()
+			<-sem
+			continue
+		}
+		go func() {
+			defer func() { p.untrack(c); c.Close(); <-sem }()
+			p.handle(c)
+		}()
+	}
+}
+
+// Close stops accepting and tears down every open tunnel. After Close
+// returns, no connection made through the proxy remains open.
+func (p *Proxy) Close() error {
+	p.mu.Lock()
+	p.done = true
+	ln := p.ln
+	conns := p.conns
+	p.conns = nil
+	p.mu.Unlock()
+	var err error
+	if ln != nil {
+		err = ln.Close()
+	}
+	for c := range conns {
+		c.Close()
+	}
+	return err
+}
+
+func (p *Proxy) track(c net.Conn) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.done {
+		return false
+	}
+	p.conns[c] = true
+	return true
+}
+
+func (p *Proxy) untrack(c net.Conn) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.conns != nil {
+		delete(p.conns, c)
+	}
+}
+
+// Refusal is why a request was refused.
+type Refusal struct {
+	Status int
+	Reason string
+}
+
+func (r *Refusal) Error() string { return r.Reason }
+
+func refuse(status int, format string, args ...any) *Refusal {
+	return &Refusal{Status: status, Reason: fmt.Sprintf(format, args...)}
+}
+
+func (p *Proxy) handle(c net.Conn) {
+	c.SetReadDeadline(time.Now().Add(p.HeaderTimeout))
+	br := bufio.NewReaderSize(c, 4096)
+	host, port, rerr := readConnect(br)
+	if rerr != nil {
+		p.Log.Infof("egress: refused: %s", rerr.Reason)
+		reply(c, rerr.Status, rerr.Reason)
+		return
+	}
+	target := net.JoinHostPort(host, strconv.Itoa(port))
+	ctx, cancel := context.WithTimeout(context.Background(), p.DialTimeout)
+	up, rerr := p.connect(ctx, host, port)
+	cancel()
+	if rerr != nil {
+		p.Log.Infof("egress: refused %s: %s", target, rerr.Reason)
+		reply(c, rerr.Status, rerr.Reason)
+		return
+	}
+	if !p.track(up) {
+		up.Close()
+		return
+	}
+	defer func() { p.untrack(up); up.Close() }()
+	c.SetReadDeadline(time.Time{})
+	if _, err := io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
+		return
+	}
+	p.Log.Infof("egress: tunnel to %s", target)
+	// Bytes the client sent after the request (e.g. a TLS ClientHello)
+	// are already buffered.
+	if n := br.Buffered(); n > 0 {
+		b, _ := br.Peek(n)
+		if _, err := up.Write(b); err != nil {
+			return
+		}
+	}
+	splice(c, up)
+}
+
+// readConnect parses an HTTP/1.x CONNECT request with an authority-form
+// target. Anything else is refused.
+func readConnect(br *bufio.Reader) (string, int, *Refusal) {
+	total := 0
+	var first string
+	for {
+		line, err := br.ReadSlice('\n')
+		total += len(line)
+		if total > maxHeaderBytes || errors.Is(err, bufio.ErrBufferFull) {
+			return "", 0, refuse(431, "request header too large")
+		}
+		if err != nil {
+			return "", 0, refuse(400, "incomplete request")
+		}
+		s := strings.TrimRight(string(line), "\r\n")
+		if first == "" {
+			if s == "" {
+				return "", 0, refuse(400, "empty request line")
+			}
+			first = s
+			continue
+		}
+		if s == "" {
+			break
+		}
+	}
+	f := strings.Split(first, " ")
+	if len(f) != 3 || !strings.HasPrefix(f[2], "HTTP/1.") {
+		return "", 0, refuse(400, "malformed request line")
+	}
+	if f[0] != "CONNECT" {
+		return "", 0, refuse(405, "only CONNECT is supported; set HTTPS_PROXY for HTTPS clients")
+	}
+	h, ps, err := net.SplitHostPort(f[1])
+	if err != nil {
+		return "", 0, refuse(400, "target must be host:port")
+	}
+	port, err := strconv.Atoi(ps)
+	if err != nil || port < 1 || port > 65535 {
+		return "", 0, refuse(400, "bad port")
+	}
+	h = strings.TrimSuffix(strings.ToLower(h), ".")
+	if _, err := netip.ParseAddr(h); err == nil {
+		return "", 0, refuse(403, "IP address targets are not allowed")
+	}
+	if _, _, err := config.ParseAllow(net.JoinHostPort(h, ps)); err != nil {
+		return "", 0, refuse(400, "invalid host name")
+	}
+	return h, port, nil
+}
+
+// connect checks the allowlist, resolves the name on the host, refuses
+// any forbidden address and dials a vetted address (never the name, so a
+// second DNS answer cannot redirect the connection).
+func (p *Proxy) connect(ctx context.Context, host string, port int) (net.Conn, *Refusal) {
+	allowed := false
+	for _, r := range p.Rules {
+		if r.Match(host, port) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return nil, refuse(403, "%s:%d is not on the egress allowlist", host, port)
+	}
+	addrs, err := p.Resolve(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		return nil, refuse(502, "cannot resolve %s", host)
+	}
+	var ok []netip.Addr
+	for _, a := range addrs {
+		a = a.Unmap()
+		if Forbidden(a) || p.Local[a] {
+			// One bad answer taints the name: refuse rather than pick
+			// around it (DNS rebinding, split-horizon names).
+			return nil, refuse(403, "%s resolves to a host or private address (%s)", host, a)
+		}
+		ok = append(ok, a)
+	}
+	if p.Upstream != "" {
+		return p.viaUpstream(ctx, host, port)
+	}
+	var last error
+	for _, a := range ok {
+		c, err := p.Dial(ctx, netip.AddrPortFrom(a, uint16(port)).String())
+		if err == nil {
+			return c, nil
+		}
+		last = err
+	}
+	return nil, refuse(502, "cannot connect to %s:%d: %v", host, port, last)
+}
+
+// viaUpstream opens a CONNECT tunnel through the configured host proxy.
+// The name was vetted against the host resolver first (D-029).
+func (p *Proxy) viaUpstream(ctx context.Context, host string, port int) (net.Conn, *Refusal) {
+	c, err := p.Dial(ctx, p.Upstream)
+	if err != nil {
+		return nil, refuse(502, "upstream proxy unavailable")
+	}
+	if d, ok := ctx.Deadline(); ok {
+		c.SetDeadline(d)
+	}
+	target := net.JoinHostPort(host, strconv.Itoa(port))
+	if _, err := fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target); err != nil {
+		c.Close()
+		return nil, refuse(502, "upstream proxy unavailable")
+	}
+	br := bufio.NewReader(c)
+	status, err := br.ReadString('\n')
+	if err != nil || !strings.HasPrefix(status, "HTTP/1.") || len(status) < 12 || status[9:12] != "200" {
+		c.Close()
+		return nil, refuse(502, "upstream proxy refused %s", target)
+	}
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			c.Close()
+			return nil, refuse(502, "upstream proxy refused %s", target)
+		}
+		if line == "\r\n" || line == "\n" {
+			break
+		}
+	}
+	if br.Buffered() > 0 { // a proxy must not send tunnel data before the client
+		c.Close()
+		return nil, refuse(502, "upstream proxy sent unexpected data")
+	}
+	c.SetDeadline(time.Time{})
+	return c, nil
+}
+
+func defaultResolve(ctx context.Context, host string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+func reply(c net.Conn, status int, reason string) {
+	c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	body := "gitbox egress: " + reason + "\n"
+	fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+		status, statusText(status), len(body), body)
+}
+
+func statusText(s int) string {
+	switch s {
+	case 400:
+		return "Bad Request"
+	case 403:
+		return "Forbidden"
+	case 405:
+		return "Method Not Allowed"
+	case 431:
+		return "Request Header Fields Too Large"
+	case 502:
+		return "Bad Gateway"
+	case 503:
+		return "Service Unavailable"
+	}
+	return "Error"
+}
+
+// splice copies both ways until either side is done, then closes both.
+func splice(a, b net.Conn) {
+	done := make(chan struct{}, 2)
+	cp := func(dst, src net.Conn) {
+		io.Copy(dst, src)
+		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+			cw.CloseWrite()
+		} else {
+			dst.Close()
+		}
+		done <- struct{}{}
+	}
+	go cp(a, b)
+	go cp(b, a)
+	<-done
+	<-done
+}
