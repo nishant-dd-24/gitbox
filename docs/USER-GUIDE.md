@@ -1,0 +1,144 @@
+# Gitbox user guide
+
+Gitbox opens a GitHub repository in a sandbox on a Linux machine you may
+not trust, lets you work in it, and leaves no credentials, keys or
+configuration behind. This guide covers everyday use. The README has the
+full option list; `docs/DESIGN.md` and `docs/THREAT_MODEL.md` explain how
+it works and what it does not protect against.
+
+## First run
+
+1. Install it ([INSTALL.md](INSTALL.md)) and run `gitbox --check`. It
+   starts nothing; it says which backends and profiles this machine can
+   run, and for each failed line, what to change. If the verdict for your
+   profile is not satisfied, see [Troubleshooting](#troubleshooting).
+2. Open a repository: `gitbox octo/hello`. Gitbox clones it into a
+   workspace on first use and starts a shell inside the sandbox with the
+   repository at `/workspace`. Leave the shell (`exit`, or close the
+   terminal) and the session ends: every process in it is stopped and its
+   temporary state is wiped. The workspace stays for next time.
+3. Run one command instead of a shell: `gitbox octo/hello -- make test`.
+   The session exits with the command's status, so this works in scripts.
+
+With no repository, `gitbox` opens an empty default workspace.
+
+## Signing in
+
+Public repositories need no sign-in to clone and fetch. To push, or to
+open a private repository, Gitbox signs you in to GitHub with the device
+flow: it prints a short code and the address `github.com/login/device`,
+you enter the code there in any browser (on your phone, if you do not trust this
+machine with your GitHub password), and the session gets a credential
+that lives only in Gitbox's memory and is wiped when the session ends.
+Nothing inside the sandbox can read it: Git reaches GitHub through Gitbox.
+
+This needs a client ID in `auth.client_id` (see the README). With a GitHub
+App, the credential is limited to the repository when GitHub allows it and
+expires within 8 hours; Gitbox tells you what it reaches and when it
+stops. With an OAuth App, it reaches every repository your account can
+reach, and Gitbox says so.
+
+## What the sandbox allows
+
+- Files: the workspace at `/workspace`, read-write; system tools read-only;
+  a private, size-limited `/tmp`. Nothing else from your home directory.
+- Network: none by default. Git to GitHub goes through Gitbox. Package
+  registries and other hosts are opened in `network.allow`, for example
+  `"allow": ["proxy.golang.org", "registry.npmjs.org"]`.
+- Pushes: branches can be created and updated and tags created. Deleting
+  a branch or tag, changing a tag, and refs outside branches and tags are
+  refused. Force pushes are **not** blocked yet.
+- Package install scripts (npm, pnpm, Yarn) do not run in the strict
+  profile unless you pass `--install-scripts`.
+
+## Profiles and backends
+
+`strict` (the default) runs only when every protection is in force,
+including memory, process and CPU limits. `standard` also runs without
+the limits, and prints what is `NOT ENFORCED` at the start of the session.
+Gitbox never weakens a profile quietly.
+
+`bwrap` (Bubblewrap) is the default backend. `--podman` and `--docker` use
+a rootless container engine instead; they need `container.image` set to
+an image pinned by digest (`contrib/container/Containerfile` builds one),
+and Gitbox never pulls it for you. `--backend auto` picks the first
+backend that satisfies the whole profile and says why it skipped others.
+
+## Workspaces
+
+`gitbox --list` shows your workspaces, which one a running session is
+using, and how many recovery snapshots each has.
+`gitbox --destroy octo/hello` deletes one after you type its name; it is
+refused while a session uses it, and its recovery snapshots are kept.
+
+## When something goes wrong
+
+**Your work is kept.** Every session snapshots the workspace's files when
+it ends and every 5 minutes while it runs, outside the sandbox. That
+covers a closed terminal, a crash, a killed process and a push GitHub
+refused. If a session was interrupted, the next one for that repository
+says so and names the snapshot.
+
+```sh
+gitbox recover                    # snapshots, newest first, and interrupted sessions
+gitbox recover show ID            # its files, branch and commit
+gitbox recover restore ID         # a verified copy in a new directory
+gitbox recover discard ID         # delete one (asks you to type its ID)
+```
+
+Restoring never touches the workspace; copy back what you need.
+
+**Stop everything now:** `gitbox --panic` kills every running Gitbox
+session at once and removes their runtime state. Workspaces and recovery
+snapshots are kept, so nothing you saved is lost. It reads no
+configuration, so it works even with a broken config file.
+
+**Leftovers after a crash:** `gitbox --cleanup` removes runtime state and
+containers left by sessions whose supervisor died. Every new session does
+this too.
+
+**Time limits:** `limits.timeout_minutes` and
+`limits.idle_timeout_minutes` end a session after that long, or after that
+long without terminal activity (0 means no limit). Such a session exits
+with status 124.
+
+## Troubleshooting
+
+Each entry is a line `gitbox --check` can mark `FAIL`.
+
+- **non-root user.** Gitbox refuses to run as root. Run it as yourself.
+- **runtime dir.** Gitbox keeps session state in memory: in
+  `$XDG_RUNTIME_DIR/gitbox` when that is a private tmpfs, otherwise in
+  `/dev/shm/gitbox-UID`. Log in through a normal session (which sets
+  `XDG_RUNTIME_DIR`), or make sure `/dev/shm` is mounted.
+- **unprivileged.** Your `bwrap` is setuid root. Gitbox refuses it,
+  because a setuid helper is a larger attack surface; install your
+  distribution's non-setuid package.
+- **userns** (and the other namespace lines). Unprivileged user namespaces
+  are turned off. The line says which setting. On Ubuntu 23.10 and later
+  it is usually `kernel.apparmor_restrict_unprivileged_userns`: rather
+  than turning that off for every program, load a profile for bwrap only:
+  `gitbox --apparmor-profile | sudo tee /etc/apparmor.d/gitbox-bwrap`,
+  then `sudo apparmor_parser -r /etc/apparmor.d/gitbox-bwrap`. That needs
+  an administrator.
+- **syscall-filter.** Gitbox's system call filter is built for amd64 and
+  arm64 only; other architectures are refused.
+- **cgroup-memory, cgroup-pids, cgroup-cpu, cgroup-kill.** Resource limits
+  need a cgroup v2 subtree delegated to you. Gitbox starts its sessions in
+  a transient `systemd-run --user` scope, which provides one on most
+  desktop and server distributions when you are logged in through
+  systemd. Without it (some containers, CI machines, minimal systems), the
+  strict profile cannot run; use `--profile standard`, which runs and
+  states that the limits are not enforced.
+- **podman / docker.** Only rootless engines on this machine are used; a
+  rootful or remote engine is refused, with the reason. Docker support is
+  not yet tested on a real rootless Docker.
+- **upstream proxy (info).** If this machine reaches the internet only
+  through a proxy, set `network.upstream_proxy`; Gitbox does not read
+  `HTTPS_PROXY`, so the path your credential takes is decided by your
+  configuration alone.
+
+If a session refuses to start, the message names the failed check and
+exits with status 125. `-v` adds detail; `--log-file PATH` keeps a log
+(off by default, created private to you, with GitHub tokens and
+`Authorization` values masked).

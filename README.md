@@ -89,6 +89,9 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
   normally provides this).
 - `git` on the host's `/usr` (it is used inside the sandbox).
 
+For everyday use, troubleshooting and recovery, see the
+[user guide](docs/USER-GUIDE.md).
+
 ## Install
 
 Releases come with an installer that checks a signature and a checksum
@@ -230,7 +233,7 @@ owner.
 | 8 | Fallbacks that never weaken a control | Done |
 | 9 | Failure handling: bounded cleanup, crash detection, recovery snapshots, `gitbox recover` | Done (power loss unverified) |
 | 10 | Emergency protocols: `--panic`, time limits | Done |
-| 11 | Installer, signed releases, documentation | Planned |
+| 11 | Installer, signed releases, documentation | Done; first signed release pending |
 | 12–14 | Recovery store, guided Git operations, experience levels | Planned |
 | 15–17 | Terminal UI (Bubbletea), local web UI, external editors | Planned |
 
