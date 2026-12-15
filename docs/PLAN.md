@@ -4,7 +4,7 @@ Phases follow SRS §14 and §17, then the post-v0.1 order Nishant set on 2026-12
 Docker/Podman → hardening → fallbacks → failure handling → emergency protocols → ease of use.
 The UX and Git workflow addendum (`UX-Git-Workflow-Addendum-v0.1.md`) is part of ease of use: Phases 12–17 (D-020).
 
-Status: `todo`, `wip`, `done`, `done (UNVERIFIED: …)` where a property could not be exercised on the build host. Each task is one commit; each phase ends with a review recorded in PROGRESS.md.
+Status: `todo`, `wip`, `done`, `moved` (see the decision named), `done (UNVERIFIED: …)` where a property could not be exercised on the build host. Each task is one commit; each phase ends with a review recorded in PROGRESS.md.
 
 ## Phase 0 — Research and threat modeling
 | ID | Task | Status |
@@ -81,6 +81,8 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 6.3 | Pinned image requirement (digest), runtime image Containerfile | done |
 | 6.4 | Same conformance suite against container backends | done (Podman in CI; Docker UNVERIFIED) |
 | 6.R | Phase 6 review | done |
+| 6.5 | Backend lifecycle in the `Backend` interface (prepare, start, verify, terminate, cleanup); no backend type switch in the CLI or session manager; `session.json` records the backend (D-037) | todo |
+| 6.6 | One conformance suite parametrised by backend, run in CI for every backend present (D-037) | todo |
 
 ## Phase 7 — Hardening
 | ID | Task | Status |
@@ -89,6 +91,13 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 7.2 | Optional `mlock` of token buffer (done in Phase 5); RLIMIT_CORE=0 for supervisor and sandbox, verified (D-036) | done |
 | 7.3 | Broker request size and rate limits; proxy connection limits | todo |
 | 7.4 | Review of every host-side input parser | todo |
+| 7.1a | Filter extended to the agreed baseline; `ptrace` off unless `--allow-debugging`; filter hash in facts; every denied call tried by the conformance suite (D-038) | todo |
+| 7.5 | Broker push policy by ref, one-use grants from Gitbox's own interface, fuzzed parser; no non-fast-forward claim until designed and tested (D-039) | todo |
+| 7.6 | GitHub App sign-in with `repository_id`-bound tokens, real expiry in messages; OAuth `repo` path removed only after Nishant confirms (D-040) | todo |
+| 7.7 | AppArmor: exact per-binary profile in the `--check` finding; CI job with the restriction on (D-041) | todo |
+| 7.8 | `internal/textsafe` for all sandbox-derived text, with hostile-string tests (D-042) | todo |
+| 7.9 | git version floor 2.50.1 with `--allow-old-git`; no recursive submodules on clone (D-043) | todo |
+| 7.10 | Install scripts off in `strict`, per-session flag shown in status, docs on what the allowlist does not prevent (D-044) | todo |
 
 ## Phase 8 — Fallbacks (never weakening; see D-015)
 | ID | Task | Status |
@@ -98,12 +107,21 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 8.3 | Runtime dir fallbacks: XDG_RUNTIME_DIR → /dev/shm → refuse | todo |
 | 8.4 | Upstream HTTP proxy support for egress and broker (corporate/lab networks) | todo |
 
-## Phase 9 — Failure handling
+## Phase 9 — Failure handling (recovery core included, D-045)
 | ID | Task | Status |
 |----|------|--------|
 | 9.1 | Error taxonomy with stable exit codes | todo |
 | 9.2 | Broker/proxy crash detection ends the session | todo |
 | 9.3 | Cleanup retries with bounded time; partial-cleanup report | todo |
+| 9.4 | Recovery store: content-addressed blobs, manifests, permissions, atomic snapshot write (D-021, D-046; was 12.1) | todo |
+| 9.5 | Integrity check: incomplete or corrupt snapshots detected and never used to overwrite (was 12.2) | todo |
+| 9.6 | Snapshot content: file list from `git ls-files -z` in a sandbox, host-side validation, no symlink following, size limits, sensitive-file filter (was 12.3) | todo |
+| 9.7 | Snapshots at session end, normal and unexpected, after the sandbox is terminated (was 12.4) | todo |
+| 9.8 | Periodic snapshots, skipped when unchanged, crash and power-loss safe (was 12.5) | todo |
+| 9.9 | Tests: each failure case (normal exit, terminal closure, sandbox crash, supervisor killed, power loss, failed upload) (was 12.8) | todo |
+| 9.10 | Append-only session journal | todo |
+| 9.11 | Reconciliation of interrupted sessions on the next start | todo |
+| 9.12 | `gitbox recover` with list, show, restore and discard | todo |
 
 ## Phase 10 — Emergency protocols (reading in D-016)
 | ID | Task | Status |
@@ -122,18 +140,19 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 ## Phase 12 — Recovery store (addendum §6, §10; D-021, D-023)
 | ID | Task | Status |
 |----|------|--------|
-| 12.1 | Recovery store: layout, permissions, atomic snapshot write (tmp + fsync + rename), manifest with SHA-256 | todo |
-| 12.2 | Integrity check: incomplete/corrupt snapshots detected and never used to overwrite | todo |
-| 12.3 | Snapshot content: file list from `git ls-files -z` in the sandbox, host-side validation, no symlink following, size limits, sensitive-file filter | todo |
-| 12.4 | Snapshots at session end (normal and unexpected) as a cleanup step after sandbox termination | todo |
-| 12.5 | Periodic snapshots (`recovery.snapshot_interval`), crash/power-loss safe | todo |
+| 12.1 | Moved to Phase 9 (D-045) | moved |
+| 12.2 | Moved to Phase 9 (D-045) | moved |
+| 12.3 | Moved to Phase 9 (D-045) | moved |
+| 12.4 | Moved to Phase 9 (D-045) | moved |
+| 12.5 | Moved to Phase 9 (D-045) | moved |
 | 12.6 | Outstanding-recovery notice on open; restore, review, compare, discard (with confirmation) | todo |
 | 12.7 | Recovery branches `gitbox/recovery/<session-id>` via the broker: creation-only, after review, never merged | todo |
-| 12.8 | Tests: kill -9 supervisor mid-snapshot, truncated files, duplicate cleanup, failed upload keeps local data | todo |
+| 12.8 | Moved to Phase 9 (D-045) | moved |
 
 ## Phase 13 — Safe Git operations engine (addendum §5, §7, §10; D-022)
 | ID | Task | Status |
 |----|------|--------|
+| 13.0 | `internal/app`: the only home of operations, preconditions, snapshot-before-action, confirmation data and error translation; the user journeys written down as acceptance tests (D-047) | todo |
 | 13.1 | Git runner inside a verified sandbox with structured, validated output | todo |
 | 13.2 | Status, diff, log, branches (local/remote), ahead/behind | todo |
 | 13.3 | Checkpoint (commit) with file selection and preview | todo |
@@ -143,12 +162,13 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 13.7 | Undo, revert (incl. merge commits), reset soft/mixed/hard with recovery checkpoint first; block when no checkpoint is possible | todo |
 | 13.8 | Force push: with-lease preferred, displaced commits shown, protected workflow per level, respects server protection | todo |
 | 13.9 | Amend, cherry-pick, interactive rebase (advanced/expert) | todo |
+| 13.10 | Plain explanation when a build fails because install scripts were skipped, with the per-session toggle (D-044) | todo |
 
 ## Phase 14 — Experience levels, explanations, activity history (addendum §2, §3, §8, §9, §11; D-024, D-025)
 | ID | Task | Status |
 |----|------|--------|
 | 14.1 | `ui`, `git`, `recovery` config sections with validation; setup-time level choice, changeable later | todo |
-| 14.2 | Operation availability matrix (addendum 7.1) and progressive disclosure | todo |
+| 14.2 | Operation availability matrix (addendum 7.1); disclosure per screen ("More options", remembered) and a command palette; levels set defaults only (D-048) | todo |
 | 14.3 | Plain-language explanations with optional technical details | todo |
 | 14.4 | Activity history (persistent, local; reversible flag never overstated) | todo |
 | 14.5 | Test: experience level never changes security requirements | todo |
@@ -165,13 +185,14 @@ The design brief is Nishant's `docs/ui/DESIGN.md`. Every UI task follows it and 
 | 15.5 | Inspector, session teardown ledger, diagnostics (expert) | todo |
 | 15.6 | UI rules verification: pty captures at 80×24/120×40/200×60, bans audit, token grep, extreme content | todo |
 
-## Phase 16 — GUI, embedded local web UI (addendum §4.2; D-031, D-032; spec `docs/ui/DESIGN.md`)
+## Phase 16 — GUI, embedded local web UI (addendum §4.2; D-031, D-032, D-049; spec `docs/ui/DESIGN.md`)
+Starts after the TUI passes the user journeys of 13.0 (D-047).
 Every UI task follows `docs/ui/DESIGN.md` and `UI-DESIGN-RULES.md` as written, including the section 6 checklist.
 | ID | Task | Status |
 |----|------|--------|
 | 16.0 | `tokens.css` copied from the spec, IBM Plex fonts embedded with licence, before any component | todo |
-| 16.1 | Local server per D-032: `127.0.0.1:0` default, `--ui-port` fails closed if occupied, URL with one-time token printed, `xdg-open` when `DISPLAY`/`WAYLAND_DISPLAY` set unless `--no-open` | todo |
-| 16.1a | `/auth` single-use token → `HttpOnly; SameSite=Strict` cookie and 302 to `/`; replay/expiry gets a plain error; Host/Origin checks; no CORS; token never logged; tests for each | todo |
+| 16.1 | Local server per D-032: `127.0.0.1:0` default, `--ui-port` fails closed if occupied, `launch.html` with the code in its fragment, path printed and no token on any command line or URL, printed short code as fallback (D-049), `xdg-open` when `DISPLAY`/`WAYLAND_DISPLAY` set unless `--no-open` | todo |
+| 16.1a | `/auth` single-use token → `HttpOnly; SameSite=Strict` cookie and 302 to `/`; replay/expiry gets a plain error; Host/Origin checks; WebSocket Origin check; CSP; CSRF token on mutations; port-qualified random cookie name; idle expiry; no CORS; token never logged; tests for each | todo |
 | 16.2 | Conformance test: UI port unreachable from inside the sandbox, directly and via the egress proxy | todo |
 | 16.3 | Views A–F of the spec (preflight, device auth with QR, workbench, activity, inspector, teardown) and the disclosure matrix | todo |
 | 16.4 | Verification: screenshots at 360/768/1440 px, bans audit, token grep, extremes, keyboard/focus/landmarks/contrast | todo |
