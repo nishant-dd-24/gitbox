@@ -18,16 +18,23 @@ import (
 
 func TestParseGit(t *testing.T) {
 	good := map[string]GitArgs{
-		"git octo/x status":                    {Action: "status"},
-		"git default branches":                 {Action: "branches"},
-		"git octo/x log main~2 --limit 5":      {Action: "log", Rev: "main~2", Limit: 5},
-		"git octo/x diff --staged -- a.txt -b": {Action: "diff", Staged: true, Paths: []string{"a.txt", "-b"}},
-		"git octo/x save -m Fix -- a.txt":      {Action: "save", Message: "Fix", Paths: []string{"a.txt"}},
-		"git octo/x upload":                    {Action: "upload"},
-		"git octo/x get":                       {Action: "get"},
-		"git octo/x new-branch idea --from v1": {Action: "new-branch", Branch: "idea", From: "v1"},
-		"git default switch main":              {Action: "switch", Branch: "main"},
-		"git octo/x delete-branch idea":        {Action: "delete-branch", Branch: "idea"},
+		"git octo/x status":                        {Action: "status"},
+		"git default branches":                     {Action: "branches"},
+		"git octo/x log main~2 --limit 5":          {Action: "log", Rev: "main~2", Limit: 5},
+		"git octo/x diff --staged -- a.txt -b":     {Action: "diff", Staged: true, Paths: []string{"a.txt", "-b"}},
+		"git octo/x save -m Fix -- a.txt":          {Action: "save", Message: "Fix", Paths: []string{"a.txt"}},
+		"git octo/x upload":                        {Action: "upload"},
+		"git octo/x get":                           {Action: "get"},
+		"git octo/x new-branch idea --from v1":     {Action: "new-branch", Branch: "idea", From: "v1"},
+		"git default switch main":                  {Action: "switch", Branch: "main"},
+		"git octo/x delete-branch idea":            {Action: "delete-branch", Branch: "idea"},
+		"git octo/x combine idea":                  {Action: "combine", Rev: "idea"},
+		"git octo/x conflicts":                     {Action: "conflicts"},
+		"git octo/x conflicts a.txt":               {Action: "conflicts", Paths: []string{"a.txt"}},
+		"git octo/x resolve --keep mine a b":       {Action: "resolve", Keep: "mine", Paths: []string{"a", "b"}},
+		"git octo/x resolve a --keep edited -- -c": {Action: "resolve", Keep: "edited", Paths: []string{"a", "-c"}},
+		"git default finish":                       {Action: "finish"},
+		"git default abort":                        {Action: "abort"},
 	}
 	for line, want := range good {
 		o, err := Parse(strings.Fields(line))
@@ -46,6 +53,9 @@ func TestParseGit(t *testing.T) {
 		"git octo/x upload -m x", "git octo/x get --limit 2", "git octo/x upload -- a.txt", "git octo/x get --force",
 		"git octo/x switch", "git octo/x switch a b", "git octo/x new-branch", "git octo/x switch x --from y",
 		"git octo/x delete-branch", "git octo/x log --from x",
+		"git octo/x combine", "git octo/x combine a b", "git octo/x conflicts a b", "git octo/x resolve a",
+		"git octo/x resolve --keep mine", "git octo/x resolve --keep ours a", "git octo/x save --keep mine",
+		"git octo/x finish x", "git octo/x abort --keep mine",
 	} {
 		if _, err := Parse(strings.Fields(line)); !errors.Is(err, ErrUsage) {
 			t.Errorf("%s: %v", line, err)
@@ -221,5 +231,86 @@ func TestBranchCommands(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "new-branch idea --from "+idea) {
 		t.Fatalf("no way back shown:\n%s", out.String())
+	}
+}
+
+// Combining asks first, lists conflicts with the next steps, shows both
+// versions with each line escaped, and finishes or aborts after a yes.
+func TestCombineCommands(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Ada", "-c", "user.email=a@example.com"}, args...)...)
+		c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(name, text, msg string) {
+		t.Helper()
+		os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644)
+		run("add", name)
+		run("commit", "-q", "-m", msg)
+	}
+	run("init", "-q", "-b", "main")
+	commit("a.txt", "x\n", "Add a.txt")
+	run("checkout", "-q", "-b", "idea")
+	commit("a.txt", "theirs \x1b[31mred\n", "Idea")
+	run("checkout", "-q", "main")
+	commit("a.txt", "mine\n", "Main")
+	start := run("rev-parse", "HEAD")
+	a := &app.App{Repo: "octo/x", Runner: inProcess{dir: dir}, Identity: &gitop.Identity{Name: "Ada", Email: "a@example.com"}}
+	ctx := context.Background()
+	var out, errb bytes.Buffer
+	env := Env{Stdout: &out, Stderr: &errb}
+
+	env.Stdin = strings.NewReader("n\n")
+	if code := runCombine(ctx, a, "octo/x", "idea", env); code != ExitFailure || run("rev-parse", "HEAD") != start {
+		t.Fatalf("combined without a yes: %d", code)
+	}
+	if !strings.Contains(out.String(), "Idea") {
+		t.Fatalf("incoming checkpoint not listed:\n%s", out.String())
+	}
+	out.Reset()
+	env.Stdin = strings.NewReader("y\n")
+	if code := runCombine(ctx, a, "octo/x", "idea", env); code != ExitOK || !strings.Contains(out.String(), "conflicts PATH") {
+		t.Fatalf("combine: %d\n%s%s", code, out.String(), errb.String())
+	}
+	out.Reset()
+	if code := runConflicts(ctx, a, "octo/x", []string{"a.txt"}, env); code != ExitOK {
+		t.Fatalf("conflicts: %d %s", code, errb.String())
+	}
+	if s := out.String(); strings.Contains(s, "\x1b") || !strings.Contains(s, "│ mine") || !strings.Contains(s, "│ theirs") {
+		t.Fatalf("versions:\n%q", s)
+	}
+
+	// Abort asks; yes goes back.
+	env.Stdin = strings.NewReader("n\n")
+	if code := runAbort(ctx, a, env); code != ExitFailure {
+		t.Fatalf("aborted without a yes: %d", code)
+	}
+	env.Stdin = strings.NewReader("y\n")
+	if code := runAbort(ctx, a, env); code != ExitOK || run("rev-parse", "HEAD") != start || run("status", "--porcelain") != "" {
+		t.Fatalf("abort: %d %s", code, errb.String())
+	}
+
+	// Again, settled with mine, then finished after a yes.
+	env.Stdin = strings.NewReader("y\n")
+	runCombine(ctx, a, "octo/x", "idea", env)
+	out.Reset()
+	if code := runResolve(ctx, a, "octo/x", GitArgs{Keep: "mine", Paths: []string{"a.txt"}}, env); code != ExitOK || !strings.Contains(out.String(), "finish") {
+		t.Fatalf("resolve: %d\n%s%s", code, out.String(), errb.String())
+	}
+	env.Stdin = strings.NewReader("y\n")
+	if code := runFinish(ctx, a, env); code != ExitOK || run("rev-list", "--count", "HEAD") != "4" {
+		t.Fatalf("finish: %d %s", code, errb.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "mine\n" {
+		t.Fatalf("a.txt = %q", b)
 	}
 }

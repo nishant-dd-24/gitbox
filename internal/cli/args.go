@@ -79,13 +79,14 @@ type Options struct {
 // GitArgs are the arguments of `gitbox git` (PLAN 13.2): read-only Git
 // operations on a workspace, each run in its own sandbox.
 type GitArgs struct {
-	Action string   // "status", "log", "branches", "diff", "save", "upload", "get", "new-branch", "switch" or "delete-branch"
+	Action string   // one of the actions in the usage text
+	Keep   string   // resolve: "mine", "theirs" or "edited"
 	Branch string   // new-branch, switch, delete-branch: the branch
 	From   string   // new-branch: where it starts ("" is the current checkpoint)
-	Rev    string   // log: where to start ("" is the current commit)
+	Rev    string   // log: where to start ("" is the current commit); combine: what comes in
 	Limit  int      // log: how many commits (0 is 20)
 	Staged bool     // diff: what the next checkpoint would hold
-	Paths  []string // diff: the files to show; save: the files to save
+	Paths  []string // diff: the files to show; save: the files to save; conflicts, resolve: the files
 	// Message is save's description (-m); without it the user is asked,
 	// with a suggestion.
 	Message string
@@ -437,6 +438,17 @@ Commands:
                         delete a branch on this computer after a yes; one
                         with work no other branch has needs its name typed,
                         and its last checkpoint is kept
+  git OWNER/REPO|default combine REV
+                        review and combine (merge) another branch into this
+                        one; asks first; stops at conflicts for you to settle
+  git OWNER/REPO|default conflicts [PATH]
+                        list the files still to settle, or show both
+                        versions of one
+  git OWNER/REPO|default resolve --keep mine|theirs|edited -- PATH...
+                        settle files: keep one side, or the file as you
+                        edited it (refused while conflict markers remain)
+  git OWNER/REPO|default finish | abort
+                        record the combination, or go back to before it
   git OWNER/REPO upload  review and upload the current branch's checkpoints
                         to GitHub; asks first, never overwrites newer work
   git OWNER/REPO get     get the latest checkpoints from GitHub into the
@@ -491,6 +503,10 @@ func parseGit(args []string) (*Options, error) {
 			g.Message, err = value()
 		case name == "--from":
 			g.From, err = value()
+		case name == "--keep":
+			if g.Keep, err = value(); err == nil && keepTake[g.Keep] == "" {
+				err = usageErr("unknown --keep %q (want mine, theirs or edited)", g.Keep)
+			}
 		case name == "--limit":
 			var v string
 			if v, err = value(); err == nil {
@@ -514,14 +530,14 @@ func parseGit(args []string) (*Options, error) {
 		}
 	}
 	if len(pos) < 2 {
-		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload, get, new-branch, switch or delete-branch)")
+		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish or abort)")
 	}
 	o.Repo, g.Action, pos = pos[0], pos[1], pos[2:]
 	if o.Repo == "default" {
 		o.Repo = ""
 	}
 	switch g.Action {
-	case "status", "branches", "upload", "get":
+	case "status", "branches", "upload", "get", "finish", "abort":
 		if len(pos) > 0 {
 			return nil, usageErr("git %s takes no arguments", g.Action)
 		}
@@ -537,12 +553,27 @@ func parseGit(args []string) (*Options, error) {
 			return nil, usageErr("git %s takes one branch name", g.Action)
 		}
 		g.Branch = pos[0]
+	case "combine":
+		if len(pos) != 1 {
+			return nil, usageErr("git combine takes one branch or checkpoint")
+		}
+		g.Rev = pos[0]
+	case "conflicts", "resolve":
+		if len(pos) > 0 {
+			g.Paths = append(pos, g.Paths...)
+		}
+		if g.Action == "conflicts" && len(g.Paths) > 1 {
+			return nil, usageErr("git conflicts shows one file at a time")
+		}
+		if g.Action == "resolve" && (len(g.Paths) == 0 || g.Keep == "") {
+			return nil, usageErr("git resolve needs --keep mine|theirs|edited and the files: git %s resolve --keep mine -- PATH...", workspaceName(o.Repo))
+		}
 	case "diff", "save":
 		if len(pos) > 0 {
 			return nil, usageErr("put the files after --: git %s %s -- PATH...", o.Repo, g.Action)
 		}
 	default:
-		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch or delete-branch)", g.Action)
+		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish or abort)", g.Action)
 	}
 	if g.Message != "" && g.Action != "save" {
 		return nil, usageErr("-m only applies to git save")
@@ -550,14 +581,17 @@ func parseGit(args []string) (*Options, error) {
 	if g.From != "" && g.Action != "new-branch" {
 		return nil, usageErr("--from only applies to git new-branch")
 	}
+	if g.Keep != "" && g.Action != "resolve" {
+		return nil, usageErr("--keep only applies to git resolve")
+	}
 	if g.Limit != 0 && g.Action != "log" {
 		return nil, usageErr("--limit only applies to git log")
 	}
 	if g.Staged && g.Action != "diff" {
 		return nil, usageErr("--staged only applies to git diff")
 	}
-	if len(g.Paths) > 0 && g.Action != "diff" && g.Action != "save" {
-		return nil, usageErr("files only apply to git diff and git save")
+	if len(g.Paths) > 0 && g.Action != "diff" && g.Action != "save" && g.Action != "conflicts" && g.Action != "resolve" {
+		return nil, usageErr("files only apply to git diff, save, conflicts and resolve")
 	}
 	return o, nil
 }

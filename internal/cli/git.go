@@ -83,6 +83,16 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 		return runSwitch(ctx, a, g.Branch, env)
 	case "delete-branch":
 		return runDeleteBranch(ctx, a, opts.Repo, g.Branch, env)
+	case "combine":
+		return runCombine(ctx, a, opts.Repo, g.Rev, env)
+	case "conflicts":
+		return runConflicts(ctx, a, opts.Repo, g.Paths, env)
+	case "resolve":
+		return runResolve(ctx, a, opts.Repo, g, env)
+	case "finish":
+		return runFinish(ctx, a, env)
+	case "abort":
+		return runAbort(ctx, a, env)
 	case "diff":
 		var d *gitop.Diff
 		if d, err = a.Changes(ctx, g.Staged, g.Paths); err == nil {
