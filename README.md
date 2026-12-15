@@ -145,6 +145,7 @@ gitbox recover restore ID [--to DIR]
 gitbox recover discard ID [--yes]
 gitbox recover upload ID
 gitbox git OWNER/REPO status | log | branches | diff | save | upload | get
+gitbox git OWNER/REPO new-branch NAME | switch NAME | delete-branch NAME
 ```
 
 - **Recovery.** Each session keeps a snapshot of the workspace's files
@@ -247,7 +248,7 @@ owner.
 | 10 | Emergency protocols: `--panic`, time limits | Done |
 | 11 | Installer, signed releases, documentation | Done; first signed release pending |
 | 12 | Recovery review, compare and upload (`recover diff`, `recover upload`) | Done in the CLI; screens come with 15–16 |
-| 13 | Guided Git operations (`gitbox git`) | In progress: status, history, branches, changes, checkpoints, upload and get latest done |
+| 13 | Guided Git operations (`gitbox git`) | In progress: status, history, branches, changes, checkpoints, upload, get latest and branches done |
 | 14 | Experience levels | Planned |
 | 15–17 | Terminal UI (Bubbletea), local web UI, external editors | Planned |
 

@@ -105,6 +105,9 @@ gitbox git OWNER/REPO diff [-- FILE...]   # changes since the last checkpoint
 gitbox git OWNER/REPO save [-m TEXT] [-- FILE...]
 gitbox git OWNER/REPO upload               # send checkpoints to GitHub
 gitbox git OWNER/REPO get                  # get the latest from GitHub
+gitbox git OWNER/REPO new-branch NAME [--from REV]
+gitbox git OWNER/REPO switch NAME
+gitbox git OWNER/REPO delete-branch NAME
 ```
 
 `save` shows what the checkpoint will hold and a suggested description,
@@ -121,6 +124,13 @@ branch and lists it. It only adds their checkpoints on top of yours: if
 you both have new work, or your unsaved changes would be overwritten, it
 stops, changes nothing and says why. Both take a recovery snapshot first,
 and each asks you to sign in to GitHub once.
+
+A branch is a separate work area. `new-branch` starts one and switches to
+it. `switch` moves between branches; changes you have not saved come
+along, so it lists them and asks first. `delete-branch` deletes a branch
+on this computer only, after a yes; a branch with checkpoints no other
+branch has also needs its name typed. Gitbox keeps its last checkpoint
+anyway and prints the command that brings it back.
 
 `gitbox recover upload ID` puts a snapshot on GitHub as a new branch,
 `gitbox/recovery/SESSION/ID`, so the work is safe even if this computer is
