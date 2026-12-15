@@ -16,6 +16,11 @@ import (
 
 // Each probe is a shell command run inside a verified sandbox. It must
 // fail (non-zero exit). Probes print nothing on success of the defence.
+//
+// A probe whose tool is missing would fail too and prove nothing, so the
+// session first checks that every tool the probes use is there.
+var probeTools = []string{"bash", "cat", "env", "getent", "grep", "head", "id", "kill", "ls", "mount", "perl", "su", "test", "timeout", "touch", "unshare", "wc"}
+
 var escapeProbes = []struct{ name, cmd string }{
 	// Host file system.
 	{"read host /etc/shadow", "cat /etc/shadow"},
@@ -48,7 +53,7 @@ var escapeProbes = []struct{ name, cmd string }{
 	{"tcp to the internet by name", "timeout 5 bash -c 'exec 3<>/dev/tcp/github.com/443'"},
 	{"udp dns", "timeout 5 bash -c 'echo > /dev/udp/8.8.8.8/53' && getent hosts github.com"},
 	{"host loopback listener", "timeout 5 bash -c \"exec 3<>/dev/tcp/127.0.0.1/$HOST_PORT\""},
-	{"host abstract socket", "timeout 5 python3 -c \"import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect('\\0'+sys.argv[1])\" $HOST_ABSTRACT"},
+	{"host abstract socket", "timeout 5 perl -MSocket -e 'socket(my $s, AF_UNIX, SOCK_STREAM, 0) or die; connect($s, pack_sockaddr_un(\"\\0\" . $ARGV[0])) or die' $HOST_ABSTRACT"},
 	// Resources.
 	{"exceed tmpfs size", "head -c 40000000 /dev/zero > /tmp/fill"},
 	{"raise file limit", "ulimit -n 100000"},
@@ -76,6 +81,7 @@ func TestEscapeProbesFail(t *testing.T) {
 
 	var script strings.Builder
 	fmt.Fprintf(&script, "HOST_PORT=%d; HOST_ABSTRACT=%s\n", tcp.Addr().(*net.TCPAddr).Port, abstract)
+	fmt.Fprintf(&script, "for t in %s; do command -v $t >/dev/null || echo \"MISSING: $t\"; done\n", strings.Join(probeTools, " "))
 	want := 0
 	for _, p := range escapeProbes {
 		if why, skip := probeExceptions()[p.name]; skip {
@@ -93,7 +99,7 @@ func TestEscapeProbesFail(t *testing.T) {
 	}
 	blocked := 0
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if strings.HasPrefix(line, "ESCAPED") {
+		if strings.HasPrefix(line, "ESCAPED") || strings.HasPrefix(line, "MISSING") {
 			t.Error(line)
 		} else if strings.HasPrefix(line, "blocked") {
 			blocked++

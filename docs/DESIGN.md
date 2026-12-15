@@ -152,7 +152,7 @@ Session (`internal/cgroup`, D-030): the supervisor moves itself into `<base>/git
 
 tmpfs sizes use bwrap `--size`. `RLIMIT_NOFILE` is set on the bwrap process.
 
-System call filter (Phase 7, D-035): `__init` installs a seccomp denylist on every thread before anything is probed or run, in both backends; the verification requires it. `ptrace` stays allowed, since only sandbox processes are visible.
+System call filter (Phase 7, D-035, D-038): `__init` installs a seccomp denylist on every thread before anything is probed or run, in both backends. The verification calls every refused call with harmless arguments and requires the filter's answer to each, and requires the SHA-256 of the installed program to equal Gitbox's, so a weaker filter that happens to give the same answers is refused. `ptrace` and `process_vm_*` are refused unless the session is started with `--allow-debugging`.
 
 ## 10. Authentication (SRS §6.5, §6.6)
 

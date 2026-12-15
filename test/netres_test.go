@@ -127,10 +127,11 @@ func cgroupParams(t *testing.T, cmd ...string) (session.Params, string) {
 // res-memory: allocating far beyond memory.max ends in the OOM killer
 // inside the session cgroup, never in a host-wide OOM or a hang.
 func TestMemoryLimitEnforced(t *testing.T) {
-	// The bytes object is written in full, so every page is resident;
-	// a pipeline through tail would keep only a few megabytes.
-	p, outPath := cgroupParams(t, "/usr/bin/python3", "-c",
-		`b = b"x" * 400_000_000; print("survived", len(b))`)
+	// Perl writes the repeated string in full, so every page is resident;
+	// a pipeline through tail would keep only a few megabytes. Perl is in
+	// every Debian base image, the container runtime image included.
+	p, outPath := cgroupParams(t, "/usr/bin/perl", "-e",
+		`my $b = "x" x 400_000_000; print "survived ", length($b), "\n";`)
 	p.Config.Limits.MemoryMiB = 64
 	code, err := session.Run(context.Background(), p)
 	if err != nil {
@@ -142,25 +143,24 @@ func TestMemoryLimitEnforced(t *testing.T) {
 	if strings.Contains(string(out), "survived") || code == 0 {
 		t.Fatalf("allocation of 400 MB succeeded under a 64 MiB limit (exit %d): %s", code, out)
 	}
+	// Only a kill counts: a command that could not start (122, 126, 127)
+	// or failed on its own would pass the check above and prove nothing.
+	if code <= 128 {
+		t.Fatalf("command ended with status %d, not killed by a signal: %s", code, out)
+	}
 }
 
 // res-pids: process creation stops at pids.max.
 func TestPidsLimitEnforced(t *testing.T) {
-	p, outPath := cgroupParams(t, "/usr/bin/python3", "-c", `
-import os, time
-n = 0
-kids = []
-for _ in range(200):
-    try:
-        pid = os.fork()
-    except OSError:
-        break
-    if pid == 0:
-        time.sleep(30)
-        os._exit(0)
-    kids.append(pid)
-    n += 1
-print("forked", n)
+	p, outPath := cgroupParams(t, "/usr/bin/perl", "-e", `
+my $n = 0;
+for (1 .. 200) {
+    my $pid = fork;
+    last unless defined $pid;
+    if ($pid == 0) { sleep 30; exit 0 }
+    $n++;
+}
+print "forked $n\n";
 `)
 	p.Config.Limits.Pids = 32
 	code, err := session.Run(context.Background(), p)

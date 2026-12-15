@@ -55,6 +55,17 @@ func (h *hostTerminal) waitFor(t *testing.T, s string) {
 	}
 }
 
+// logOnFailure shows the session's log when the test fails while the
+// session still runs (waitFor gives up before Run returns).
+func logOnFailure(t *testing.T, msgs fmt.Stringer) {
+	t.Cleanup(func() {
+		if t.Failed() {
+			time.Sleep(time.Second) // let Run report how it ended
+			t.Logf("session log:\n%s", msgs)
+		}
+	})
+}
+
 type runResult struct {
 	code int
 	err  error
@@ -94,6 +105,7 @@ func TestSessionTerminalRelayResizeAndRestore(t *testing.T) {
 		`echo "dev=$(stat -L -c %d:%i /proc/self/fd/0) size=$(stty size)"; echo ready; `+
 			`while [ "$(stty size)" != "50 150" ]; do sleep 0.05; done; echo resized; read x; echo got-$x; exit 7`)
 	p.Stdin, p.Stdout = h.slave, h.slave
+	logOnFailure(t, msgs)
 	ch := runAsync(p)
 	h.waitFor(t, "ready")
 	if raw, _ := pty.GetMode(h.slave.Fd()); raw.Lflag&syscall.ICANON != 0 {
@@ -126,6 +138,7 @@ func TestSessionEndsWhenTerminalCloses(t *testing.T) {
 	h := newHostTerminal(t)
 	p, msgs, _ := sessionParams(t, "octo/hangup", "/bin/sh", "-c", "echo ready; sleep 300")
 	p.Stdin, p.Stdout = h.slave, h.slave
+	logOnFailure(t, msgs)
 	ch := runAsync(p)
 	h.waitFor(t, "ready")
 	start := time.Now()
