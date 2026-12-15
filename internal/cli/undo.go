@@ -33,6 +33,9 @@ func runDiscard(ctx context.Context, a *app.App, paths []string, env Env) int {
 			sayf(w, "  %-14s %s\n", what, oneLine(f.Path))
 		}
 	}
+	if plan.Untouched > 0 {
+		sayf(w, "%s that Git does not track yet stay as they are; name them to delete them.\n", count(plan.Untouched, "new file"))
+	}
 	if !confirm(env, "Discard these changes?") {
 		sayln(env.Stderr, "gitbox: not discarded; nothing was changed.")
 		return ExitFailure

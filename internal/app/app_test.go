@@ -548,14 +548,20 @@ func TestJourneyUndo(t *testing.T) {
 		t.Fatalf("discard an unchanged file: %v", err)
 	}
 	d, err := a.PlanDiscard(ctx, nil)
-	if err != nil || len(d.Files) != 2 {
+	if err != nil || len(d.Files) != 1 || d.Files[0].Path != "notes.txt" || d.Untouched != 1 {
 		t.Fatalf("plan discard: %+v %v", d, err)
 	}
-	if st, err := a.Discard(ctx, d); err != nil || len(st.Files) != 0 {
+	if st, err := a.Discard(ctx, d); err != nil || len(st.Files) != 1 {
 		t.Fatalf("discard: %+v %v", st, err)
 	}
 	if _, err := a.PlanDiscard(ctx, nil); problemKind(t, err) != ProblemInput {
-		t.Fatalf("nothing to discard: %v", err)
+		t.Fatalf("only an untracked file: %v", err)
+	}
+	if d, err = a.PlanDiscard(ctx, []string{"scratch.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := a.Discard(ctx, d); err != nil || len(st.Files) != 0 {
+		t.Fatalf("discard a named new file: %+v %v", st, err)
 	}
 
 	// Revert.

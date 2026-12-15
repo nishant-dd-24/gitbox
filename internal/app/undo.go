@@ -32,10 +32,15 @@ func busy(st *gitop.Status) error {
 // DiscardPlan is what discarding would change.
 type DiscardPlan struct {
 	Files []gitop.File
+	// Untouched counts new files Git does not track that are left alone
+	// because they were not named.
+	Untouched int
 }
 
-// PlanDiscard reviews discarding paths, or every changed file when none
-// are given. Only files with changes can be named.
+// PlanDiscard reviews discarding paths or, when none are given, the
+// changes to every file Git tracks. New files Git does not track yet
+// (a .env, say) are deleted only when named. Only files with changes can
+// be named.
 func (a *App) PlanDiscard(ctx context.Context, paths []string) (*DiscardPlan, error) {
 	st, err := a.Status(ctx)
 	if err != nil {
@@ -50,7 +55,13 @@ func (a *App) PlanDiscard(ctx context.Context, paths []string) (*DiscardPlan, er
 	}
 	p := &DiscardPlan{}
 	if len(paths) == 0 {
-		p.Files = st.Files
+		for _, f := range st.Files {
+			if f.Kind == gitop.KindUntracked {
+				p.Untouched++
+			} else {
+				p.Files = append(p.Files, f)
+			}
+		}
 	} else {
 		seen := map[string]bool{}
 		for _, name := range paths {
@@ -65,7 +76,12 @@ func (a *App) PlanDiscard(ctx context.Context, paths []string) (*DiscardPlan, er
 		}
 	}
 	if len(p.Files) == 0 {
-		return nil, &Problem{Kind: ProblemInput, What: "There are no changes to discard."}
+		pr := &Problem{Kind: ProblemInput, What: "There are no changes to discard."}
+		if p.Untouched > 0 {
+			pr.What = "Only new files that Git does not track have changed."
+			pr.Next = "Name the ones to delete: discard -- FILE..."
+		}
+		return nil, pr
 	}
 	var conflicts []string
 	for _, f := range p.Files {
