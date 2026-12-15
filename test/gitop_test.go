@@ -78,6 +78,24 @@ func TestGitOpInSandbox(t *testing.T) {
 	if len(after) != len(before)+1 || after[len(after)-1].Manifest == nil || after[len(after)-1].Manifest.Reason != "before-git-op" {
 		t.Fatalf("snapshots before %d after %+v", len(before), after)
 	}
+
+	// PLAN 13.7, addendum §10.1: with no recovery snapshot possible, a
+	// writing operation does not run.
+	os.Chmod(st.Dir(), 0o750)
+	defer os.Chmod(st.Dir(), 0o700)
+	req := gitop.Request{Version: gitop.Version, Op: gitop.OpDiscard, Paths: []string{"new.txt"}}
+	b, _ := json.Marshal(req)
+	var out []byte
+	p.GitOp = &session.GitOp{Name: "discard", Request: b, Write: true, Result: &out}
+	if _, err := session.Run(context.Background(), p); err == nil || !strings.Contains(err.Error(), "not run") {
+		t.Fatalf("discard with no snapshot: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "new.txt")); err != nil {
+		t.Fatalf("a write ran without a snapshot: %v", err)
+	}
+	if _, err := run(false); err != nil {
+		t.Fatalf("a read needs no snapshot: %v", err)
+	}
 }
 
 // PLAN 13.4 (D-054): a network operation signs in and reaches GitHub only
