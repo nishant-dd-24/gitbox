@@ -135,7 +135,7 @@ func runReset(ctx context.Context, a *app.App, repo string, g GitArgs, env Env) 
 	if len(plan.Lost) > 0 {
 		sayf(w, "\nUnsaved changes to %s would be thrown away:\n", count(len(plan.Lost), "file"))
 		for _, f := range plan.Lost {
-			sayf(w, "  %-22s %s\n", fileState(f), oneLine(f.Path))
+			sayf(w, "  %-22s %s\n", app.FileState(f), oneLine(f.Path))
 		}
 	}
 	in := bufio.NewReader(env.Stdin)

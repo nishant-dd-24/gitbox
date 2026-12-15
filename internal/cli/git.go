@@ -173,28 +173,11 @@ func showStatus(w io.Writer, s *gitop.Status) {
 	sayf(w, "Changed files (%d):\n", len(s.Files))
 	for _, f := range s.Files {
 		if f.Kind == gitop.KindRenamed {
-			sayf(w, "  %-22s %s -> %s\n", fileState(f), oneLine(f.Orig), oneLine(f.Path))
+			sayf(w, "  %-22s %s -> %s\n", app.FileState(f), oneLine(f.Orig), oneLine(f.Path))
 		} else {
-			sayf(w, "  %-22s %s\n", fileState(f), oneLine(f.Path))
+			sayf(w, "  %-22s %s\n", app.FileState(f), oneLine(f.Path))
 		}
 	}
-}
-
-func fileState(f gitop.File) string {
-	switch f.Kind {
-	case gitop.KindConflict:
-		return "conflict"
-	case gitop.KindUntracked:
-		return "new, not tracked"
-	}
-	words := map[string]string{"M": "modified", "A": "added", "D": "deleted", "T": "type changed", "R": "renamed", "C": "copied"}
-	if f.Index != "." && f.Worktree != "." {
-		return words[f.Worktree] + ", partly staged"
-	}
-	if f.Index != "." {
-		return words[f.Index] + ", staged"
-	}
-	return words[f.Worktree]
 }
 
 func showLog(w io.Writer, l *gitop.Log) {
@@ -325,9 +308,9 @@ func runSave(ctx context.Context, a *app.App, g GitArgs, env Env) int {
 	sayf(w, "\nThe checkpoint will save %s (%s):\n", count(len(plan.Files), "file"), where)
 	for _, f := range plan.Files {
 		if f.Kind == gitop.KindRenamed {
-			sayf(w, "  %-22s %s -> %s\n", fileState(f), oneLine(f.Orig), oneLine(f.Path))
+			sayf(w, "  %-22s %s -> %s\n", app.FileState(f), oneLine(f.Orig), oneLine(f.Path))
 		} else {
-			sayf(w, "  %-22s %s\n", fileState(f), oneLine(f.Path))
+			sayf(w, "  %-22s %s\n", app.FileState(f), oneLine(f.Path))
 		}
 	}
 	if plan.Diff != nil && len(plan.Diff.Files) > 0 {
@@ -440,7 +423,7 @@ func runSwitch(ctx context.Context, a *app.App, branch string, env Env) int {
 	if len(plan.Unsaved) > 0 {
 		sayf(w, "%s not in a checkpoint will come with you to %s:\n", count(len(plan.Unsaved), "changed file"), oneLine(branch))
 		for _, f := range plan.Unsaved {
-			sayf(w, "  %-22s %s\n", fileState(f), oneLine(f.Path))
+			sayf(w, "  %-22s %s\n", app.FileState(f), oneLine(f.Path))
 		}
 		sayln(w, "To keep them on the branch you are on, save a checkpoint first.")
 		if !confirm(env, "Switch to "+oneLine(branch)+" with them?") {

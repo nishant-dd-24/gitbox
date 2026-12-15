@@ -125,3 +125,22 @@ func (a *App) Changes(ctx context.Context, staged bool, paths []string) (*gitop.
 	}
 	return r.Diff, nil
 }
+
+// FileState describes a changed file's state in plain words, as every
+// interface lists it.
+func FileState(f gitop.File) string {
+	switch f.Kind {
+	case gitop.KindConflict:
+		return "conflict"
+	case gitop.KindUntracked:
+		return "new, not tracked"
+	}
+	words := map[string]string{"M": "modified", "A": "added", "D": "deleted", "T": "type changed", "R": "renamed", "C": "copied"}
+	if f.Index != "." && f.Worktree != "." {
+		return words[f.Worktree] + ", partly staged"
+	}
+	if f.Index != "." {
+		return words[f.Index] + ", staged"
+	}
+	return words[f.Worktree]
+}

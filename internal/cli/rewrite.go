@@ -28,7 +28,7 @@ func runAmend(ctx context.Context, a *app.App, g GitArgs, repo string, env Env) 
 	if len(plan.Files) > 0 {
 		sayln(w, "Files added to it, as they are now:")
 		for _, f := range plan.Files {
-			sayf(w, "  %-22s %s\n", fileState(f), oneLine(f.Path))
+			sayf(w, "  %-22s %s\n", app.FileState(f), oneLine(f.Path))
 		}
 	}
 	if plan.OnGitHub {
