@@ -301,7 +301,7 @@ func (m *Manager) Destroy(id ID, confirm func(prompt string) (string, error)) er
 	if strings.TrimSpace(answer) != id.Repo {
 		return errors.New("confirmation did not match; nothing was deleted")
 	}
-	if err := os.RemoveAll(p); err != nil {
+	if err := removeTree(p); err != nil {
 		return err
 	}
 	if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
