@@ -73,6 +73,16 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 		return runUpload(ctx, a, env)
 	case "get":
 		return runGet(ctx, a, env)
+	case "new-branch":
+		var m *gitop.Moved
+		if m, err = a.NewBranch(ctx, g.Branch, g.From); err == nil {
+			sayln(env.Stdout, app.ExplainBranch)
+			sayf(env.Stdout, "Created %s at %s and switched to it. Unsaved changes came along.\n", oneLine(m.Branch), short(m.New))
+		}
+	case "switch":
+		return runSwitch(ctx, a, g.Branch, env)
+	case "delete-branch":
+		return runDeleteBranch(ctx, a, opts.Repo, g.Branch, env)
 	case "diff":
 		var d *gitop.Diff
 		if d, err = a.Changes(ctx, g.Staged, g.Paths); err == nil {
@@ -377,7 +387,75 @@ func runGet(ctx context.Context, a *app.App, env Env) int {
 	return ExitOK
 }
 
-// confirm asks question and says whether the answer was yes.
+// runSwitch switches branches, listing unsaved changes first and asking
+// when there are any (addendum §5.4).
+func runSwitch(ctx context.Context, a *app.App, branch string, env Env) int {
+	plan, err := a.PlanSwitch(ctx, branch)
+	if err != nil {
+		showProblem(env.Stderr, err)
+		return ExitFailure
+	}
+	w := env.Stdout
+	if len(plan.Unsaved) > 0 {
+		sayf(w, "%s not in a checkpoint will come with you to %s:\n", count(len(plan.Unsaved), "changed file"), oneLine(branch))
+		for _, f := range plan.Unsaved {
+			sayf(w, "  %-22s %s\n", fileState(f), oneLine(f.Path))
+		}
+		sayln(w, "To keep them on the branch you are on, save a checkpoint first.")
+		if !confirm(env, "Switch to "+oneLine(branch)+" with them?") {
+			sayln(env.Stderr, "gitbox: not switched; nothing was changed.")
+			return ExitFailure
+		}
+	}
+	m, err := a.Switch(ctx, plan)
+	if err != nil {
+		showProblem(env.Stderr, err)
+		return ExitFailure
+	}
+	if plan.FromGitHub {
+		sayf(w, "Now on %s at %s, made from GitHub's copy.\n", oneLine(m.Branch), short(m.New))
+	} else {
+		sayf(w, "Now on %s at %s.\n", oneLine(m.Branch), short(m.New))
+	}
+	return ExitOK
+}
+
+// runDeleteBranch deletes a branch after a yes; a branch with work no
+// other branch has also needs its name typed (addendum §7.1).
+func runDeleteBranch(ctx context.Context, a *app.App, repo, branch string, env Env) int {
+	env.Stdin = bufio.NewReader(env.Stdin) // one reader for both answers
+	if !confirm(env, "Delete the branch "+oneLine(branch)+" on this computer? A copy on GitHub is not touched.") {
+		sayln(env.Stderr, "gitbox: not deleted; nothing was changed.")
+		return ExitFailure
+	}
+	m, err := a.DeleteBranch(ctx, branch, false)
+	var p *app.Problem
+	if errors.As(err, &p) && p.Kind == app.ProblemUnmerged {
+		sayln(env.Stdout, p.What)
+		sayf(env.Stdout, "Type %s to delete it anyway (its last checkpoint is kept): ", oneLine(branch))
+		line, rerr := bufio.NewReader(env.Stdin).ReadString('\n')
+		if (rerr != nil && !errors.Is(rerr, io.EOF)) || strings.TrimSpace(line) != branch {
+			sayln(env.Stderr, "gitbox: not deleted; nothing was changed.")
+			return ExitFailure
+		}
+		m, err = a.DeleteBranch(ctx, branch, true)
+	}
+	if err != nil {
+		showProblem(env.Stderr, err)
+		return ExitFailure
+	}
+	ws := repo
+	if ws == "" {
+		ws = "default"
+	}
+	sayf(env.Stdout, "Deleted %s. Its last checkpoint %s is kept; to bring it back: gitbox git %s new-branch %s --from %s\n",
+		oneLine(m.Branch), short(m.Old), oneLine(ws), oneLine(m.Branch), m.Old)
+	return ExitOK
+}
+
+// confirm asks question and says whether the answer was yes. A caller
+// that asks more than once makes env.Stdin a *bufio.Reader first, which
+// bufio.NewReader then reuses, so no answer is lost in a buffer.
 func confirm(env Env, question string) bool {
 	sayf(env.Stdout, "%s [y/N] ", question)
 	line, err := bufio.NewReader(env.Stdin).ReadString('\n')

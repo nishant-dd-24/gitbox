@@ -79,7 +79,9 @@ type Options struct {
 // GitArgs are the arguments of `gitbox git` (PLAN 13.2): read-only Git
 // operations on a workspace, each run in its own sandbox.
 type GitArgs struct {
-	Action string   // "status", "log", "branches", "diff", "save", "upload" or "get"
+	Action string   // "status", "log", "branches", "diff", "save", "upload", "get", "new-branch", "switch" or "delete-branch"
+	Branch string   // new-branch, switch, delete-branch: the branch
+	From   string   // new-branch: where it starts ("" is the current checkpoint)
 	Rev    string   // log: where to start ("" is the current commit)
 	Limit  int      // log: how many commits (0 is 20)
 	Staged bool     // diff: what the next checkpoint would hold
@@ -427,6 +429,14 @@ Commands:
                         review and save a checkpoint (commit) of the
                         chosen files, or of every changed file; asks first,
                         and takes a recovery snapshot before saving
+  git OWNER/REPO|default new-branch NAME [--from REV]
+                        start a separate work area (branch) and switch to it
+  git OWNER/REPO|default switch NAME
+                        switch branches; warns first about unsaved changes
+  git OWNER/REPO|default delete-branch NAME
+                        delete a branch on this computer after a yes; one
+                        with work no other branch has needs its name typed,
+                        and its last checkpoint is kept
   git OWNER/REPO upload  review and upload the current branch's checkpoints
                         to GitHub; asks first, never overwrites newer work
   git OWNER/REPO get     get the latest checkpoints from GitHub into the
@@ -479,6 +489,8 @@ func parseGit(args []string) (*Options, error) {
 			o.LogFile, err = value()
 		case name == "-m" || name == "--message":
 			g.Message, err = value()
+		case name == "--from":
+			g.From, err = value()
 		case name == "--limit":
 			var v string
 			if v, err = value(); err == nil {
@@ -502,7 +514,7 @@ func parseGit(args []string) (*Options, error) {
 		}
 	}
 	if len(pos) < 2 {
-		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload or get)")
+		return nil, usageErr("git needs a workspace (OWNER/REPO or default) and an action (status, log, branches, diff, save, upload, get, new-branch, switch or delete-branch)")
 	}
 	o.Repo, g.Action, pos = pos[0], pos[1], pos[2:]
 	if o.Repo == "default" {
@@ -520,15 +532,23 @@ func parseGit(args []string) (*Options, error) {
 		if len(pos) == 1 {
 			g.Rev = pos[0]
 		}
+	case "new-branch", "switch", "delete-branch":
+		if len(pos) != 1 {
+			return nil, usageErr("git %s takes one branch name", g.Action)
+		}
+		g.Branch = pos[0]
 	case "diff", "save":
 		if len(pos) > 0 {
 			return nil, usageErr("put the files after --: git %s %s -- PATH...", o.Repo, g.Action)
 		}
 	default:
-		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload or get)", g.Action)
+		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch or delete-branch)", g.Action)
 	}
 	if g.Message != "" && g.Action != "save" {
 		return nil, usageErr("-m only applies to git save")
+	}
+	if g.From != "" && g.Action != "new-branch" {
+		return nil, usageErr("--from only applies to git new-branch")
 	}
 	if g.Limit != 0 && g.Action != "log" {
 		return nil, usageErr("--limit only applies to git log")

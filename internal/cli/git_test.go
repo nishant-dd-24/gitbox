@@ -25,6 +25,9 @@ func TestParseGit(t *testing.T) {
 		"git octo/x save -m Fix -- a.txt":      {Action: "save", Message: "Fix", Paths: []string{"a.txt"}},
 		"git octo/x upload":                    {Action: "upload"},
 		"git octo/x get":                       {Action: "get"},
+		"git octo/x new-branch idea --from v1": {Action: "new-branch", Branch: "idea", From: "v1"},
+		"git default switch main":              {Action: "switch", Branch: "main"},
+		"git octo/x delete-branch idea":        {Action: "delete-branch", Branch: "idea"},
 	}
 	for line, want := range good {
 		o, err := Parse(strings.Fields(line))
@@ -41,6 +44,8 @@ func TestParseGit(t *testing.T) {
 		"git octo/x diff a.txt", "git octo/x log -- a", "git octo/x status --force",
 		"git octo/x status -m x", "git octo/x save a.txt", "git octo/x upload main",
 		"git octo/x upload -m x", "git octo/x get --limit 2", "git octo/x upload -- a.txt", "git octo/x get --force",
+		"git octo/x switch", "git octo/x switch a b", "git octo/x new-branch", "git octo/x switch x --from y",
+		"git octo/x delete-branch", "git octo/x log --from x",
 	} {
 		if _, err := Parse(strings.Fields(line)); !errors.Is(err, ErrUsage) {
 			t.Errorf("%s: %v", line, err)
@@ -158,5 +163,63 @@ func TestUploadAsksFirstAndGetListsArrivals(t *testing.T) {
 	out.Reset()
 	if code := runGet(context.Background(), a, env); code != ExitOK || !strings.Contains(out.String(), "up to date") {
 		t.Fatalf("get again: %d\n%s", code, out.String())
+	}
+}
+
+func TestBranchCommands(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Ada", "-c", "user.email=a@example.com"}, args...)...)
+		c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644)
+	run("add", "a.txt")
+	run("commit", "-q", "-m", "Add a.txt")
+	run("checkout", "-q", "-b", "idea")
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b\n"), 0o644)
+	run("add", "b.txt")
+	run("commit", "-q", "-m", "Idea")
+	idea := run("rev-parse", "HEAD")
+	a := &app.App{Repo: "octo/x", Runner: inProcess{dir: dir}}
+	ctx := context.Background()
+	var out, errb bytes.Buffer
+	env := Env{Stdout: &out, Stderr: &errb}
+
+	// Switching with an unsaved change asks; no means nothing changes.
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("edited\n"), 0o644)
+	env.Stdin = strings.NewReader("n\n")
+	if code := runSwitch(ctx, a, "main", env); code != ExitFailure || run("branch", "--show-current") != "idea" {
+		t.Fatalf("switched without a yes: %d", code)
+	}
+	if !strings.Contains(out.String(), "a.txt") {
+		t.Fatalf("unsaved change not listed:\n%s", out.String())
+	}
+	env.Stdin = strings.NewReader("y\n")
+	if code := runSwitch(ctx, a, "main", env); code != ExitOK || run("branch", "--show-current") != "main" {
+		t.Fatalf("switch: %d\n%s", code, errb.String())
+	}
+
+	// Deleting idea: a yes, then its name typed, both from one stream.
+	env.Stdin = strings.NewReader("y\nwrong\n")
+	if code := runDeleteBranch(ctx, a, "octo/x", "idea", env); code != ExitFailure || run("branch", "--list", "idea") == "" {
+		t.Fatalf("deleted with the wrong name: %d", code)
+	}
+	out.Reset()
+	env.Stdin = strings.NewReader("y\nidea\n")
+	if code := runDeleteBranch(ctx, a, "octo/x", "idea", env); code != ExitOK || run("branch", "--list", "idea") != "" {
+		t.Fatalf("delete: %d\n%s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "new-branch idea --from "+idea) {
+		t.Fatalf("no way back shown:\n%s", out.String())
 	}
 }
