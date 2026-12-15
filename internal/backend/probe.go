@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/nishant-dd-24/gitbox/internal/profile"
+	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
 )
 
@@ -58,7 +59,7 @@ func ProbeFindings(rep *verify.Report, host map[string]string, tmpfs map[string]
 	add(profile.NoCaps, capsOK, detail)
 	nf := verify.CheckNestedUserNS(rep)
 	add(profile.NoNestedUser, nf.OK, nf.Detail)
-	sf := verify.CheckSyscallFilter(rep)
+	sf := verify.CheckSyscallFilter(rep, sysfilter.Options{})
 	add(profile.SysFilter, sf.OK, sf.Detail)
 	tf := verify.CheckTmpfsSize(rep, tmpfs)
 	detail = "no tmpfs in probe"

@@ -7,11 +7,13 @@ import "testing"
 func checkTable(t *testing.T, tb table, known map[string]uint32) {
 	t.Helper()
 	byName := map[string]uint32{}
-	for nr, name := range tb.deny {
-		if _, dup := byName[name]; dup {
-			t.Errorf("%s listed twice", name)
+	for _, m := range []map[uint32]string{tb.deny, tb.debug, tb.enosys} {
+		for nr, name := range m {
+			if _, dup := byName[name]; dup {
+				t.Errorf("%s listed twice", name)
+			}
+			byName[name] = nr
 		}
-		byName[name] = nr
 	}
 	for name, want := range known {
 		if got, ok := byName[name]; !ok || got != want {

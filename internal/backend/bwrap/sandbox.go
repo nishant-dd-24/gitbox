@@ -20,6 +20,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/fdguard"
 	"github.com/nishant-dd-24/gitbox/internal/pty"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxinit"
+	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
 )
 
@@ -314,7 +315,7 @@ func Evaluate(r *verify.Report, info *Info, host map[string]string, e *Expectati
 	f = append(f, verify.CheckPrivileges(r)...)
 	f = append(f, verify.CheckUID(r, -1))
 	f = append(f, verify.CheckNestedUserNS(r))
-	f = append(f, verify.CheckSyscallFilter(r))
+	f = append(f, verify.CheckSyscallFilter(r, sysfilter.Options{}))
 	f = append(f, verify.CheckNetwork(r), verify.CheckRoutes(r), verify.CheckDirectEgress(r))
 	f = append(f, verify.CheckPids(r, e.MaxPids))
 	f = append(f, verify.CheckTmpfsSize(r, e.Tmpfs)...)

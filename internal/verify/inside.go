@@ -34,7 +34,8 @@ type Report struct {
 	DirectDial map[string]string `json:"direct_dial"` // public address -> result of a direct TCP connect
 	Pids       []int             `json:"pids"`        // visible processes
 	NestedUser string            `json:"nested_user"`
-	Syscalls   map[string]string `json:"syscalls"` // sysfilter.Probe answers
+	Syscalls   map[string]string `json:"syscalls"`    // sysfilter.Probe answers
+	FilterHash string            `json:"filter_hash"` // sysfilter.Installed: SHA-256 of the filter this process installed
 	Mounts     []Mount           `json:"mounts"`
 	FDs        []FD              `json:"fds"`
 	Env        []string          `json:"env"` // variable names only
@@ -94,6 +95,7 @@ func Collect(tmpfsPaths []string, helper string) *Report {
 	r.Pids = visiblePids("/proc")
 	r.NestedUser = tryNestedUserNS(helper)
 	r.Syscalls = sysfilter.Probe()
+	r.FilterHash = sysfilter.Installed()
 	if m, err := ReadMountInfo("/proc/self/mountinfo"); err == nil {
 		r.Mounts = m
 	} else {

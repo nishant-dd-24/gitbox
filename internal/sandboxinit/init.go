@@ -124,7 +124,7 @@ func Main(args []string) int {
 	}
 	// Gitbox's own system call filter, in both backends, before anything
 	// is probed or run; the report shows it (D-035).
-	if err := sysfilter.Install(); err != nil {
+	if err := sysfilter.Install(sysfilter.Options{}); err != nil {
 		fmt.Fprintln(os.Stderr, "gitbox __init:", err)
 		return ExitAborted
 	}

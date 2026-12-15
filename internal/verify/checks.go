@@ -139,14 +139,19 @@ func CheckUID(r *Report, rootAs int) Finding {
 }
 
 // CheckSyscallFilter requires a seccomp filter (Seccomp: 2) that gives
-// Gitbox's filter's answer to every probe call (D-035).
-func CheckSyscallFilter(r *Report) Finding {
+// Gitbox's filter's answer, as installed with o, to every probe call, and
+// whose program hashes to that filter's (D-035, D-038). The answers show
+// the calls are refused; the hash shows the filter is Gitbox's and was
+// built with o, which the answers cannot tell apart when the kernel would
+// refuse a call anyway.
+func CheckSyscallFilter(r *Report, o sysfilter.Options) Finding {
 	if r.Status["Seccomp"] != "2" {
 		return bad("syscall-filter", "no seccomp filter (Seccomp="+r.Status["Seccomp"]+")")
 	}
+	want := sysfilter.ExpectedFor(o)
 	var wrong []string
-	for _, name := range sortedNames(sysfilter.Expected) {
-		if got := r.Syscalls[name]; got != sysfilter.Expected[name] {
+	for _, name := range sortedNames(want) {
+		if got := r.Syscalls[name]; got != want[name] {
 			if got == "" {
 				got = "not reported"
 			}
@@ -156,7 +161,18 @@ func CheckSyscallFilter(r *Report) Finding {
 	if len(wrong) > 0 {
 		return bad("syscall-filter", "not filtered: "+strings.Join(wrong, ", "))
 	}
-	return ok("syscall-filter", fmt.Sprintf("seccomp filter in force (%d probes blocked)", len(sysfilter.Expected)))
+	hash, err := sysfilter.Hash(o)
+	if err != nil {
+		return bad("syscall-filter", err.Error())
+	}
+	if r.FilterHash != hash {
+		got := r.FilterHash
+		if got == "" {
+			got = "none reported"
+		}
+		return bad("syscall-filter", "filter is not Gitbox's: hash "+got+", want "+hash)
+	}
+	return ok("syscall-filter", fmt.Sprintf("seccomp filter %s in force (%d probes blocked)", hash[:12], len(want)))
 }
 
 func sortedNames(m map[string]string) []string {

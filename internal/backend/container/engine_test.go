@@ -143,6 +143,7 @@ func goodProbe(uid int, uidMap string) *verify.Report {
 		Pids:       []int{1, 2},
 		NestedUser: "blocked: operation not permitted",
 		Syscalls:   filtered(),
+		FilterHash: func() string { h, _ := sysfilter.Hash(sysfilter.Options{}); return h }(),
 		TmpfsSizes: map[string]uint64{"/tmp": probeTmpfsBytes},
 	}
 }

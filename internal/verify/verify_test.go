@@ -22,6 +22,7 @@ func goodReport() *Report {
 		Pids:       []int{1, 2},
 		NestedUser: "blocked: no space left on device",
 		Syscalls:   filtered(),
+		FilterHash: defaultHash(),
 		TmpfsSizes: map[string]uint64{"/tmp": 1 << 20},
 	}
 }
@@ -36,7 +37,7 @@ func TestGoodReportPasses(t *testing.T) {
 	fs = append(fs, CheckNamespaces(r, hostNS(), NamespaceKinds)...)
 	fs = append(fs, CheckPrivileges(r)...)
 	fs = append(fs, CheckUID(r, -1))
-	fs = append(fs, CheckNestedUserNS(r), CheckSyscallFilter(r), CheckCoreLimit(r), CheckNetwork(r), CheckRoutes(r), CheckDirectEgress(r), CheckPids(r, 4), CheckCollectErrors(r))
+	fs = append(fs, CheckNestedUserNS(r), CheckSyscallFilter(r, sysfilter.Options{}), CheckCoreLimit(r), CheckNetwork(r), CheckRoutes(r), CheckDirectEgress(r), CheckPids(r, 4), CheckCollectErrors(r))
 	fs = append(fs, CheckTmpfsSize(r, map[string]uint64{"/tmp": 1 << 20})...)
 	if err := fs.Err(); err != nil {
 		t.Fatal(err)
@@ -58,11 +59,32 @@ func TestEachViolationIsCaught(t *testing.T) {
 		"no nnp":         func(r *Report) Findings { r.Status["NoNewPrivs"] = "0"; return CheckPrivileges(r) },
 		"root uid":       func(r *Report) Findings { r.UID = 0; return Findings{CheckUID(r, -1)} },
 		"nested userns":  func(r *Report) Findings { r.NestedUser = "allowed"; return Findings{CheckNestedUserNS(r)} },
-		"no seccomp":     func(r *Report) Findings { r.Status["Seccomp"] = "0"; return Findings{CheckSyscallFilter(r)} },
-		"core dumps":     func(r *Report) Findings { r.Core = [2]uint64{0, 1 << 30}; return Findings{CheckCoreLimit(r)} },
-		"keyctl allowed": func(r *Report) Findings { r.Syscalls["keyctl"] = "allowed"; return Findings{CheckSyscallFilter(r)} },
-		"probe missing":  func(r *Report) Findings { delete(r.Syscalls, "setns"); return Findings{CheckSyscallFilter(r)} },
-		"eth0":           func(r *Report) Findings { r.Interfaces = []string{"eth0", "lo"}; return Findings{CheckNetwork(r)} },
+		"no seccomp": func(r *Report) Findings {
+			r.Status["Seccomp"] = "0"
+			return Findings{CheckSyscallFilter(r, sysfilter.Options{})}
+		},
+		"core dumps": func(r *Report) Findings { r.Core = [2]uint64{0, 1 << 30}; return Findings{CheckCoreLimit(r)} },
+		"keyctl allowed": func(r *Report) Findings {
+			r.Syscalls["keyctl"] = "allowed"
+			return Findings{CheckSyscallFilter(r, sysfilter.Options{})}
+		},
+		"probe missing": func(r *Report) Findings {
+			delete(r.Syscalls, "setns")
+			return Findings{CheckSyscallFilter(r, sysfilter.Options{})}
+		},
+		"other filter": func(r *Report) Findings {
+			r.FilterHash = "0123"
+			return Findings{CheckSyscallFilter(r, sysfilter.Options{})}
+		},
+		"no filter hash": func(r *Report) Findings {
+			r.FilterHash = ""
+			return Findings{CheckSyscallFilter(r, sysfilter.Options{})}
+		},
+		"debugging filter": func(r *Report) Findings {
+			r.FilterHash, _ = sysfilter.Hash(sysfilter.Options{Debugging: true})
+			return Findings{CheckSyscallFilter(r, sysfilter.Options{})}
+		},
+		"eth0": func(r *Report) Findings { r.Interfaces = []string{"eth0", "lo"}; return Findings{CheckNetwork(r)} },
 		"route": func(r *Report) Findings {
 			r.Routes = []string{"ipv4 eth0 dest 00000000"}
 			return Findings{CheckRoutes(r)}
@@ -187,6 +209,12 @@ func TestCheckUIDRootless(t *testing.T) {
 	if !CheckUID(r, -1).OK {
 		t.Error("ordinary uid refused")
 	}
+}
+
+// defaultHash is the hash of Gitbox's default filter on this machine.
+func defaultHash() string {
+	h, _ := sysfilter.Hash(sysfilter.Options{})
+	return h
 }
 
 // filtered is the probe answers of a sandbox under Gitbox's filter.

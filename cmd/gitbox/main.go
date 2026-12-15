@@ -33,7 +33,7 @@ func main() {
 			// Probes take the same system call filter as sessions
 			// (D-035), so --check reports what a session gets.
 			if len(args) > 0 && args[0] == "--filter" {
-				if err := sysfilter.Install(); err != nil {
+				if err := sysfilter.Install(sysfilter.Options{}); err != nil {
 					fmt.Fprintln(os.Stderr, "gitbox __probe:", err)
 					os.Exit(1)
 				}

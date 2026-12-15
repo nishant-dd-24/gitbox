@@ -3,9 +3,8 @@ package backend
 import (
 	"testing"
 
-	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
-
 	"github.com/nishant-dd-24/gitbox/internal/profile"
+	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
 )
 
@@ -21,6 +20,7 @@ func probeReport() *verify.Report {
 		Pids:       []int{1, 2},
 		NestedUser: "blocked: operation not permitted",
 		Syscalls:   filtered(),
+		FilterHash: func() string { h, _ := sysfilter.Hash(sysfilter.Options{}); return h }(),
 		TmpfsSizes: map[string]uint64{"/tmp": 1 << 20},
 	}
 }

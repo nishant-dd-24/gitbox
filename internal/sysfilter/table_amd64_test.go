@@ -16,8 +16,14 @@ func TestTableAgreesWithSyscall(t *testing.T) {
 		"quotactl": syscall.SYS_QUOTACTL, "kexec_load": syscall.SYS_KEXEC_LOAD,
 		"add_key": syscall.SYS_ADD_KEY, "request_key": syscall.SYS_REQUEST_KEY, "keyctl": syscall.SYS_KEYCTL,
 		"perf_event_open": syscall.SYS_PERF_EVENT_OPEN,
+		"syslog":          syscall.SYS_SYSLOG, "uselib": syscall.SYS_USELIB, "modify_ldt": syscall.SYS_MODIFY_LDT,
+		"mbind": syscall.SYS_MBIND, "set_mempolicy": syscall.SYS_SET_MEMPOLICY, "get_mempolicy": syscall.SYS_GET_MEMPOLICY,
+		"migrate_pages": syscall.SYS_MIGRATE_PAGES, "move_pages": syscall.SYS_MOVE_PAGES, "ptrace": syscall.SYS_PTRACE,
 	}
 	checkTable(t, tb, known)
+	if tb.personality != syscall.SYS_PERSONALITY || tb.ioctl != syscall.SYS_IOCTL || tb.socket != syscall.SYS_SOCKET {
+		t.Error("personality, ioctl or socket number wrong")
+	}
 	if tb.clone != syscall.SYS_CLONE || tb.unshare != syscall.SYS_UNSHARE {
 		t.Error("clone or unshare number wrong")
 	}
