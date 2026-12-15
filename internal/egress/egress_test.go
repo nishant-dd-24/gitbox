@@ -2,12 +2,14 @@ package egress
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -403,4 +405,44 @@ func TestProxyConnectionRate(t *testing.T) {
 	if len(h.dialed) != 2 {
 		t.Fatalf("dialled %d times, want 2", len(h.dialed))
 	}
+}
+
+// PLAN 7.4: whatever the sandbox sends, readConnect either refuses it or
+// returns a lower-case host name made of name characters and a port that
+// was written in plain decimal.
+func FuzzReadConnect(f *testing.F) {
+	for _, s := range []string{
+		"CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n",
+		"CONNECT GitHub.COM.:443 HTTP/1.0\r\n\r\n",
+		"CONNECT [::1]:443 HTTP/1.1\r\n\r\n",
+		"CONNECT 127.0.0.1:443 HTTP/1.1\r\n\r\n",
+		"CONNECT a.b:+443 HTTP/1.1\r\n\r\n",
+		"CONNECT a.b:0443 HTTP/1.1\r\n\r\n",
+		"GET / HTTP/1.1\r\n\r\n",
+		"CONNECT a\x00b:443 HTTP/1.1\r\n\r\n",
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		host, port, rerr := readConnect(bufio.NewReaderSize(bytes.NewReader(raw), 4096))
+		if rerr != nil {
+			if host != "" || port != 0 {
+				t.Fatalf("refusal with a target: %q %d", host, port)
+			}
+			return
+		}
+		if port < 1 || port > 65535 {
+			t.Fatalf("port %d", port)
+		}
+		if host == "" || host != strings.ToLower(host) || strings.Trim(host, "abcdefghijklmnopqrstuvwxyz0123456789-.") != "" {
+			t.Fatalf("host %q", host)
+		}
+		if _, err := netip.ParseAddr(host); err == nil {
+			t.Fatalf("IP address accepted: %q", host)
+		}
+		first, _, _ := strings.Cut(string(raw), "\n")
+		if !strings.Contains(first, ":"+strconv.Itoa(port)+" ") {
+			t.Fatalf("port %d not written in plain decimal in %q", port, first)
+		}
+	})
 }

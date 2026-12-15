@@ -292,7 +292,8 @@ func readConnect(br *bufio.Reader) (string, int, *Refusal) {
 		return "", 0, refuse(400, "target must be host:port")
 	}
 	port, err := strconv.Atoi(ps)
-	if err != nil || port < 1 || port > 65535 {
+	// Plain decimal only: Atoi also takes "+443" and "0443".
+	if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != ps {
 		return "", 0, refuse(400, "bad port")
 	}
 	h = strings.TrimSuffix(strings.ToLower(h), ".")
