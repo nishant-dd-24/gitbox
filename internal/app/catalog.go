@@ -16,6 +16,14 @@ const (
 	ScreenRecovery = "recovery" // snapshots
 )
 
+// LevelSummary says, in a line, what each experience level shows
+// (addendum §2). The level is presentation only (D-024).
+var LevelSummary = map[string]string{
+	config.Beginner: "save, upload, get the latest, undo and recover, each guided",
+	config.Advanced: "adds amend, rearrange, reset and replacing GitHub's copy",
+	config.Expert:   "everything, with Git's own names and the sandbox's settings",
+}
+
 // Screens lists the screens in their usual order.
 var Screens = []string{ScreenWork, ScreenBranches, ScreenHistory, ScreenRecovery}
 

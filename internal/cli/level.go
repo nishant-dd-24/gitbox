@@ -5,17 +5,10 @@ import (
 	"os"
 	"strings"
 
+	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/pty"
 )
-
-// levelSummary says, in a line, what each experience level shows
-// (addendum §2). The level is presentation only (D-024).
-var levelSummary = map[string]string{
-	config.Beginner: "save, upload, get the latest, undo and recover, each guided",
-	config.Advanced: "adds amend, rearrange, reset and replacing GitHub's copy",
-	config.Expert:   "everything, with Git's own names and the sandbox's settings",
-}
 
 // runLevel shows the experience level, or changes it (PLAN 14.1). With
 // no level given on a terminal it asks, which is how the level is first
@@ -34,7 +27,7 @@ func runLevel(opts *Options, cfg *config.Config, env Env) int {
 	if level == "" {
 		sayf(env.Stdout, "Experience level: %s\n\n", cfg.UI.String())
 		for i, l := range config.Levels {
-			sayf(env.Stdout, "  %d  %-9s %s\n", i+1, l, levelSummary[l])
+			sayf(env.Stdout, "  %d  %-9s %s\n", i+1, l, app.LevelSummary[l])
 		}
 		sayln(env.Stdout, "\nThe level changes what Gitbox shows and how it explains it. It never changes")
 		sayln(env.Stdout, "what the sandbox allows, what is checked, or what needs your yes.")
