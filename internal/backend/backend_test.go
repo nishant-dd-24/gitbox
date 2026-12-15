@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nishant-dd-24/gitbox/internal/profile"
+	"github.com/nishant-dd-24/gitbox/internal/verify"
 )
 
 type fakeBackend struct {
@@ -107,5 +108,12 @@ func TestStandardProfileAcceptsMissingLimits(t *testing.T) {
 	s, err := Select(context.Background(), reg, "bwrap", std)
 	if err != nil || len(s.Verdict.Unenforced) == 0 {
 		t.Fatalf("standard should start and report unenforced limits: %v %v", s, err)
+	}
+}
+
+func TestDescribeFailuresFirst(t *testing.T) {
+	got := Describe(verify.Findings{{Check: "a", OK: true, Detail: "fine"}, {Check: "b", Detail: "bad"}})
+	if got != "  FAIL b: bad\n  ok   a: fine\n" {
+		t.Fatalf("got %q", got)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/fdguard"
 	"github.com/nishant-dd-24/gitbox/internal/pty"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxinit"
@@ -340,7 +341,7 @@ func checkInfo(r *verify.Report, info *Info) verify.Finding {
 }
 
 // ErrVerification is returned when the sandbox does not match the contract.
-var ErrVerification = errors.New("sandbox verification failed")
+var ErrVerification = backend.ErrVerification
 
 // Verify reads bwrap's info and the in-sandbox report and evaluates them.
 // On any failure the sandbox is killed; the command never starts.
@@ -448,20 +449,7 @@ func (s *Sandbox) Wait() (int, error) {
 }
 
 // Describe formats findings for the user, failures first.
-func Describe(f verify.Findings) string {
-	var b strings.Builder
-	for _, x := range f {
-		if !x.OK {
-			fmt.Fprintf(&b, "  FAIL %s: %s\n", x.Check, x.Detail)
-		}
-	}
-	for _, x := range f {
-		if x.OK {
-			fmt.Fprintf(&b, "  ok   %s: %s\n", x.Check, x.Detail)
-		}
-	}
-	return b.String()
-}
+var Describe = backend.Describe
 
 // becomeSubreaper makes orphaned sandbox processes (bwrap's in-sandbox
 // init outlives the outer bwrap briefly) children of the supervisor, so

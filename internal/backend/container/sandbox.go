@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/fdguard"
 	"github.com/nishant-dd-24/gitbox/internal/pty"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxinit"
@@ -251,7 +252,7 @@ func peerCred(c *net.UnixConn) (*syscall.Ucred, error) {
 
 // ErrVerification is returned when the container does not match the
 // contract.
-var ErrVerification = errors.New("sandbox verification failed")
+var ErrVerification = backend.ErrVerification
 
 // Verify waits for the container's report and evaluates it with the
 // host's view of the container. On any failure the container is killed;
