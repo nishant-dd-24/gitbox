@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
+	"github.com/nishant-dd-24/gitbox/internal/cgroup"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
@@ -43,6 +44,10 @@ type Params struct {
 	Stdout      *os.File
 	Stderr      io.Writer // user-facing messages
 	Log         *logx.Logger
+	// Cgroups makes the session run under its own cgroup with the
+	// configured memory, process and CPU limits. When set, failing to
+	// create or verify the cgroup aborts the session.
+	Cgroups bool
 }
 
 // ErrCleanup reports that the session ended but cleanup was incomplete.
@@ -118,7 +123,17 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, fmt.Errorf("runtime directory: %w", err)
 	}
 	cleanup.add("remove runtime directory", rt.Remove)
+	var cg *cgroup.Session
+	if p.Cgroups {
+		if cg, err = setupCgroup(id, p.Config.Limits, log); err != nil {
+			return -1, fmt.Errorf("resource limits: %w", err)
+		}
+		cleanup.add("remove session cgroup", func() error { return removeCgroup(cg) })
+	}
 	meta, err := runtimedir.NewMeta(id, wid.String(), "bwrap")
+	if cg != nil {
+		meta.Cgroup = cg.Path
+	}
 	if err == nil {
 		err = rt.WriteMeta(meta)
 	}
@@ -164,6 +179,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		Bwrap: p.Bwrap, Spec: spec, NoFile: uint64(lim.OpenFiles),
 		Forward: []string{egressPort + "=" + egressInside},
 	}
+	if cg != nil {
+		sc.Cgroup = cg.Dir()
+	}
 	term.configure(&sc)
 	sb, err := bwrap.Start(ctx, sc)
 	if err != nil {
@@ -171,9 +189,20 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	term.started()
 	cleanup.add("terminate sandbox", func() error {
+		if cg != nil {
+			if err := cg.Kill(); err != nil {
+				log.Errorf("cgroup.kill: %v", err)
+			}
+		}
 		sb.Kill()
 		return sb.VerifyGone(5 * time.Second)
 	})
+	if cg != nil {
+		in, err := cg.Contains(sb.PID())
+		if err != nil || !in {
+			return -1, fmt.Errorf("resource limits: the sandbox did not start in its cgroup (%v)", err)
+		}
+	}
 	// Runs first in cleanup (DESIGN §7 step 1); the later step above is
 	// a no-op by then.
 	cleanup.add("stop accepting egress connections", proxy.Close)
@@ -209,7 +238,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 // sweepStale removes runtime directories left by crashed supervisors
 // (DESIGN §7). Failures are logged; they do not affect this session.
 func sweepStale(base string, log *logx.Logger) {
-	stale, err := runtimedir.Sweep(base, false)
+	stale, err := SweepStale(base)
 	if err != nil {
 		log.Errorf("stale session sweep: %v", err)
 		return
@@ -221,6 +250,21 @@ func sweepStale(base string, log *logx.Logger) {
 			log.Infof("removed stale session %s (%s)", st.ID, st.Reason)
 		}
 	}
+}
+
+// SweepStale removes the runtime directories and cgroups of sessions
+// whose supervisor no longer runs (also `gitbox --cleanup`).
+func SweepStale(base string) ([]runtimedir.Stale, error) {
+	stale, err := runtimedir.Sweep(base, false)
+	for i, st := range stale {
+		if st.Meta == nil || st.Meta.Cgroup == "" {
+			continue
+		}
+		if cerr := cgroup.RemoveStale(st.Meta.Cgroup, st.ID); cerr != nil {
+			stale[i].Err = errors.Join(st.Err, fmt.Errorf("cgroup: %w", cerr))
+		}
+	}
+	return stale, err
 }
 
 // interrupted returns the termination cause once the session's context

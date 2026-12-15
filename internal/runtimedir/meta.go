@@ -25,6 +25,7 @@ type Meta struct {
 	Created         time.Time `json:"created"`
 	Workspace       string    `json:"workspace,omitempty"`
 	Backend         string    `json:"backend,omitempty"`
+	Cgroup          string    `json:"cgroup,omitempty"` // session cgroup directory, if any
 }
 
 // NewMeta describes the calling process as the session's supervisor.
@@ -101,6 +102,7 @@ func (m Meta) SupervisorAlive() bool {
 type Stale struct {
 	ID     string
 	Path   string
+	Meta   *Meta // nil if the metadata was missing or invalid
 	Reason string
 	Err    error // set if removal failed
 }
@@ -139,6 +141,9 @@ func Sweep(base string, dryRun bool) ([]Stale, error) {
 			reason = "no valid session metadata: " + err.Error()
 		}
 		st := Stale{ID: id, Path: p, Reason: reason}
+		if err == nil {
+			st.Meta = &m
+		}
 		if !dryRun {
 			if err := checkPrivateDir(p); err != nil {
 				st.Err = err
