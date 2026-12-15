@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/nishant-dd-24/gitbox/actions/workflows/ci.yml/badge.svg)](https://github.com/nishant-dd-24/gitbox/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Go 1.22+](https://img.shields.io/badge/go-1.22%2B-00ADD8.svg)](go.mod)
+[![Go 1.26+](https://img.shields.io/badge/go-1.26%2B-00ADD8.svg)](go.mod)
 ![Platform: Linux x86_64](https://img.shields.io/badge/platform-linux%20x86__64-lightgrey.svg)
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange.svg)
 
@@ -102,7 +102,7 @@ build from source.
 
 ## Build
 
-Go 1.22 or later, no cgo, standard library only.
+Go 1.26 or later, no cgo. The security core uses the standard library only; the terminal UI uses Bubbletea and the modules it needs (see D-065 in docs/DECISIONS.md).
 
 ```sh
 git clone https://github.com/nishant-dd-24/gitbox.git

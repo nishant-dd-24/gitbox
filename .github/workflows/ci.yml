@@ -15,12 +15,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go: ["1.22", "stable"]
+        go: ["1.26", "stable"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ matrix.go }}
+      - name: go mod verify (dependencies match go.sum, D-065)
+        run: go mod verify
       - name: make check (gofmt, vet, unit tests, build)
         env:
           # The installer and release tests must run here, not skip.

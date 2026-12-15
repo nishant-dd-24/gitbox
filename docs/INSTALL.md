@@ -49,7 +49,7 @@ GitHub also records where each archive was built:
 
 ## From source
 
-With Go 1.22 or newer: `make build` writes `bin/gitbox`.
+With Go 1.26 or newer: `make build` writes `bin/gitbox`.
 
 ## Removing Gitbox
 
