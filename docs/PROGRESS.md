@@ -213,6 +213,8 @@ Phase 10. `gitbox --panic` kills every running session at once and removes all r
 
 14.2 (D-061). Operation availability. Tests: every Git and recover action of the command line is in the catalogue once, with a plain name, a known screen and valid levels; experts and advanced users see everything, every operation is guided for beginners and none for experts, the Git command is shown to experts only; going back, amending, rearranging and replacing GitHub's copy are behind More options for beginners, and replacing stays explained for advanced users; an unknown level shows no more than beginner; a screen's hidden count; the palette lists all for an empty query, finds by plain words, Git's words ("cherry", "rebase", "force") and partial names, and puts name matches first. The More options memory saves privately, reopens, closes, and ignores a broken, shared, oversized or linked file and unknown screen names. Not yet drawn: the TUI and web UI that use it (Phases 15, 16).
 
+14.3 (D-062). Explanations. Tests: every operation has an explanation and a detail; every rewriting operation warns; with explanations off only the warning ones are shown (discard, reset, replace, abort, deleting a snapshot shown; save, upload, status not); the glossary has the key words and does not present the lease as a guarantee; the command line follows the setting and keeps warnings; `gitbox explain` lists, finds by Git's words and partial names, wraps at 78 columns, and refuses an unknown word or an option.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

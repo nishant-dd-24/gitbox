@@ -215,6 +215,8 @@ never accepted here):
 `gitbox level` shows the experience level and changes it. The level
 decides what Gitbox shows and how it explains it, never what the sandbox
 allows or what needs your yes.
+`gitbox explain WORD` explains a Git word or a Gitbox operation in plain
+words, with the technical detail after it.
 
 Behind a company or lab proxy, set `network.upstream_proxy` to
 `http://host:port`. Gitbox ignores `HTTPS_PROXY` and the other proxy

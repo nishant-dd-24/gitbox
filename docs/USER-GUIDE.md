@@ -29,6 +29,12 @@ beginner is used. You can change it any time, for example
 much it explains. The sandbox, the checks and every question Gitbox asks
 before changing something are the same at every level.
 
+Gitbox explains each Git operation before it asks you to confirm. To see
+fewer explanations, set `ui.explanations` to false in the configuration;
+warnings about what an operation throws away or sets aside are still
+shown. `gitbox explain WORD` explains a Git word (`gitbox explain rebase`)
+or a Gitbox operation, with the technical detail.
+
 ## Signing in
 
 Public repositories need no sign-in to clone and fetch. To push, or to
