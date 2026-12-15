@@ -43,6 +43,10 @@ jobs:
         run: make build && ./bin/gitbox --check --profile standard
       - name: make integration (as the unprivileged runner user)
         run: make integration
+      # The resource tests need a cgroup v2 subtree delegated to the
+      # user; a transient systemd scope provides one (SRS criterion 7).
+      - name: resource limit tests (delegated cgroup)
+        run: systemd-run --user --scope -p Delegate=yes env GITBOX_BIN=$PWD/bin/gitbox go test -tags integration -count=1 -v -run 'LimitEnforced' ./test/
 
   container:
     name: container integration (rootless podman)
