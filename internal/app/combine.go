@@ -19,8 +19,8 @@ type CombinePlan struct {
 	Unsaved int // changed files that are not in a checkpoint
 }
 
-func inProgressProblem() *Problem {
-	return &Problem{Kind: ProblemConflict, What: "A combination is already in progress.",
+func inProgressProblem(what string) *Problem {
+	return &Problem{Kind: ProblemConflict, What: what + " is already in progress.",
 		Safe: "Nothing has been lost.",
 		Next: "Settle its conflicts and finish it, or abort it to go back to before."}
 }
@@ -34,8 +34,8 @@ func (a *App) PlanCombine(ctx context.Context, from string) (*CombinePlan, error
 	if err != nil {
 		return nil, err
 	}
-	if st.Merging != "" {
-		return nil, inProgressProblem()
+	if err := busy(st); err != nil {
+		return nil, err
 	}
 	if st.Branch == "" {
 		return nil, &Problem{Kind: ProblemInput, What: "You are looking at an old checkpoint, not a branch.",
@@ -79,7 +79,7 @@ func (a *App) Conflicts(ctx context.Context) (paths []string, merging bool, err 
 			paths = append(paths, f.Path)
 		}
 	}
-	return paths, st.Merging != "", nil
+	return paths, st.Merging != "" || st.Reverting != "", nil
 }
 
 // ConflictVersions shows both sides of one conflicted file.

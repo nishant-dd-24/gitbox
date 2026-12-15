@@ -39,6 +39,9 @@ func (a *App) PlanCheckpoint(ctx context.Context, paths []string) (*CheckpointPl
 	if len(conflicts) > 0 {
 		return nil, conflictProblem(conflicts)
 	}
+	if err := busy(s); err != nil {
+		return nil, err
+	}
 	byPath := map[string]gitop.File{}
 	for _, f := range s.Files {
 		byPath[f.Path] = f

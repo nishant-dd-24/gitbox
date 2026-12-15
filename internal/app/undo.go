@@ -1,0 +1,271 @@
+package app
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/nishant-dd-24/gitbox/internal/gitop"
+)
+
+// Plain descriptions of the ways to undo (addendum §7).
+const (
+	ExplainDiscard = "Discarding puts files back as they were at the last checkpoint. Files that are new since then are deleted. A recovery snapshot is taken first, so this can be undone with gitbox recover."
+	ExplainRevert  = "Reverting records a new checkpoint that undoes the changes of an earlier one. History is kept: the earlier checkpoint stays, and the new one can be uploaded like any other."
+	ExplainReset   = "Resetting moves this branch back to an earlier checkpoint, so the checkpoints after it leave the branch. Gitbox keeps the one you leave, so they can be brought back."
+	// ExplainHardReset is shown for a hard reset, which is never offered
+	// as an ordinary undo (addendum §7.3).
+	ExplainHardReset = "A hard reset also puts every file back as it was at that checkpoint: changes you have not saved are thrown away. Only the recovery snapshot taken first keeps them."
+)
+
+// busy refuses an operation while a combination or a revert is in
+// progress.
+func busy(st *gitop.Status) error {
+	switch {
+	case st.Merging != "":
+		return inProgressProblem("A combination")
+	case st.Reverting != "":
+		return inProgressProblem("An undo (revert)")
+	}
+	return nil
+}
+
+// DiscardPlan is what discarding would change.
+type DiscardPlan struct {
+	Files []gitop.File
+}
+
+// PlanDiscard reviews discarding paths, or every changed file when none
+// are given. Only files with changes can be named.
+func (a *App) PlanDiscard(ctx context.Context, paths []string) (*DiscardPlan, error) {
+	st, err := a.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := busy(st); err != nil {
+		return nil, err
+	}
+	byPath := map[string]gitop.File{}
+	for _, f := range st.Files {
+		byPath[f.Path] = f
+	}
+	p := &DiscardPlan{}
+	if len(paths) == 0 {
+		p.Files = st.Files
+	} else {
+		seen := map[string]bool{}
+		for _, name := range paths {
+			f, ok := byPath[name]
+			if !ok {
+				return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%s has no changes to discard.", name)}
+			}
+			if !seen[name] {
+				seen[name] = true
+				p.Files = append(p.Files, f)
+			}
+		}
+	}
+	if len(p.Files) == 0 {
+		return nil, &Problem{Kind: ProblemInput, What: "There are no changes to discard."}
+	}
+	var conflicts []string
+	for _, f := range p.Files {
+		if f.Kind == gitop.KindConflict {
+			conflicts = append(conflicts, f.Path)
+		}
+	}
+	if len(conflicts) > 0 {
+		return nil, conflictProblem(conflicts)
+	}
+	return p, nil
+}
+
+// Discard discards the plan's files. A rename is undone at both names.
+func (a *App) Discard(ctx context.Context, p *DiscardPlan) (*gitop.Status, error) {
+	var paths []string
+	for _, f := range p.Files {
+		paths = append(paths, f.Path)
+		if f.Orig != "" {
+			paths = append(paths, f.Orig)
+		}
+	}
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpDiscard, Paths: paths}, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.Status, nil
+}
+
+// RevertPlan is a checkpoint to undo and what it changed.
+type RevertPlan struct {
+	Branch  string
+	Commit  gitop.Commit
+	Parent  int            // for a merge commit: the parent kept (from 1)
+	Parents []gitop.Commit // a merge commit's parents, to choose from
+	Changes *gitop.Diff    // what the checkpoint changed, which will be undone; nil for the first checkpoint
+	Unsaved int
+}
+
+// NeedsParent says whether the plan is for a merge commit with no parent
+// chosen yet.
+func (p *RevertPlan) NeedsParent() bool { return len(p.Commit.Parents) > 1 && p.Parent == 0 }
+
+// PlanRevert reviews undoing rev with a new checkpoint. For a merge
+// commit, parent chooses which side is kept (0 lists them, with
+// NeedsParent).
+func (a *App) PlanRevert(ctx context.Context, rev string, parent int) (*RevertPlan, error) {
+	if !gitop.ValidRev(rev) {
+		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%q is not a checkpoint.", rev)}
+	}
+	st, err := a.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := busy(st); err != nil {
+		return nil, err
+	}
+	if st.Branch == "" {
+		return nil, &Problem{Kind: ProblemInput, What: "You are looking at an old checkpoint, not a branch.",
+			Next: "Switch to the branch where the undo should be recorded first."}
+	}
+	l, err := a.History(ctx, rev, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(l.Commits) != 1 {
+		return nil, &Problem{Kind: ProblemInput, What: "There is no checkpoint with that name."}
+	}
+	c := l.Commits[0]
+	p := &RevertPlan{Branch: st.Branch, Commit: c, Parent: parent, Unsaved: unsaved(st)}
+	if parent < 0 || parent > len(c.Parents) || (parent > 0 && len(c.Parents) < 2) {
+		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("That checkpoint has no line of work %d to keep.", parent)}
+	}
+	if len(c.Parents) > 1 {
+		for _, id := range c.Parents {
+			pl, err := a.History(ctx, id, 1)
+			if err != nil {
+				return nil, err
+			}
+			p.Parents = append(p.Parents, pl.Commits...)
+		}
+		if parent == 0 {
+			return p, nil
+		}
+	}
+	if len(c.Parents) > 0 {
+		base := c.Parents[0]
+		if parent > 0 {
+			base = c.Parents[parent-1]
+		}
+		r, err := a.call(ctx, gitop.Request{Op: gitop.OpDiff, Since: base, Rev: c.ID}, false)
+		if err != nil {
+			return nil, err
+		}
+		p.Changes = r.Diff
+	}
+	return p, nil
+}
+
+// Revert records the undo. When files conflict it stops with them
+// listed, as combining does, and is finished or aborted the same way.
+func (a *App) Revert(ctx context.Context, p *RevertPlan) (*gitop.Combined, error) {
+	if p.NeedsParent() {
+		return nil, &Problem{Kind: ProblemInput, What: "That checkpoint combined two lines of work; choose which one to keep."}
+	}
+	req := gitop.Request{Op: gitop.OpRevert, Rev: p.Commit.ID, Parent: p.Parent}
+	if a.Identity != nil && a.Identity.Valid() {
+		req.Identity = a.Identity
+	}
+	r, err := a.call(ctx, req, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.Combined, nil
+}
+
+// ResetPlan is what resetting the current branch would do.
+type ResetPlan struct {
+	Branch   string
+	From, To string // commit ids
+	Target   gitop.Commit
+	Mode     string
+	Leaving  []gitop.Commit // checkpoints that leave the branch, newest first
+	More     bool
+	OnGitHub bool         // some of them are on GitHub (as last checked)
+	Lost     []gitop.File // hard: unsaved changes that would be thrown away
+	Upstream string
+}
+
+// PlanReset reviews moving the current branch to rev with mode.
+func (a *App) PlanReset(ctx context.Context, rev, mode string) (*ResetPlan, error) {
+	if !gitop.ValidRev(rev) {
+		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%q is not a checkpoint.", rev)}
+	}
+	if mode != gitop.ResetSoft && mode != gitop.ResetMixed && mode != gitop.ResetHard {
+		return nil, &Problem{Kind: ProblemInput, What: "Choose soft, mixed or hard."}
+	}
+	st, err := a.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := busy(st); err != nil {
+		return nil, err
+	}
+	if st.Branch == "" || st.Head == "" {
+		return nil, &Problem{Kind: ProblemInput, What: "You are not on a branch with checkpoints.",
+			Next: "Switch to the branch to move first."}
+	}
+	for _, f := range st.Files {
+		if f.Kind == gitop.KindConflict {
+			return nil, conflictProblem([]string{f.Path})
+		}
+	}
+	l, err := a.History(ctx, rev, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(l.Commits) != 1 {
+		return nil, &Problem{Kind: ProblemInput, What: "There is no checkpoint with that name."}
+	}
+	p := &ResetPlan{Branch: st.Branch, From: st.Head, Target: l.Commits[0], To: l.Commits[0].ID, Mode: mode, Upstream: st.Upstream}
+	leaving, err := a.between(ctx, st.Head, p.To)
+	if err != nil {
+		return nil, err
+	}
+	p.Leaving, p.More = leaving.Commits, leaving.More
+	if st.Upstream != "" && len(p.Leaving) > 0 {
+		up, err := a.between(ctx, st.Upstream, p.To)
+		if err != nil {
+			return nil, err
+		}
+		on := map[string]bool{}
+		for _, c := range up.Commits {
+			on[c.ID] = true
+		}
+		for _, c := range p.Leaving {
+			p.OnGitHub = p.OnGitHub || on[c.ID]
+		}
+		p.OnGitHub = p.OnGitHub || (up.More && p.More)
+	}
+	if mode == gitop.ResetHard {
+		for _, f := range st.Files {
+			if f.Kind != gitop.KindUntracked {
+				p.Lost = append(p.Lost, f)
+			}
+		}
+	}
+	if len(p.Leaving) == 0 && (mode != gitop.ResetHard || len(p.Lost) == 0) {
+		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%s is already at that checkpoint; nothing would change.", st.Branch)}
+	}
+	return p, nil
+}
+
+// Reset moves the branch. The checkpoint it leaves is kept, and the
+// session takes a recovery snapshot of the files first; with no snapshot
+// it does not run.
+func (a *App) Reset(ctx context.Context, p *ResetPlan) (*gitop.Moved, error) {
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpReset, Rev: p.To, Mode: p.Mode}, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.Moved, nil
+}

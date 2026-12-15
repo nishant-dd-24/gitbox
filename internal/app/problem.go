@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
@@ -87,12 +88,20 @@ func (a *App) translate(req gitop.Request, err error) error {
 			p.Next = `Set them once on this computer, and Gitbox uses them for projects that set none: git config --global user.name "Your Name" && git config --global user.email you@example.com`
 		case gitop.ErrNothingToSave:
 			p.Kind, p.What = ProblemInput, "Those files have no changes to save."
-			if op == gitop.OpFinish || op == gitop.OpAbort {
-				p.What = "No combination is in progress."
+			switch op {
+			case gitop.OpFinish, gitop.OpAbort:
+				p.What = "No combination or undo is in progress."
+			case gitop.OpRevert:
+				p.What = "That checkpoint's changes are already undone here."
 			}
 		case gitop.ErrConflict:
-			if op == gitop.OpMerge {
-				return inProgressProblem().with(err, ge.Detail)
+			if op == gitop.OpMerge || op == gitop.OpRevert || op == gitop.OpReset {
+				if strings.Contains(ge.Detail, "revert") {
+					return inProgressProblem("An undo (revert)").with(err, ge.Detail)
+				}
+				if strings.Contains(ge.Detail, "combination") {
+					return inProgressProblem("A combination").with(err, ge.Detail)
+				}
 			}
 			if op == gitop.OpResolve {
 				p.Kind, p.What = ProblemConflict, "A file still holds the conflict markers (<<<<<<<, ======= and >>>>>>>)."
@@ -119,6 +128,12 @@ func (a *App) translate(req gitop.Request, err error) error {
 			p.Next = "Switch to another branch first."
 		case gitop.ErrUnmerged:
 			return unmergedProblem(req.Branch, ge.Detail).with(err, "")
+		case gitop.ErrIsMerge:
+			p.Kind, p.What = ProblemInput, "That checkpoint combined lines of work; choose which one to keep."
+		case gitop.ErrIgnored:
+			p.Kind, p.What = ProblemInput, fmt.Sprintf("%s is a file Git ignores, so no recovery snapshot holds it, and Gitbox does not delete it.", ge.Detail)
+			p.Safe = "Nothing was changed."
+			p.Next = "Delete it yourself if you are sure, in a session."
 		case gitop.ErrNoUpstream:
 			p.Kind, p.What = ProblemInput, "This branch is only on this computer, so there is nothing to get."
 			p.Next = "Upload it to share it."
@@ -189,6 +204,12 @@ func describe(op string) string {
 		return "finish combining"
 	case gitop.OpAbort:
 		return "go back to before combining"
+	case gitop.OpDiscard:
+		return "discard the changes"
+	case gitop.OpRevert:
+		return "undo the checkpoint"
+	case gitop.OpReset:
+		return "move the branch"
 	}
 	return "do that"
 }

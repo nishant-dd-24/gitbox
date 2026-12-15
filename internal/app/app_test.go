@@ -527,3 +527,104 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 	}
 	return string(out)
 }
+
+// Journey "Undo" (addendum §7): discard unsaved changes, revert a
+// checkpoint (and a merge, choosing the side to keep), and reset, soft
+// and hard, with the checkpoints that leave the branch listed and kept.
+func TestJourneyUndo(t *testing.T) {
+	a, l := project(t)
+	a.Identity = &gitop.Identity{Name: "Ada", Email: "ada@example.com"}
+	ctx := context.Background()
+	remote := t.TempDir()
+	git(t, remote, "init", "-q", "--bare", "-b", "main")
+	git(t, l.dir, "remote", "add", "origin", remote)
+	git(t, l.dir, "push", "-q", "-u", "origin", "main")
+	start := strings.TrimSpace(gitOut(t, l.dir, "rev-parse", "HEAD"))
+
+	// Discard.
+	os.WriteFile(filepath.Join(l.dir, "notes.txt"), []byte("oops\n"), 0o644)
+	os.WriteFile(filepath.Join(l.dir, "scratch.txt"), []byte("x\n"), 0o644)
+	if _, err := a.PlanDiscard(ctx, []string{"clean.txt"}); problemKind(t, err) != ProblemInput {
+		t.Fatalf("discard an unchanged file: %v", err)
+	}
+	d, err := a.PlanDiscard(ctx, nil)
+	if err != nil || len(d.Files) != 2 {
+		t.Fatalf("plan discard: %+v %v", d, err)
+	}
+	if st, err := a.Discard(ctx, d); err != nil || len(st.Files) != 0 {
+		t.Fatalf("discard: %+v %v", st, err)
+	}
+	if _, err := a.PlanDiscard(ctx, nil); problemKind(t, err) != ProblemInput {
+		t.Fatalf("nothing to discard: %v", err)
+	}
+
+	// Revert.
+	commitFile(t, l.dir, "notes.txt", "one\ntwo\n", "Add two")
+	p, err := a.PlanRevert(ctx, "HEAD", 0)
+	if err != nil || p.Commit.Subject != "Add two" || p.Changes == nil || len(p.Changes.Files) != 1 || p.NeedsParent() {
+		t.Fatalf("plan revert: %+v %v", p, err)
+	}
+	if c, err := a.Revert(ctx, p); err != nil || c.New == "" {
+		t.Fatalf("revert: %+v %v", c, err)
+	}
+	if _, err := a.Revert(ctx, p); problemKind(t, err) != ProblemInput {
+		t.Fatalf("revert twice: %v", err)
+	}
+
+	// Reverting a merge asks which side to keep.
+	git(t, l.dir, "checkout", "-q", "-b", "idea")
+	commitFile(t, l.dir, "idea.txt", "idea\n", "Idea")
+	git(t, l.dir, "checkout", "-q", "main")
+	git(t, l.dir, "merge", "-q", "--no-ff", "--no-edit", "idea")
+	p, err = a.PlanRevert(ctx, "HEAD", 0)
+	if err != nil || !p.NeedsParent() || len(p.Parents) != 2 || p.Parents[1].Subject != "Idea" {
+		t.Fatalf("plan merge revert: %+v %v", p, err)
+	}
+	if _, err := a.Revert(ctx, p); problemKind(t, err) != ProblemInput {
+		t.Fatalf("revert a merge without a side: %v", err)
+	}
+	if p, err = a.PlanRevert(ctx, "HEAD", 1); err != nil || p.Changes == nil || p.Changes.Files[0].Path != "idea.txt" {
+		t.Fatalf("plan merge revert, side 1: %+v %v", p, err)
+	}
+	if _, err := a.Revert(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(l.dir, "idea.txt")); !os.IsNotExist(err) {
+		t.Fatal("idea.txt still there")
+	}
+
+	// Reset: what leaves the branch is listed; uploaded work is flagged.
+	git(t, l.dir, "push", "-q", "origin", "main")
+	commitFile(t, l.dir, "local.txt", "l\n", "Local only")
+	r, err := a.PlanReset(ctx, start, gitop.ResetMixed)
+	if err != nil || len(r.Leaving) != 6 || !r.OnGitHub || r.Leaving[0].Subject != "Local only" || len(r.Lost) != 0 {
+		t.Fatalf("plan reset: leaving %d, on GitHub %v, %v", len(r.Leaving), r.OnGitHub, err)
+	}
+	r, _ = a.PlanReset(ctx, "HEAD~1", gitop.ResetSoft)
+	if r.OnGitHub || len(r.Leaving) != 1 {
+		t.Fatalf("plan local reset: %+v", r)
+	}
+	before := strings.TrimSpace(gitOut(t, l.dir, "rev-parse", "HEAD"))
+	if m, err := a.Reset(ctx, r); err != nil || m.Old != before {
+		t.Fatalf("reset: %+v %v", m, err)
+	}
+	if !strings.Contains(gitOut(t, l.dir, "status", "--porcelain"), "A  local.txt") {
+		t.Fatal("soft reset did not keep the change staged")
+	}
+	r, err = a.PlanReset(ctx, "HEAD", gitop.ResetHard)
+	if err != nil || len(r.Leaving) != 0 || len(r.Lost) != 1 {
+		t.Fatalf("plan hard reset: %+v %v", r, err)
+	}
+	if _, err := a.Reset(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(l.dir, "local.txt")); !os.IsNotExist(err) {
+		t.Fatal("hard reset kept local.txt")
+	}
+	if _, err := a.PlanReset(ctx, "HEAD", gitop.ResetHard); problemKind(t, err) != ProblemInput {
+		t.Fatalf("reset to where it is: %v", err)
+	}
+	if got := strings.TrimSpace(gitOut(t, l.dir, "rev-parse", gitop.ResetRef("main", before))); got != before {
+		t.Fatalf("kept %s, want %s", got, before)
+	}
+}
