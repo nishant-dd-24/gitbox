@@ -103,7 +103,9 @@ func Run(dir, remote string, in io.Reader) *Result {
 	case OpDiscard:
 		r.Status, oerr = g.discard(req.Paths)
 	case OpRevert:
-		r.Combined, oerr = g.revert(req.Rev, req.Parent, req.Identity)
+		r.Combined, oerr = g.apply("revert", req.Rev, req.Parent, req.Identity)
+	case OpCopy:
+		r.Combined, oerr = g.apply("cherry-pick", req.Rev, req.Parent, req.Identity)
 	case OpReset:
 		r.Moved, oerr = g.reset(req.Rev, req.Mode)
 	case OpAmend:
@@ -240,6 +242,9 @@ func (g *gitRunner) status() (*Status, *Error) {
 		return nil, err
 	}
 	if s.Merging, err = g.revID("MERGE_HEAD"); err != nil {
+		return nil, err
+	}
+	if s.Copying, err = g.revID("CHERRY_PICK_HEAD"); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -941,7 +946,7 @@ func noIdentity(d string) bool {
 
 // ongoing says what is in progress: "merge", "revert" or "".
 func (g *gitRunner) ongoing() (string, *Error) {
-	for _, k := range []struct{ ref, kind string }{{"MERGE_HEAD", "merge"}, {"REVERT_HEAD", "revert"}} {
+	for _, k := range []struct{ ref, kind string }{{"MERGE_HEAD", "merge"}, {"REVERT_HEAD", "revert"}, {"CHERRY_PICK_HEAD", "cherry-pick"}} {
 		id, err := g.revID(k.ref)
 		if err != nil {
 			return "", err
@@ -965,6 +970,8 @@ func (g *gitRunner) idle() *Error {
 		return &Error{Kind: ErrConflict, Detail: "a combination is already in progress"}
 	case "revert":
 		return &Error{Kind: ErrConflict, Detail: "an undo (revert) is already in progress"}
+	case "cherry-pick":
+		return &Error{Kind: ErrConflict, Detail: "copying a checkpoint (cherry-pick) is already in progress"}
 	}
 	return nil
 }
@@ -1196,8 +1203,8 @@ func (g *gitRunner) finish(id *Identity) (*Saved, *Error) {
 		return nil, &Error{Kind: ErrConflict}
 	}
 	args := append(g.identity(id), "commit", "--quiet", "--no-edit")
-	if k == "revert" {
-		args = append(g.identity(id), "revert", "--continue")
+	if k == "revert" || k == "cherry-pick" {
+		args = append(g.identity(id), k, "--continue")
 	}
 	if _, err := g.run(MaxDetailBytes, args...); err != nil {
 		if noIdentity(err.Detail) {
@@ -1292,7 +1299,9 @@ func (g *gitRunner) discard(paths []string) (*Status, *Error) {
 // revert records a new commit on the current branch that undoes rev.
 // A merge commit needs the parent whose side is kept. When files
 // conflict it stops, as a combination does, and is finished or aborted.
-func (g *gitRunner) revert(rev string, parent int, id *Identity) (*Combined, *Error) {
+// apply records a new commit that undoes (revert) or repeats
+// (cherry-pick) the changes of rev on the current branch.
+func (g *gitRunner) apply(kind, rev string, parent int, id *Identity) (*Combined, *Error) {
 	if err := g.idle(); err != nil {
 		return nil, err
 	}
@@ -1311,7 +1320,7 @@ func (g *gitRunner) revert(rev string, parent int, id *Identity) (*Combined, *Er
 	case parent > parents || (parent > 0 && parents < 2):
 		return nil, &Error{Kind: ErrBadRequest, Detail: "that commit has no such parent"}
 	}
-	args := append(g.identity(id), "-c", "submodule.recurse=false", "revert", "--no-edit")
+	args := append(g.identity(id), "-c", "submodule.recurse=false", kind, "--no-edit")
 	if parent > 0 {
 		args = append(args, "-m", strconv.Itoa(parent))
 	}
@@ -1324,16 +1333,26 @@ func (g *gitRunner) revert(rev string, parent int, id *Identity) (*Combined, *Er
 		if len(conflicts) > MaxFiles {
 			return nil, &Error{Kind: ErrTooLarge}
 		}
+		empty := strings.Contains(string(stdout), "nothing to commit") || strings.Contains(rerr.Detail, "nothing to commit") ||
+			strings.Contains(rerr.Detail, "is now empty")
 		switch {
 		case len(conflicts) > 0:
 			c.Conflicts = conflicts
 			return c, nil
-		case strings.Contains(string(stdout), "nothing to commit") || strings.Contains(rerr.Detail, "nothing to commit"):
-			return nil, &Error{Kind: ErrNothingToSave, Detail: "its changes are already undone"}
+		case empty:
+			// Nothing to record: leave no operation half done.
+			if k, _ := g.ongoing(); k == kind {
+				_, _ = g.run(MaxDetailBytes, kind, "--abort")
+			}
+			detail := "its changes are already undone"
+			if kind == "cherry-pick" {
+				detail = "its changes are already here"
+			}
+			return nil, &Error{Kind: ErrNothingToSave, Detail: detail}
 		case strings.Contains(rerr.Detail, "would be overwritten") || strings.Contains(rerr.Detail, "Please commit your changes or stash them"):
 			return nil, &Error{Kind: ErrLocalChanges, Detail: rerr.Detail}
 		case noIdentity(rerr.Detail):
-			_, _ = g.run(MaxDetailBytes, "revert", "--abort")
+			_, _ = g.run(MaxDetailBytes, kind, "--abort")
 			return nil, &Error{Kind: ErrNoIdentity, Detail: rerr.Detail}
 		}
 		return nil, rerr

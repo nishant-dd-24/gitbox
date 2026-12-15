@@ -1167,7 +1167,7 @@ func TestParseResultWrongKind(t *testing.T) {
 		`"conflict":{"path":"a","has_base":false,"has_ours":false,"has_theirs":false,"binary":false,"truncated":false}`,
 	}
 	for _, op := range []string{OpStatus, OpLog, OpBranches, OpDiff, OpCommit, OpFetch, OpPush, OpPull, OpSwitch,
-		OpDeleteBranch, OpMerge, OpConflict, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset} {
+		OpDeleteBranch, OpMerge, OpConflict, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset, OpAmend, OpCopy} {
 		req := &Request{Version: Version, Op: op, Limit: 1, Branch: "main", Paths: []string{"a"}}
 		for _, b := range bodies {
 			func() {
@@ -1179,5 +1179,76 @@ func TestParseResultWrongKind(t *testing.T) {
 				_, _ = ParseResult(req, []byte(`{"version":`+strconv.Itoa(Version)+`,`+b+`}`))
 			}()
 		}
+	}
+}
+
+func TestCopy(t *testing.T) {
+	dir, _ := repo(t)
+	id := &Identity{Name: "Ada", Email: "ada@example.com"}
+	git(t, dir, "checkout", "-q", "-b", "idea")
+	write(t, dir, "idea.txt", "idea\n")
+	git(t, dir, "add", "idea.txt")
+	git(t, dir, "commit", "-q", "--author=Grace <grace@example.com>", "-m", "An idea")
+	idea := git(t, dir, "rev-parse", "HEAD")
+	write(t, dir, "a.txt", "idea's a\n")
+	git(t, dir, "commit", "-q", "-am", "Change a on idea")
+	clash := git(t, dir, "rev-parse", "HEAD")
+	git(t, dir, "checkout", "-q", "main")
+
+	r, err := do(t, dir, Request{Op: OpCopy, Rev: idea, Identity: id})
+	if err != nil || r.Combined.New == "" || r.Combined.Branch != "main" {
+		t.Fatalf("copy: %+v %v", r, err)
+	}
+	if got := git(t, dir, "log", "-1", "--format=%s|%an"); got != "An idea|Grace" {
+		t.Fatalf("copied commit: %q", got)
+	}
+	// Again: its changes are already here, and nothing is left half done.
+	if _, err := do(t, dir, Request{Op: OpCopy, Rev: idea, Identity: id}); !isKind(err, ErrNothingToSave) {
+		t.Fatalf("copy twice: %v", err)
+	}
+	if st, err := do(t, dir, Request{Op: OpStatus}); err != nil || st.Status.Copying != "" {
+		t.Fatalf("left in progress: %+v %v", st, err)
+	}
+
+	// A conflict stops it; settle and finish.
+	write(t, dir, "a.txt", "main's a\n")
+	git(t, dir, "commit", "-q", "-am", "Change a on main")
+	r, err = do(t, dir, Request{Op: OpCopy, Rev: clash, Identity: id})
+	if err != nil || r.Combined.New != "" || len(r.Combined.Conflicts) != 1 {
+		t.Fatalf("copy with a conflict: %+v %v", r, err)
+	}
+	st, err := do(t, dir, Request{Op: OpStatus})
+	if err != nil || st.Status.Copying != clash {
+		t.Fatalf("status mid-copy: %+v %v", st, err)
+	}
+	if _, err := do(t, dir, Request{Op: OpMerge, Rev: "idea", Identity: id}); !isKind(err, ErrConflict) {
+		t.Fatalf("merge mid-copy: %v", err)
+	}
+	if _, err := do(t, dir, Request{Op: OpAbort}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "main's a\n" {
+		t.Fatalf("abort left %q", b)
+	}
+	if _, err := do(t, dir, Request{Op: OpCopy, Rev: clash, Identity: id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := do(t, dir, Request{Op: OpResolve, Paths: []string{"a.txt"}, Take: TakeTheirs}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = do(t, dir, Request{Op: OpFinish, Identity: id}); err != nil || r.Commit.Branch != "main" {
+		t.Fatalf("finish copy: %+v %v", r, err)
+	}
+	if got := git(t, dir, "log", "-1", "--format=%s"); got != "Change a on idea" {
+		t.Fatalf("finished copy: %q", got)
+	}
+
+	// A merge needs the side to copy.
+	git(t, dir, "checkout", "-q", "-b", "m", "HEAD~2")
+	git(t, dir, "merge", "-q", "--no-ff", "-m", "Merge", idea)
+	merge := git(t, dir, "rev-parse", "HEAD")
+	git(t, dir, "checkout", "-q", "main")
+	if _, err := do(t, dir, Request{Op: OpCopy, Rev: merge, Identity: id}); !isKind(err, ErrIsMerge) {
+		t.Fatalf("copy a merge: %v", err)
 	}
 }

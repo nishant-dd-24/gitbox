@@ -63,7 +63,8 @@ const (
 	OpRevert  = "revert"  // a new commit that undoes one
 	OpReset   = "reset"   // move the current branch, keeping the old commit
 	// Rewriting checkpoints (PLAN 13.9).
-	OpAmend = "amend" // change the last commit's message or add files to it
+	OpAmend = "amend"       // change the last commit's message or add files to it
+	OpCopy  = "cherry-pick" // copy one commit onto the current branch
 )
 
 // Reset modes.
@@ -119,7 +120,7 @@ func validMessage(m string) bool {
 // Writes says whether op changes the workspace or the repository.
 func Writes(op string) bool {
 	switch op {
-	case OpCommit, OpSwitch, OpDeleteBranch, OpMerge, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset, OpAmend:
+	case OpCommit, OpSwitch, OpDeleteBranch, OpMerge, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset, OpAmend, OpCopy:
 		return true
 	}
 	return Network(op)
@@ -286,6 +287,7 @@ type Status struct {
 	Upstream  string `json:"upstream,omitempty"`  // e.g. origin/main
 	Merging   string `json:"merging,omitempty"`   // the commit being combined in, mid-merge
 	Reverting string `json:"reverting,omitempty"` // the commit being undone, mid-revert
+	Copying   string `json:"copying,omitempty"`   // the commit being copied, mid-cherry-pick
 	Ahead     int    `json:"ahead"`
 	Behind    int    `json:"behind"`
 	Files     []File `json:"files"`
@@ -435,8 +437,8 @@ func (r *Request) Check() error {
 	if r.Create && r.Op != OpSwitch || r.Force && r.Op != OpDeleteBranch || r.Take != "" && r.Op != OpResolve {
 		return errors.New("create is for switch, force for delete-branch, take for resolve")
 	}
-	if r.Parent != 0 && r.Op != OpRevert || r.Mode != "" && r.Op != OpReset {
-		return errors.New("parent is for revert, mode for reset")
+	if r.Parent != 0 && r.Op != OpRevert && r.Op != OpCopy || r.Mode != "" && r.Op != OpReset {
+		return errors.New("parent is for revert and cherry-pick, mode for reset")
 	}
 	if r.Lease != "" && (r.Op != OpPush || !ValidID(r.Lease)) {
 		return errors.New("a lease is a commit id, for push")
@@ -455,7 +457,7 @@ func (r *Request) Check() error {
 		if r.Op == OpAbort && r.Identity != nil {
 			return errors.New("abort-merge takes no identity")
 		}
-	case OpRevert, OpReset:
+	case OpRevert, OpReset, OpCopy:
 		if !ValidRev(r.Rev) || r.Branch != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" {
 			return fmt.Errorf("%s takes a revision", r.Op)
 		}
@@ -679,7 +681,7 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		if m == nil || !ValidRefName(m.Branch) || !ValidID(m.Old) || !ValidID(m.New) {
 			err = errors.New("bad reset")
 		}
-	case OpMerge, OpRevert:
+	case OpMerge, OpRevert, OpCopy:
 		c := r.Combined
 		switch {
 		case c == nil || !ValidRefName(c.Branch) || !ValidID(c.Old) || len(c.Conflicts) > MaxFiles:
@@ -722,8 +724,8 @@ func checkStatus(s *Status) error {
 	if s.Upstream != "" && !ValidRefName(s.Upstream) {
 		return errors.New("bad upstream name")
 	}
-	if s.Merging != "" && !ValidID(s.Merging) || s.Reverting != "" && !ValidID(s.Reverting) {
-		return errors.New("bad merge or revert head")
+	if s.Merging != "" && !ValidID(s.Merging) || s.Reverting != "" && !ValidID(s.Reverting) || s.Copying != "" && !ValidID(s.Copying) {
+		return errors.New("bad merge, revert or cherry-pick head")
 	}
 	if s.Ahead < 0 || s.Behind < 0 || (s.Upstream == "" && (s.Ahead != 0 || s.Behind != 0)) {
 		return errors.New("bad ahead/behind")
