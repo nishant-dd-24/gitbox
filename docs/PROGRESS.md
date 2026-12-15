@@ -130,6 +130,8 @@ AppArmor (D-041): `gitbox --apparmor-profile` prints a profile that lets the res
 
 Untrusted text (D-042): `internal/textsafe` shows control, bidirectional and invisible characters as escapes, replaces invalid UTF-8 and caps lengths. The logger, every message the CLI writes, `--check` findings, verification failures, session errors and the sign-in message go through it. Verified with a hostile-string corpus (screen clearing, window title, clipboard and hyperlink sequences, 8-bit and UTF-8 C1 controls, carriage return, backspace, newline injection, right-to-left override, isolates, zero-width characters, invalid UTF-8, NUL, 100 000 characters) fed through the logger, the findings writer and the CLI's message writer, and by fuzzing (1.3 million inputs). The interactive terminal and a command's own output stay unfiltered, as documented.
 
+git inside the sandbox (D-043): the clone never fetches submodules, even with `submodule.recurse=true` in the user's configuration (unit test with a real submodule; the test fails if recursion is turned on). `git --version` is read inside the sandbox and a version below 2.50.1 gets a warning that names the CVEs. Refusing is not built: Ubuntu 24.04's and Debian 13's default git are below the number but carry the fixes, so the choice is waiting on Nishant.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

@@ -14,6 +14,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -72,11 +74,21 @@ func Prepare(dir, remote string, stderr io.Writer) error {
 		return c.Run()
 	}
 	run := func(args ...string) error { return runTo(stderr, args...) }
+	var ver strings.Builder
+	if err := runTo(&ver, "--version"); err != nil {
+		return fmt.Errorf("git --version: %w", err)
+	}
+	if w := VersionWarning(ver.String()); w != "" {
+		fmt.Fprintln(stderr, "gitbox: "+w)
+	}
 	u, _ := url.Parse(remote)
 	switch plan {
 	case Clone:
 		fmt.Fprintf(stderr, "gitbox: cloning %s into /workspace through the session's broker\n", u.Path[1:len(u.Path)-4])
-		if err := run("clone", "--origin", "origin", "--", remote, "."); err != nil {
+		// Submodules are never fetched on clone: they name other
+		// repositories, and the git flaws of D-043 are reached through
+		// them. Fetching them is the user's explicit act.
+		if err := run("clone", "--no-recurse-submodules", "--origin", "origin", "--", remote, "."); err != nil {
 			return fmt.Errorf("clone failed: %w", err)
 		}
 	case SetOrigin:
@@ -114,4 +126,48 @@ func Main(args []string) int {
 	err = syscall.Exec(path, cmd, os.Environ())
 	fmt.Fprintf(os.Stderr, "gitbox: exec %s: %v\n", cmd[0], err)
 	return 126
+}
+
+// Floor is the oldest upstream git release with fixes for the
+// known-exploited CVE-2025-48384 and for CVE-2024-32002 (D-043). This is
+// where it is raised when new advisories appear.
+var Floor = [3]int{2, 50, 1}
+
+var gitVersionRE = regexp.MustCompile(`^git version ([0-9]+)\.([0-9]+)(?:\.([0-9]+))?`)
+
+// ParseVersion reads `git --version` output.
+func ParseVersion(s string) ([3]int, error) {
+	m := gitVersionRE.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return [3]int{}, fmt.Errorf("unrecognised git version %q", strings.TrimSpace(s))
+	}
+	var v [3]int
+	for i := 0; i < 3; i++ {
+		if m[i+1] != "" {
+			v[i], _ = strconv.Atoi(m[i+1])
+		}
+	}
+	return v, nil
+}
+
+// VersionWarning returns what to tell the user about the sandbox's git,
+// or "" when its upstream version is at the floor or newer. A version
+// below the floor is not proof of a flaw: distributions fix these in
+// older releases (Ubuntu 24.04's git 2.43.0 carries both fixes), so this
+// is a warning, and whether it should refuse is Nishant's call (D-043).
+func VersionWarning(out string) string {
+	v, err := ParseVersion(out)
+	if err != nil {
+		return "cannot tell which git runs in the sandbox (" + err.Error() + ")"
+	}
+	for i := 0; i < 3; i++ {
+		if v[i] != Floor[i] {
+			if v[i] > Floor[i] {
+				return ""
+			}
+			return fmt.Sprintf("git %d.%d.%d in the sandbox is older than %d.%d.%d, the first release that fixes CVE-2025-48384 and CVE-2024-32002; your distribution may have fixed them without changing the number. Gitbox does not fetch submodules when it clones; take care with git submodule commands on untrusted repositories.",
+				v[0], v[1], v[2], Floor[0], Floor[1], Floor[2])
+		}
+	}
+	return ""
 }
