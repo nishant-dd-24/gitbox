@@ -293,3 +293,26 @@ func TestCheckLimits(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A read-only workspace launch must refuse a writable /workspace and
+// accept a read-only one.
+func TestExpectWorkspaceReadOnly(t *testing.T) {
+	s := testSpec(t, Docker)
+	s.WorkspaceRO = true
+	e, err := Expect(s, 1024, nil, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms := containerMounts(t, s)
+	if f := verify.CheckMounts(&verify.Report{Mounts: ms}, e.Policy); f.Err() == nil {
+		t.Fatal("writable workspace accepted for a read-only launch")
+	}
+	for i := range ms {
+		if ms[i].Point == WorkspaceDir {
+			ms[i].Options = "ro"
+		}
+	}
+	if f := verify.CheckMounts(&verify.Report{Mounts: ms}, e.Policy); f.Err() != nil {
+		t.Fatalf("%v", f)
+	}
+}

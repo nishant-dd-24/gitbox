@@ -242,7 +242,7 @@ func Expect(spec Spec, nofile uint64) (*Expectation, error) {
 		e.Env[k] = true
 	}
 	p := verify.MountPolicy{
-		Writable: map[string]string{"/proc": "proc", "/dev/pts": "devpts", WorkspaceDir: ""},
+		Writable: map[string]string{"/proc": "proc", "/dev/pts": "devpts"},
 		ReadOnly: []string{"/", "/usr", "/dev", "/etc/", InsideBinary},
 		Binds:    map[string]verify.BindExpect{},
 		Required: []string{"/", "/usr", "/proc", "/dev", WorkspaceDir, InsideBinary},
@@ -284,7 +284,12 @@ func Expect(spec Spec, nofile uint64) (*Expectation, error) {
 	if err := bind(InsideBinary, spec.Self, false); err != nil {
 		return nil, err
 	}
-	if err := bind(WorkspaceDir, spec.Workspace, true); err != nil {
+	if spec.WorkspaceRO {
+		p.ReadOnly = append(p.ReadOnly, WorkspaceDir)
+	} else {
+		p.Writable[WorkspaceDir] = ""
+	}
+	if err := bind(WorkspaceDir, spec.Workspace, !spec.WorkspaceRO); err != nil {
 		return nil, err
 	}
 	for _, f := range spec.Etc {

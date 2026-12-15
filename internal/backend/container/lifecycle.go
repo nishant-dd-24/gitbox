@@ -35,7 +35,7 @@ func (b *Backend) Start(ctx context.Context, l backend.Launch) (backend.Sandbox,
 		Stdin: l.Stdin, Stdout: l.Stdout, Stderr: l.Stderr,
 		Spec: Spec{
 			Kind: b.Kind, Image: b.Image, Name: "gitbox-" + l.ID, Label: l.ID,
-			Self: b.self, Workspace: l.Workspace, Etc: l.Etc,
+			Self: b.self, Workspace: l.Workspace, WorkspaceRO: l.WorkspaceReadOnly, Etc: l.Etc,
 			ExtraRO: l.ExtraRO, Sockets: l.Sockets,
 			TmpfsBytes: l.TmpfsBytes, UID: os.Getuid(), GID: os.Getgid(),
 			MemoryMiB: l.Limits.MemoryMiB, CPUs: l.Limits.CPUs, Pids: l.Limits.Pids,

@@ -17,16 +17,17 @@ import (
 // host path except the map keys of Sockets and the Command, which are
 // sandbox paths.
 type Spec struct {
-	Self       string              // the gitbox executable, bound at InsideBinary
-	Workspace  string              // validated workspace dir, bound rw at /workspace
-	Etc        []sandboxfs.EtcFile // generated files (bound ro)
-	HostRoot   string              // "/" normally; tests point it at a fake tree
-	ExtraRO    []string            // toolchain paths, bound ro at the same path
-	Sockets    map[string]string   // sandbox path -> host socket path
-	TmpfsBytes int64               // size of each writable tmpfs
-	Env        map[string]string   // complete environment of the sandbox
-	InfoFD     int                 // bwrap --info-fd, or -1
-	Command    []string            // argv inside the sandbox
+	Self        string              // the gitbox executable, bound at InsideBinary
+	Workspace   string              // validated workspace dir, bound rw at /workspace
+	WorkspaceRO bool                // bind it read-only instead
+	Etc         []sandboxfs.EtcFile // generated files (bound ro)
+	HostRoot    string              // "/" normally; tests point it at a fake tree
+	ExtraRO     []string            // toolchain paths, bound ro at the same path
+	Sockets     map[string]string   // sandbox path -> host socket path
+	TmpfsBytes  int64               // size of each writable tmpfs
+	Env         map[string]string   // complete environment of the sandbox
+	InfoFD      int                 // bwrap --info-fd, or -1
+	Command     []string            // argv inside the sandbox
 }
 
 // Sandbox paths.
@@ -142,7 +143,11 @@ func Args(s Spec) ([]string, error) {
 	for _, in := range sockets {
 		args = append(args, "--bind", s.Sockets[in], in)
 	}
-	args = append(args, "--bind", s.Workspace, WorkspaceDir)
+	if s.WorkspaceRO {
+		args = append(args, "--ro-bind", s.Workspace, WorkspaceDir)
+	} else {
+		args = append(args, "--bind", s.Workspace, WorkspaceDir)
+	}
 	keys := make([]string, 0, len(s.Env))
 	for k := range s.Env {
 		keys = append(keys, k)

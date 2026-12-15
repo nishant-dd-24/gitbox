@@ -38,23 +38,24 @@ var WritableTmpfs = []string{"/tmp", "/run", sandboxfs.HomeDir}
 // Spec describes one container. Paths are host paths except the keys of
 // Sockets and Control and the Command, which are container paths.
 type Spec struct {
-	Kind       string
-	Image      string // name@sha256:<64 hex>
-	Name       string // container name, unique per session
-	Label      string // session id, set as io.gitbox.session
-	Self       string // gitbox executable, bound ro at InsideBinary
-	Workspace  string // bound rw at WorkspaceDir ("" for the probe)
-	Etc        []sandboxfs.EtcFile
-	ExtraRO    []string          // toolchain paths, bound ro at the same path
-	Sockets    map[string]string // container path -> host socket
-	EnvFile    string            // host file bound ro at EnvFile ("" for none)
-	Control    string            // host directory bound rw at ControlDir ("" for none)
-	TmpfsBytes int64
-	UID, GID   int // the invoking user
-	MemoryMiB  int // 0: no limit (only when the profile allows it)
-	CPUs       float64
-	Pids       int
-	Command    []string
+	Kind        string
+	Image       string // name@sha256:<64 hex>
+	Name        string // container name, unique per session
+	Label       string // session id, set as io.gitbox.session
+	Self        string // gitbox executable, bound ro at InsideBinary
+	Workspace   string // bound rw at WorkspaceDir ("" for the probe)
+	WorkspaceRO bool   // bind it read-only instead
+	Etc         []sandboxfs.EtcFile
+	ExtraRO     []string          // toolchain paths, bound ro at the same path
+	Sockets     map[string]string // container path -> host socket
+	EnvFile     string            // host file bound ro at EnvFile ("" for none)
+	Control     string            // host directory bound rw at ControlDir ("" for none)
+	TmpfsBytes  int64
+	UID, GID    int // the invoking user
+	MemoryMiB   int // 0: no limit (only when the profile allows it)
+	CPUs        float64
+	Pids        int
+	Command     []string
 }
 
 var (
@@ -227,7 +228,11 @@ func Args(s Spec) ([]string, error) {
 		args = append(args, "--volume", s.Sockets[in]+":"+in)
 	}
 	if s.Workspace != "" {
-		args = append(args, "--volume", s.Workspace+":"+WorkspaceDir, "--workdir", WorkspaceDir)
+		vol := s.Workspace + ":" + WorkspaceDir
+		if s.WorkspaceRO {
+			vol += ":ro"
+		}
+		args = append(args, "--volume", vol, "--workdir", WorkspaceDir)
 	} else {
 		args = append(args, "--workdir", "/tmp")
 	}

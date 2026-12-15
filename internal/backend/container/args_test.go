@@ -148,3 +148,18 @@ func TestValidImage(t *testing.T) {
 		}
 	}
 }
+
+func TestArgsWorkspaceReadOnly(t *testing.T) {
+	s := goodSpec(Docker)
+	s.WorkspaceRO = true
+	args, err := Args(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(args, "--volume", s.Workspace+":"+WorkspaceDir+":ro", "--workdir", WorkspaceDir) {
+		t.Fatalf("workspace not mounted read-only: %q", args)
+	}
+	if has(args, "--volume", s.Workspace+":"+WorkspaceDir) {
+		t.Fatal("workspace also mounted read-write")
+	}
+}

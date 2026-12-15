@@ -123,7 +123,7 @@ func Expect(spec Spec, nofile uint64, env []string, rootAs int) (*Expectation, e
 		p.Required = append(p.Required, EnvFile)
 	}
 	if spec.Workspace != "" {
-		if err := bind(WorkspaceDir, spec.Workspace, true); err != nil {
+		if err := bind(WorkspaceDir, spec.Workspace, !spec.WorkspaceRO); err != nil {
 			return nil, err
 		}
 		p.Required = append(p.Required, WorkspaceDir)

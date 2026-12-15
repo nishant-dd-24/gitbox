@@ -60,3 +60,29 @@ func TestExpect(t *testing.T) {
 		t.Fatal("missing binary accepted")
 	}
 }
+
+func TestExpectWorkspaceReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	self := filepath.Join(dir, "gitbox")
+	os.WriteFile(self, nil, 0o755)
+	ws := filepath.Join(dir, "ws")
+	os.Mkdir(ws, 0o700)
+	e, err := Expect(Spec{Self: self, Workspace: ws, WorkspaceRO: true, TmpfsBytes: 1 << 20,
+		Env: map[string]string{"HOME": "/home/gitbox"}}, 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Policy.Binds[WorkspaceDir].Writable {
+		t.Fatal("read-only workspace expected writable")
+	}
+	if _, ok := e.Policy.Writable[WorkspaceDir]; ok {
+		t.Fatal("read-only workspace in the writable list")
+	}
+	found := false
+	for _, r := range e.Policy.ReadOnly {
+		found = found || r == WorkspaceDir
+	}
+	if !found {
+		t.Fatal("read-only workspace not required to be read-only")
+	}
+}

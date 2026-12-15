@@ -31,7 +31,7 @@ func (b *Backend) Start(ctx context.Context, l backend.Launch) (backend.Sandbox,
 		Bwrap: b.path, NoFile: l.NoFile, Forward: l.Forward, Cgroup: l.Cgroup,
 		PTY: l.PTY, Debugging: l.Debugging, Stdin: l.Stdin, Stdout: l.Stdout, Stderr: l.Stderr,
 		Spec: Spec{
-			Self: b.self, Workspace: l.Workspace, Etc: l.Etc, ExtraRO: l.ExtraRO,
+			Self: b.self, Workspace: l.Workspace, WorkspaceRO: l.WorkspaceReadOnly, Etc: l.Etc, ExtraRO: l.ExtraRO,
 			TmpfsBytes: l.TmpfsBytes, Env: l.Env, Sockets: l.Sockets, Command: l.Command,
 		},
 	})

@@ -52,15 +52,18 @@ type Limits struct {
 
 // Launch describes one session's sandbox. Paths are on the host.
 type Launch struct {
-	ID        string              // session id
-	RunDir    string              // the session's private runtime directory
-	Workspace string              // bound read-write at /workspace
-	Etc       []sandboxfs.EtcFile // generated /etc files
-	ExtraRO   []string            // extra read-only host paths
-	Sockets   map[string]string   // inside path -> host socket
-	Forward   []string            // loopback ports forwarded to Sockets
-	Env       map[string]string
-	Command   []string
+	ID        string // session id
+	RunDir    string // the session's private runtime directory
+	Workspace string // bound read-write at /workspace
+	// WorkspaceReadOnly binds /workspace read-only instead (the recovery
+	// file lister, D-046).
+	WorkspaceReadOnly bool
+	Etc               []sandboxfs.EtcFile // generated /etc files
+	ExtraRO           []string            // extra read-only host paths
+	Sockets           map[string]string   // inside path -> host socket
+	Forward           []string            // loopback ports forwarded to Sockets
+	Env               map[string]string
+	Command           []string
 	// TmpfsBytes bounds each writable tmpfs; NoFile is RLIMIT_NOFILE.
 	TmpfsBytes int64
 	NoFile     uint64

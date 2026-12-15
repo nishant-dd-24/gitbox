@@ -157,3 +157,18 @@ func TestIdentity(t *testing.T) {
 		t.Fatalf("%+v", id)
 	}
 }
+
+func TestArgsWorkspaceReadOnly(t *testing.T) {
+	s := baseSpec(t)
+	s.WorkspaceRO = true
+	args, err := Args(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if indexOf(args, "--ro-bind", s.Workspace, WorkspaceDir) < 0 {
+		t.Fatalf("workspace not bound read-only:\n%s", strings.Join(args, " "))
+	}
+	if indexOf(args, "--bind", s.Workspace, WorkspaceDir) >= 0 {
+		t.Fatal("workspace also bound read-write")
+	}
+}
