@@ -145,7 +145,7 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 12.3 | Moved to Phase 9 (D-045) | moved |
 | 12.4 | Moved to Phase 9 (D-045) | moved |
 | 12.5 | Moved to Phase 9 (D-045) | moved |
-| 12.6 | Outstanding-recovery notice on open; restore, review, compare, discard (with confirmation) | todo |
+| 12.6 | Outstanding-recovery notice on open; restore, review, compare, discard (with confirmation) | done in the CLI (notice 9.11, `recover show/diff/restore/discard`); screens with 15.4 and 16.3 |
 | 12.7 | Recovery branches `gitbox/recovery/<session-id>` via the broker: creation-only, after review, never merged | todo |
 | 12.8 | Moved to Phase 9 (D-045) | moved |
 

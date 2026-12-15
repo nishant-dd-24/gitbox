@@ -185,6 +185,9 @@ Phase 10. `gitbox --panic` kills every running session at once and removes all r
 
 11.3. `docs/USER-GUIDE.md`: first run, sign-in, what the sandbox allows, profiles and backends, workspaces, recovery and emergency stop, and troubleshooting for each line `gitbox --check` can fail, each fix taken from the message Gitbox itself prints. Phase 11 is done except the release key and the first tag, which are Nishant's steps.
 
+## Phase 12 — in progress
+12.6. The notice on open (9.11) and show, restore and discard (9.12) existed; `gitbox recover diff` adds the comparison: a snapshot against the workspace now, or against another snapshot, file by file and as a unified line diff of text files. Unit tests cover every kind of difference, a directory replaced by a link to the outside (reported, never followed), size limits, sensitive files hidden unless asked, escape sequences in file contents shown as text, and the line diff applied with GNU patch at several context sizes. The recovery screens come with the TUI and web UI.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

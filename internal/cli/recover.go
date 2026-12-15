@@ -47,6 +47,8 @@ func recoverAction(r RecoverArgs, mgr *workspace.Manager, env Env) error {
 	switch r.Action {
 	case "show":
 		return recoverShow(key, in, env.Stdout)
+	case "diff":
+		return recoverDiff(r, key, in, stores, mgr, env.Stdout)
 	case "restore":
 		if in.Status != recovery.StatusOK {
 			return fmt.Errorf("snapshot %s is %s (%s); it cannot be restored", in.ID, in.Status, in.Problem)

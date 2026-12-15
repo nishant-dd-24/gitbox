@@ -139,6 +139,7 @@ gitbox [options] [OWNER/REPO] [-- COMMAND [ARGS...]]
 
 gitbox recover [list [OWNER/REPO|default]]
 gitbox recover show ID
+gitbox recover diff ID [--with ID2] [--files] [--sensitive]
 gitbox recover restore ID [--to DIR]
 gitbox recover discard ID [--yes]
 ```

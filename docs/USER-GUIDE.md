@@ -82,6 +82,7 @@ says so and names the snapshot.
 ```sh
 gitbox recover                    # snapshots, newest first, and interrupted sessions
 gitbox recover show ID            # its files, branch and commit
+gitbox recover diff ID            # what differs from the workspace now
 gitbox recover restore ID         # a verified copy in a new directory
 gitbox recover discard ID         # delete one (asks you to type its ID)
 ```

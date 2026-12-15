@@ -72,11 +72,14 @@ type Options struct {
 
 // RecoverArgs are the arguments of `gitbox recover` (PLAN 9.12).
 type RecoverArgs struct {
-	Action string // "list", "show", "restore" or "discard"
-	Repo   string // list: OWNER/REPO, "default", or "" for every workspace
-	ID     string // show, restore, discard: the snapshot
-	To     string // restore: the new directory
-	Yes    bool   // discard: do not ask
+	Action    string // "list", "show", "diff", "restore" or "discard"
+	Repo      string // list: OWNER/REPO, "default", or "" for every workspace
+	ID        string // show, diff, restore, discard: the snapshot
+	With      string // diff: another snapshot instead of the workspace
+	Files     bool   // diff: list files only
+	Sensitive bool   // diff: also show the contents of sensitive files
+	To        string // restore: the new directory
+	Yes       bool   // discard: do not ask
 }
 
 // ErrUsage marks errors caused by invalid arguments.
@@ -282,6 +285,12 @@ func parseRecover(args []string) (*Options, error) {
 			o.ConfigPath, err = value()
 		case name == "--to":
 			r.To, err = value()
+		case name == "--with":
+			r.With, err = value()
+		case a == "--files":
+			r.Files = true
+		case a == "--sensitive":
+			r.Sensitive = true
 		case a == "--yes":
 			r.Yes = true
 		case a == "-v" || a == "--verbose":
@@ -307,19 +316,22 @@ func parseRecover(args []string) (*Options, error) {
 		if len(pos) == 1 {
 			r.Repo = pos[0]
 		}
-	case "show", "restore", "discard":
+	case "show", "diff", "restore", "discard":
 		if len(pos) != 1 {
 			return nil, usageErr("recover %s needs one snapshot id", r.Action)
 		}
 		r.ID = pos[0]
 	default:
-		return nil, usageErr("unknown recover action %q (want list, show, restore or discard)", r.Action)
+		return nil, usageErr("unknown recover action %q (want list, show, diff, restore or discard)", r.Action)
 	}
 	if r.To != "" && r.Action != "restore" {
 		return nil, usageErr("--to only applies to recover restore")
 	}
 	if r.Yes && r.Action != "discard" {
 		return nil, usageErr("--yes only applies to recover discard")
+	}
+	if (r.With != "" || r.Files || r.Sensitive) && r.Action != "diff" {
+		return nil, usageErr("--with, --files and --sensitive only apply to recover diff")
 	}
 	return o, nil
 }
@@ -358,6 +370,10 @@ Commands:
   recover [list [OWNER/REPO|default]]
                         list recovery snapshots and interrupted sessions
   recover show ID       what a snapshot holds
+  recover diff ID [--with ID2] [--files] [--sensitive]
+                        compare a snapshot with the workspace (or with
+                        snapshot ID2); contents of sensitive files are
+                        shown only with --sensitive
   recover restore ID [--to DIR]
                         write a verified snapshot into a new directory
                         (default ~/gitbox/restored/REPO-ID); nothing is
