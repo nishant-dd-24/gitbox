@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/auth"
@@ -275,6 +276,14 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	if !wid.IsDefault() {
 		cmd = gitprep.Args(insideBin, remoteURL(wid), cmd)
 	}
+	// Added before the terminal and the sandbox, so it runs after both
+	// are gone and before the cgroup, the runtime directory and the
+	// workspace lock are released (cleanup runs last added first).
+	snap := newSnapshotter(p, mgr.StateDir, wid, ws.Path, id, rt.Path, cg, log)
+	var started atomic.Bool
+	if snap != nil {
+		cleanup.addWithin("save recovery snapshot", snapshotStepTimeout, snapshotAtEnd(snap, started.Load, p.Stderr))
+	}
 	term, err := newTerminal(p.Stdin, p.Stdout, p.Stderr)
 	if err != nil {
 		return -1, err
@@ -305,10 +314,14 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	if ident.LimitsBy == backend.LimitsByBackend {
 		launch.Limits = p.Limits
 	}
+	if snap != nil {
+		snap.template = launch
+	}
 	sb, err := p.Backend.Start(ctx, launch)
 	if err != nil {
 		return -1, err
 	}
+	started.Store(true)
 	term.started()
 	cleanup.add("terminate sandbox", func() error {
 		if cg != nil {
@@ -414,8 +427,9 @@ type steps struct {
 }
 
 type step struct {
-	name string
-	fn   func() error
+	name    string
+	fn      func() error
+	timeout time.Duration // 0: the steps' default
 }
 
 // skipped marks a cleanup step that could not apply; it is reported as
@@ -426,7 +440,12 @@ func (s skipped) Error() string { return "skipped: " + s.reason }
 
 func skip(reason string) error { return skipped{reason} }
 
-func (s *steps) add(name string, fn func() error) { s.list = append(s.list, step{name, fn}) }
+func (s *steps) add(name string, fn func() error) { s.list = append(s.list, step{name: name, fn: fn}) }
+
+// addWithin adds a step that may take longer than the default bound.
+func (s *steps) addWithin(name string, timeout time.Duration, fn func() error) {
+	s.list = append(s.list, step{name: name, fn: fn, timeout: timeout})
+}
 
 // Cleanup bounds (PLAN 9.3). A failed step is tried again, a few times
 // with a short pause, because many failures are momentary (a process not
@@ -471,11 +490,15 @@ func (s *steps) run() ([]stepResult, error) {
 		r := stepResult{name: st.name}
 		for {
 			r.tries++
-			err, ok := runBounded(st.fn, timeout)
+			within := timeout
+			if st.timeout > 0 {
+				within = st.timeout
+			}
+			err, ok := runBounded(st.fn, within)
 			var sk skipped
 			switch {
 			case !ok:
-				r.state, r.err = "TIMED OUT", fmt.Errorf("did not finish within %s", timeout)
+				r.state, r.err = "TIMED OUT", fmt.Errorf("did not finish within %s", within)
 			case errors.As(err, &sk):
 				r.state, r.err = "SKIPPED", err
 			case err != nil:

@@ -93,3 +93,15 @@ func TestCleanupBudget(t *testing.T) {
 		t.Fatalf("err %v ran %d results %+v", err, ran, rs)
 	}
 }
+
+// A step added with its own bound may run longer than the default; the
+// default still applies to the others.
+func TestCleanupStepOwnTimeout(t *testing.T) {
+	s := &steps{log: logx.New(&bytes.Buffer{}, logx.LevelError), timeout: 30 * time.Millisecond}
+	s.add("slow, default bound", func() error { time.Sleep(200 * time.Millisecond); return nil })
+	s.addWithin("slow, own bound", time.Second, func() error { time.Sleep(100 * time.Millisecond); return nil })
+	rs, err := s.run()
+	if err == nil || rs[0].state != "done" || rs[1].state != "TIMED OUT" {
+		t.Fatalf("err %v results %+v", err, rs)
+	}
+}

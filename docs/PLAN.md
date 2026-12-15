@@ -115,8 +115,8 @@ v0.1.0 = Phases 0–5 (SRS §13, §17).
 | 9.3 | Cleanup retries with bounded time; partial-cleanup report | done (3 tries 200 ms apart, 20 s per step, 60 s for retries in all; report lists every step) |
 | 9.4 | Recovery store: content-addressed blobs, manifests, permissions, atomic snapshot write (D-021, D-046; was 12.1) | done (`internal/recovery`; per-workspace blobs, GC under the workspace lock) |
 | 9.5 | Integrity check: incomplete or corrupt snapshots detected and never used to overwrite (was 12.2) | done (strict manifest parsing and limits, blobs verified on every read; restore uses only verified snapshots, 9.12) |
-| 9.6 | Snapshot content: file list from `git ls-files -z` in a sandbox, host-side validation, no symlink following, size limits, sensitive-file filter (was 12.3) | partial: host-side capture done (no symlink following, size limits, sensitive flag); in-sandbox list pending |
-| 9.7 | Snapshots at session end, normal and unexpected, after the sandbox is terminated (was 12.4) | todo |
+| 9.6 | Snapshot content: file list from `git ls-files -z` in a sandbox, host-side validation, no symlink following, size limits, sensitive-file filter (was 12.3) | done |
+| 9.7 | Snapshots at session end, normal and unexpected, after the sandbox is terminated (was 12.4) | done for every end the supervisor survives; a killed supervisor is 9.10–9.11 |
 | 9.8 | Periodic snapshots, skipped when unchanged, crash and power-loss safe (was 12.5) | todo |
 | 9.9 | Tests: each failure case (normal exit, terminal closure, sandbox crash, supervisor killed, power loss, failed upload) (was 12.8) | todo |
 | 9.10 | Append-only session journal | todo |
