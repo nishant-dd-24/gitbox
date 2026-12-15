@@ -89,8 +89,17 @@ func TestSupervisorSIGKILLTakesSandboxDown(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	pattern := "^sleep 300[789]\\." + mark // the sleeps themselves, not shells or bwrap carrying the script
-	if out, _ := exec.Command("pgrep", "-f", pattern).Output(); len(strings.Fields(string(out))) != 3 {
-		t.Fatalf("expected 3 sandbox processes, found %q", out)
+	// "ready" is printed before the shell starts the last sleep, so wait
+	// for all three rather than counting once.
+	for {
+		out, _ := exec.Command("pgrep", "-f", pattern).Output()
+		if len(strings.Fields(string(out))) == 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected 3 sandbox processes, found %q", out)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	sup.Process.Signal(syscall.SIGKILL)
 	sup.Wait()
