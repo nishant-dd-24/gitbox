@@ -191,10 +191,10 @@ Starts after the TUI passes the user journeys of 13.0 (D-047).
 Every UI task follows `docs/ui/DESIGN.md` and `UI-DESIGN-RULES.md` as written, including the section 6 checklist.
 | ID | Task | Status |
 |----|------|--------|
-| 16.0 | `tokens.css` copied from the spec, IBM Plex fonts embedded with licence, before any component | todo |
-| 16.1 | Local server per D-032: `127.0.0.1:0` default, `--ui-port` fails closed if occupied, `launch.html` with the code in its fragment, path printed and no token on any command line or URL, printed short code as fallback (D-049), `xdg-open` when `DISPLAY`/`WAYLAND_DISPLAY` set unless `--no-open` | todo |
-| 16.1a | `/auth` single-use token → `HttpOnly; SameSite=Strict` cookie and 302 to `/`; replay/expiry gets a plain error; Host/Origin checks; WebSocket Origin check; CSP; CSRF token on mutations; port-qualified random cookie name; idle expiry; no CORS; token never logged; tests for each | todo |
-| 16.2 | Conformance test: UI port unreachable from inside the sandbox, directly and via the egress proxy | todo |
+| 16.0 | `tokens.css` copied from the spec, IBM Plex fonts embedded with licence, before any component (D-067) | done |
+| 16.1 | Local server per D-032 and D-068: `127.0.0.1:0` default, `--ui-port` fails closed if occupied, a 0600 `launch.html` holding the one-time token (never on a command line or in a URL), only its path printed, printed short code as fallback (D-049), `xdg-open` on the file when `DISPLAY`/`WAYLAND_DISPLAY` is set unless `--no-open`; `gitbox ui --web` | done |
+| 16.1a | `/auth` single-use token or code → `HttpOnly; SameSite=Strict` cookie, then a same-origin page to `/` (D-068, not a 302); replay/expiry/wrong code refused; exact Host; Origin and CSRF header on changes; `Sec-Fetch-Site` on reads; CSP; port-qualified random cookie name; idle expiry; no CORS; nothing logged; tests for each. No WebSocket (D-067: Server-Sent Events) | done |
+| 16.2 | Conformance test: UI port unreachable from inside the sandbox, directly and via the egress proxy | done |
 | 16.3 | Views A–F of the spec (preflight, device auth with QR, workbench, activity, inspector, teardown) and the disclosure matrix | todo |
 | 16.4 | Verification: screenshots at 360/768/1440 px, bans audit, token grep, extremes, keyboard/focus/landmarks/contrast | todo |
 
