@@ -104,12 +104,20 @@ func trustedSteps(t *testing.T, every bool) {
 	if err != nil {
 		t.Fatal("the pre-push hook did not run on this computer")
 	}
-	// GITBOX_BIN is this test's own setting, which the user's git inherits
-	// from the test as it would from the user's shell; anything else named
-	// GITBOX_ would come from Gitbox's sandboxes.
-	hookEnv := strings.ReplaceAll(string(env), "GITBOX_BIN=", "")
-	if strings.Contains(hookEnv, fakeToken) || strings.Contains(hookEnv, "GITBOX_") {
-		t.Fatalf("the pre-push hook saw Gitbox's credential or its sandbox environment:\n%s", env)
+	// The user's git inherits this test's environment, its GITBOX_TEST_
+	// settings included, as it would the user's shell; anything else
+	// named GITBOX_ would come from Gitbox's sandboxes.
+	own := map[string]bool{}
+	for _, e := range os.Environ() {
+		own[e] = true
+	}
+	if strings.Contains(string(env), fakeToken) {
+		t.Fatal("the pre-push hook saw the credential")
+	}
+	for _, e := range strings.Split(string(env), "\n") {
+		if strings.HasPrefix(e, "GITBOX_") && !own[e] {
+			t.Fatalf("the pre-push hook saw %q from Gitbox's sandbox", e)
+		}
 	}
 
 	other := t.TempDir()
