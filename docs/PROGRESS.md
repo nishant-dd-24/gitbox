@@ -265,6 +265,8 @@ D-081 (16 Dec). Nishant asked to take five review points into account: real toke
 
 18.15 (16 Dec). The courier's broker has no socket path: the supervisor passes one end of a socket pair as descriptor 7 and the port forwarder sends a new socket over it for each connection (fdpass). Tests: fdpass refuses anything but one connected unix stream socket per message; the courier session leaves no socket in the runtime directory and only the forwarder holds the control socket. Podman and Docker refuse the courier for now.
 
+18.4 (16 Dec). `--mode isolated|trusted` is parsed the same way by a session, `ui`, `git`, `activity` and `recover list`. A path without `--mode trusted`, OWNER/REPO with it, and `edit`, a command after `--`, `--allow-debugging` or install-script flags in Trusted Mode are refused with the flag to use; words after `--` are never read as these options. Isolated sessions record their mode in session.json and the journal, and `--list` names it. A Trusted command stops with "not built in this version yet; nothing was started" until the runner exists (18.6). `--sign-in-every-time` and `trusted.sign_in` are parsed and validated (18.16). Tests: 14 accepted and 31 refused command lines, the configuration key, and the crash conformance test reading the mode back from both records.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

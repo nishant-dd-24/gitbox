@@ -29,7 +29,7 @@ everything else.
 - A path operand without `--mode trusted` is refused with the exact flag to add; OWNER/REPO with `--mode trusted` is refused. Nothing infers a mode.
 - No fallback in either direction. A failed Isolated start says why and stops; it never offers or starts Trusted Mode.
 - Commands in Trusted Mode: `gitbox --mode trusted PATH` opens the interface named by `ui.interface` (there is no shell to open); `gitbox ui --mode trusted PATH [--web]`; `gitbox git --mode trusted PATH OP...`; `gitbox recover`, `gitbox activity` take the path the same way. `gitbox edit` is Isolated only.
-- The mode is written in `session.json`, the journal, `--status`, `--list`, every log line's session header, and shown on every TUI and web screen as a standing line: "Trusted Mode: your editor and tools run outside any sandbox. Gitbox handles Git and sign-in."
+- The mode is written in `session.json`, the journal, `--list` (Gitbox has no separate `--status` command), every log line's session header, and shown on every TUI and web screen as a standing line: "Trusted Mode: your editor and tools run outside any sandbox. Gitbox handles Git and sign-in."
 - Configuration specific to Trusted Mode (§3) is validated before anything starts.
 
 ## 2. Credential brokerage and the Git trust boundary (D-073), for review
