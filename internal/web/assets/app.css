@@ -176,3 +176,7 @@ details > summary { cursor: pointer; color: var(--accent-primary); }
   .split[data-pane="files"] > .pane, .split[data-pane="diff"] > .rail { display: none; }
   .gate { padding: var(--space-6) var(--space-4); }
 }
+
+/* D-070: the command that opens an editor, to copy. */
+.edit-cmd { margin-block: var(--space-3); }
+.edit-cmd code { display: block; background: var(--bg-recessed); padding: var(--space-2); border-radius: var(--radius-control); overflow-wrap: anywhere; user-select: all; }

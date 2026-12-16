@@ -198,6 +198,7 @@ func TestWebUIThroughSandboxes(t *testing.T) {
 		Sandbox   string
 		Blocked   []string
 		Level     string
+		Edit      string
 		Teardowns []struct {
 			What      string
 			Destroyed bool
@@ -208,10 +209,26 @@ func TestWebUIThroughSandboxes(t *testing.T) {
 	}
 	var status struct {
 		Branch string
-		Files  []struct{ Path, Code string }
+		Files  []struct{ Path, Code, Edit string }
 	}
 	if code := call("GET", "/api/status", nil, &status); code != 200 || status.Branch != "main" || len(status.Files) != 2 {
 		t.Fatalf("status: %d %+v\n%s", code, status, errb.String())
+	}
+	// The command the page shows for a file, copied into a terminal,
+	// runs an editor's session on this workspace (D-070).
+	if want := "gitbox edit --config " + cfg + " default"; st.Edit != want {
+		t.Errorf("the page's edit command: %q, want %q", st.Edit, want)
+	}
+	for _, f := range status.Files {
+		if f.Edit != st.Edit+" -- "+f.Path {
+			t.Errorf("edit command for %s: %q", f.Path, f.Edit)
+		}
+	}
+	ed := exec.Command("sh", "-c", status.Files[0].Edit)
+	ed.Dir = t.TempDir()
+	ed.Env = append(os.Environ(), "PATH="+filepath.Dir(e.self)+":"+os.Getenv("PATH"), "VISUAL=true")
+	if out, err := ed.CombinedOutput(); err != nil {
+		t.Errorf("the copied edit command: %v\n%s", err, out)
 	}
 	var diff struct{ Lines []struct{ Kind, Text string } }
 	call("GET", "/api/diff?path=README.md", nil, &diff)

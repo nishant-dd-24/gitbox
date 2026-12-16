@@ -59,6 +59,10 @@ type Options struct {
 	Explain bool
 	// Sandbox says what each operation runs in.
 	Sandbox string
+	// EditCommand is the 'gitbox edit' command for this workspace, ready
+	// for a terminal, to which the page adds a file's path: the page
+	// starts nothing on this computer (D-070). Empty when Blocked.
+	EditCommand string
 	// Blocked, when set, is why no sandbox can start here: the page shows
 	// only that, with how to fix it (the preflight gate, view A).
 	Blocked []string
@@ -434,6 +438,7 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		"ending":      ending,
 		"labels":      a.labels(level, a.o.Explain),
 		"canDiagnose": a.o.Diagnose != nil,
+		"edit":        editCommand(a.o.EditCommand),
 	})
 }
 
@@ -519,6 +524,10 @@ type fileJSON struct {
 	Orig  string `json:"orig,omitempty"`
 	Code  string `json:"code"` // M, A, D, R, ?, U: one character for the list
 	State string `json:"state"`
+	// Edit is the command that opens the file in an editor, to copy
+	// into a terminal (D-070); none for a deleted file, or for a path
+	// the page could not show exactly.
+	Edit string `json:"edit,omitempty"`
 }
 
 func fileCode(f gitop.File) string {
@@ -548,7 +557,11 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	}
 	files := make([]fileJSON, 0, len(s.Files))
 	for _, f := range s.Files {
-		files = append(files, fileJSON{Path: textsafe.Line(f.Path, 0), Orig: textsafe.Line(f.Orig, 0), Code: fileCode(f), State: app.FileState(f)})
+		fj := fileJSON{Path: textsafe.Line(f.Path, 0), Orig: textsafe.Line(f.Orig, 0), Code: fileCode(f), State: app.FileState(f)}
+		if c := editCommand(a.o.EditCommand); c != "" && fj.Code != "D" && fj.Path == f.Path {
+			fj.Edit = c + " -- " + textsafe.ShellQuote(f.Path)
+		}
+		files = append(files, fj)
 	}
 	middle := ""
 	for _, x := range []struct{ v, w string }{
@@ -1227,4 +1240,13 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 	if a.o.End != nil {
 		go a.o.End()
 	}
+}
+
+// editCommand is shown only as it is: a command the page had to change
+// to show safely would not be the command.
+func editCommand(c string) string {
+	if c == "" || len(c) > 2000 || textsafe.Line(c, 0) != c {
+		return ""
+	}
+	return c
 }

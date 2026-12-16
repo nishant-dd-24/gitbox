@@ -654,6 +654,15 @@
     loadStatus();
   }
 
+  // D-070: the page starts nothing on this computer; it shows the
+  // command that opens an editor, to copy into a terminal.
+  function editHint(command, lead) {
+    if (!command) return null;
+    return el("div", { class: "edit-cmd" },
+      el("p", { class: "second small", text: lead }),
+      el("code", { class: "mono", text: command }));
+  }
+
   async function loadDiff() {
     const pane = byId("pane");
     const st = S.status;
@@ -663,7 +672,8 @@
       fill(pane, el("section", { "aria-labelledby": "clean-h", class: "lines" },
         el("h2", { id: "clean-h", text: "No changes since the last checkpoint" }),
         el("p", { text: st.sync }),
-        st.ahead > 0 ? el("p", { class: "second", text: plural(st.ahead, "checkpoint") + " on " + st.branch + " are on this computer only until you upload them." }) : null));
+        st.ahead > 0 ? el("p", { class: "second", text: plural(st.ahead, "checkpoint") + " on " + st.branch + " are on this computer only until you upload them." }) : null,
+        editHint(S.state.edit, "Open the editor: run this in a terminal. It edits the workspace in a sandbox of its own.")));
       return;
     }
     if (S.shown && !st.files.some((f) => f.path === S.shown)) S.shown = "";
@@ -681,6 +691,7 @@
     const f = st.files.find((x) => x.path === S.shown);
     const kids = [el("h2", { class: S.shown ? "mono" : "", text: S.shown || "All changes since the last checkpoint" })];
     if (S.shown) kids.push(el("div", { class: "actions" }, button("Show all changes", () => { S.shown = ""; markShown(); loadDiff(); })));
+    if (f) kids.push(editHint(f.edit, "To edit this file, run this in a terminal. The editor runs in a sandbox of its own."));
     if (d.files.length) {
       kids.push(el("ul", { class: "diff-files" }, d.files.map((x) => el("li", {},
         el("span", { class: "mono", text: x.path }),

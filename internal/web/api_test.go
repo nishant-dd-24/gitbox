@@ -145,8 +145,9 @@ func newAPIRig(t *testing.T, mod func(*Options)) *apiRig {
 	o := Options{Repo: "octo/hello", Version: "gitbox test", Level: "beginner", LevelChosen: true,
 		SaveLevel: func(l string) error { r.saved = append(r.saved, l); return nil },
 		Explain:   true, Sandbox: "bwrap, strict profile", App: ws, Recovery: r.rec,
-		Contract: &uiview.Contract{Backend: "bwrap", Profile: "strict", Rows: []uiview.ContractRow{{What: "own network", Enforced: true}, {What: "memory limit", Enforced: false}}, Limits: []string{"2 GiB memory"}},
-		Diagnose: func() ([]string, error) { return []string{"[ok  ] user namespaces"}, nil },
+		EditCommand: "gitbox edit --config '/home/n/my config.json' octo/hello",
+		Contract:    &uiview.Contract{Backend: "bwrap", Profile: "strict", Rows: []uiview.ContractRow{{What: "own network", Enforced: true}, {What: "memory limit", Enforced: false}}, Limits: []string{"2 GiB memory"}},
+		Diagnose:    func() ([]string, error) { return []string{"[ok  ] user namespaces"}, nil },
 		Activity: func(limit int) ([]activity.Entry, int, error) {
 			return []activity.Entry{{Op: "upload", Summary: "Uploaded main", Where: activity.GitHub, Reversible: "no"},
 				{Op: "save", Summary: "Saved a checkpoint", Where: activity.Local, Reversible: "yes"}}, 1, nil
@@ -219,6 +220,39 @@ func TestAPIStateAndLabels(t *testing.T) {
 	ls := st["labels"].(map[string]any)
 	if ls["save"].(map[string]any)["explain"] != nil || ls["discard"].(map[string]any)["explain"] == nil {
 		t.Errorf("explanations off: %v", ls)
+	}
+}
+
+// The page shows the command that opens each file in an editor, never
+// one it had to change to show, and none for a deleted file (D-070).
+func TestAPIEditCommands(t *testing.T) {
+	r := newAPIRig(t, nil)
+	r.ws.st.Files = append(r.ws.st.Files,
+		gitop.File{Path: "it's here.txt", Kind: gitop.KindChanged, Index: ".", Worktree: "M"},
+		gitop.File{Path: "-dash.go", Kind: gitop.KindConflict, Index: "U", Worktree: "U"},
+		gitop.File{Path: "gone.txt", Kind: gitop.KindChanged, Index: ".", Worktree: "D"},
+		gitop.File{Path: "bell\x07.txt", Kind: gitop.KindChanged, Index: ".", Worktree: "M"})
+	_, st := r.call("GET", "/api/status", nil)
+	cmd := "gitbox edit --config '/home/n/my config.json' octo/hello -- "
+	want := []string{cmd + "a.go", cmd + "dir/new.txt", cmd + "b.go", cmd + `'it'\''s here.txt'`, cmd + "-dash.go", "", ""}
+	files := st["files"].([]any)
+	if len(files) != len(want) {
+		t.Fatalf("%d files", len(files))
+	}
+	for i, f := range files {
+		got, _ := f.(map[string]any)["edit"].(string)
+		if got != want[i] {
+			t.Errorf("file %d: edit %q, want %q", i, got, want[i])
+		}
+	}
+	_, state := r.call("GET", "/api/state", nil)
+	if state["edit"] != "gitbox edit --config '/home/n/my config.json' octo/hello" {
+		t.Errorf("state edit %q", state["edit"])
+	}
+	for _, c := range []string{"gitbox edit octo/hello\n--x", strings.Repeat("x", 2001)} {
+		if got := editCommand(c); got != "" {
+			t.Errorf("editCommand(%q) = %q", c, got)
+		}
 	}
 }
 

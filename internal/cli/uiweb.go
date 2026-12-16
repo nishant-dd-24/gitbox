@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -171,6 +172,18 @@ func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set
 		wo.App = a
 		wo.Sandbox = p.Backend.Name() + ", " + cfg.Profile + " profile"
 		wo.Contract = uiContract(sel, cfg, time.Now())
+		name := opts.Repo
+		if name == "" {
+			name = "default"
+		}
+		// Copied into another terminal, maybe in another folder.
+		eo := *opts
+		if eo.ConfigPath != "" {
+			if abs, err := filepath.Abs(eo.ConfigPath); err == nil {
+				eo.ConfigPath = abs
+			}
+		}
+		wo.EditCommand = "gitbox " + shellWords(editCommand(&eo, name, ""))
 	}
 	name := opts.Repo
 	if name == "" {

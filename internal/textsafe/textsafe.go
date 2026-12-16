@@ -115,3 +115,13 @@ func Safe(s string) bool {
 	}
 	return true
 }
+
+// ShellQuote returns s as one word that a POSIX shell reads back as s,
+// for a command shown to copy into a terminal: as it is when it holds
+// only characters no shell treats specially, else in single quotes.
+func ShellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./_-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

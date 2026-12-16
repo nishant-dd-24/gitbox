@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 )
 
 // editors are tried in this order, inside the sandbox, when the
@@ -88,4 +89,14 @@ func editCommand(opts *Options, repo, path string) []string {
 		args = append(args, "--", path)
 	}
 	return args
+}
+
+// shellWords joins args as a POSIX shell would read them back, for a
+// command shown to copy into a terminal.
+func shellWords(args []string) string {
+	q := make([]string, len(args))
+	for i, a := range args {
+		q[i] = textsafe.ShellQuote(a)
+	}
+	return strings.Join(q, " ")
 }

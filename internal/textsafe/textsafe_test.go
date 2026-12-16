@@ -1,6 +1,7 @@
 package textsafe
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -84,4 +85,17 @@ func FuzzLine(f *testing.F) {
 			t.Fatalf("safe text changed: %q -> %q", s, Line(s, 64))
 		}
 	})
+}
+
+// ShellQuote: the shell reads back exactly the word that was quoted.
+func TestShellQuote(t *testing.T) {
+	for _, s := range []string{"a.go", "dir/new.txt", "it's here.txt", "-dash", "$(touch x)", "`x`", "a b", "''", "*", "~user", "ü.go", "x;y|z&", ""} {
+		out, err := exec.Command("sh", "-c", "printf '%s' "+ShellQuote(s)).Output()
+		if err != nil || string(out) != s {
+			t.Errorf("%q quoted as %s reads back as %q (%v)", s, ShellQuote(s), out, err)
+		}
+	}
+	if ShellQuote("a.go") != "a.go" || ShellQuote("a b") != "'a b'" {
+		t.Error("plain words are left plain, others quoted")
+	}
 }

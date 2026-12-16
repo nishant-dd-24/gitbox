@@ -653,6 +653,9 @@ const scenarios = {
     doc.body.querySelectorAll("li.file button.open")[0].click();
     await settle();
     expect(doc.body.querySelector("#pane h2").textContent === "a.go", "the diff names the file shown");
+    const ed = doc.body.querySelector("#pane .edit-cmd code");
+    expect(ed && ed.textContent === "gitbox edit --config '/home/n/my config.json' octo/hello -- a.go", "the command that edits the file: " + (ed && ed.textContent));
+    expect(!doc.body.querySelectorAll("#pane button").some((b) => /edit/i.test(b.textContent)), "the page offers to start an editor");
     audit("one file");
     // Save: review, then run.
     await press("Save checkpoint");
@@ -762,6 +765,8 @@ const scenarios = {
     const up = buttonNamed("Upload 2 checkpoints");
     expect(up && up.className === "primary", "Upload 2 checkpoints is not the primary action");
     expect(!doc.getElementById("msg"), "a message box with nothing to save");
+    const ed = doc.body.querySelector("#pane .edit-cmd code");
+    expect(has("Open the editor") && ed && ed.textContent === "gitbox edit --config '/home/n/my config.json' octo/hello", "the command that opens the editor");
     audit("clean");
     await press("Upload 2 checkpoints");
     expect(has("This reaches GitHub"), "the upload review says it reaches GitHub");
