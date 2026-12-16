@@ -28,6 +28,9 @@ type Spec struct {
 	Env         map[string]string   // complete environment of the sandbox
 	InfoFD      int                 // bwrap --info-fd, or -1
 	Command     []string            // argv inside the sandbox
+	// Broker is set when descriptor 7 carries a service's control socket
+	// (sandboxinit.BrokerFD, D-078 b); the verification then expects it.
+	Broker bool
 }
 
 // Sandbox paths.

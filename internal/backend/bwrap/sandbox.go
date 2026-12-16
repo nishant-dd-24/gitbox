@@ -40,6 +40,9 @@ type StartConfig struct {
 	// Forward lists loopback ports inside the sandbox that `__shim`
 	// forwards to sockets in Spec.Sockets ("127.0.0.1:3128=/run/gitbox/egress.sock").
 	Forward []string
+	// Broker, if set, is the sandbox's end of a control socket (fdpass,
+	// D-078 b), inherited as descriptor 7 and named by a "fd:7" forward.
+	Broker *os.File
 	// Cgroup, if set, is the session cgroup directory; bwrap is created
 	// directly inside it (CLONE_INTO_CGROUP), so no sandbox process ever
 	// runs outside the limits.
@@ -87,9 +90,17 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 	if cfg.ReportTimeout == 0 {
 		cfg.ReportTimeout = 30 * time.Second
 	}
+	cfg.Spec.Broker = cfg.Broker != nil // the verification expects descriptor 7 too
 	spec := cfg.Spec
+	brokerTarget := "fd:" + strconv.Itoa(sandboxinit.BrokerFD)
 	for _, f := range cfg.Forward {
 		_, target, _ := strings.Cut(f, "=")
+		if strings.HasPrefix(target, "fd:") {
+			if target != brokerTarget || cfg.Broker == nil {
+				return nil, fmt.Errorf("forward %q: no control socket is passed as %s", f, target)
+			}
+			continue
+		}
 		if _, ok := spec.Sockets[target]; !ok {
 			return nil, fmt.Errorf("forward %q: no socket is bound at %s", f, target)
 		}
@@ -149,6 +160,9 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 		return nil, err
 	}
 	cmd.ExtraFiles = []*os.File{reportW, proceedR, ptyChild, infoW} // 3, 4, 5, 6
+	if cfg.Broker != nil {
+		cmd.ExtraFiles = append(cmd.ExtraFiles, cfg.Broker) // 7 = sandboxinit.BrokerFD
+	}
 	// If the supervisor dies, the kernel kills bwrap, which kills the
 	// whole sandbox (--die-with-parent inside).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
@@ -237,6 +251,9 @@ func Expect(spec Spec, nofile uint64) (*Expectation, error) {
 		// bwrap's init (pid 1) and __init (pid 2).
 		MaxPids:    2,
 		Namespaces: []string{"user", "mnt", "pid", "net", "ipc", "uts", "cgroup"},
+	}
+	if spec.Broker {
+		e.FDs = append(e.FDs, sandboxinit.BrokerFD)
 	}
 	for k := range spec.Env {
 		e.Env[k] = true

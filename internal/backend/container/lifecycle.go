@@ -2,6 +2,7 @@ package container
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"time"
 
@@ -29,6 +30,9 @@ func (b *Backend) Identity() backend.Identity {
 
 // Start implements backend.SessionBackend.
 func (b *Backend) Start(ctx context.Context, l backend.Launch) (backend.Sandbox, error) {
+	if l.Broker != nil {
+		return nil, fmt.Errorf("%s: %w", b.Kind, backend.ErrNoDescriptorPassing)
+	}
 	sb, err := Start(ctx, StartConfig{
 		Engine: b.path, Run: b.Run, RunDir: l.RunDir, Env: l.Env,
 		NoFile: l.NoFile, PTY: l.PTY, Debugging: l.Debugging, Forward: l.Forward, RootAs: b.RootAs(),

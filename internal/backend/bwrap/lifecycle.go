@@ -28,7 +28,7 @@ func (b *Backend) Identity() backend.Identity {
 // Start implements backend.SessionBackend.
 func (b *Backend) Start(ctx context.Context, l backend.Launch) (backend.Sandbox, error) {
 	sb, err := Start(ctx, StartConfig{
-		Bwrap: b.path, NoFile: l.NoFile, Forward: l.Forward, Cgroup: l.Cgroup,
+		Bwrap: b.path, NoFile: l.NoFile, Forward: l.Forward, Cgroup: l.Cgroup, Broker: l.Broker,
 		PTY: l.PTY, Debugging: l.Debugging, Stdin: l.Stdin, Stdout: l.Stdout, Stderr: l.Stderr,
 		Spec: Spec{
 			Self: b.self, Workspace: l.Workspace, WorkspaceRO: l.WorkspaceReadOnly, Etc: l.Etc, ExtraRO: l.ExtraRO,

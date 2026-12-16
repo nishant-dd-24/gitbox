@@ -50,6 +50,10 @@ type Limits struct {
 	Pids      int
 }
 
+// ErrNoDescriptorPassing is returned by a backend that cannot give the
+// sandbox an inherited control socket (Launch.Broker).
+var ErrNoDescriptorPassing = errors.New("this backend cannot pass a descriptor into the sandbox")
+
 // Launch describes one session's sandbox. Paths are on the host.
 type Launch struct {
 	ID        string // session id
@@ -62,8 +66,12 @@ type Launch struct {
 	ExtraRO           []string            // extra read-only host paths
 	Sockets           map[string]string   // inside path -> host socket
 	Forward           []string            // loopback ports forwarded to Sockets
-	Env               map[string]string
-	Command           []string
+	// Broker is the sandbox's end of a service's control socket, reached
+	// through a "fd:7" forward instead of a socket path (fdpass, D-078 b).
+	// Only bwrap passes it; a container backend refuses a launch with it.
+	Broker  *os.File
+	Env     map[string]string
+	Command []string
 	// TmpfsBytes bounds each writable tmpfs; NoFile is RLIMIT_NOFILE.
 	TmpfsBytes int64
 	NoFile     uint64

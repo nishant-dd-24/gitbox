@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -30,6 +31,10 @@ const (
 	ReportFD  = 3 // write: JSON verify.Report, then closed
 	ProceedFD = 4 // read: one byte; Proceed means start the command
 	PTYFD     = 5 // unix socket (pty mode): master sent out, ack read back
+	// BrokerFD is the control socket of a service reached without a
+	// socket path (fdpass, D-078 b), given to the port forwarder only;
+	// 6 is bwrap's own info descriptor, which the sandbox never sees.
+	BrokerFD = 7
 )
 
 // Proceed is the byte the supervisor sends after a successful verification.
@@ -213,9 +218,32 @@ func startShim(helper string, forwards []string) error {
 		return err
 	}
 	defer r.Close()
-	cmd := exec.Command(helper, append([]string{"__shim"}, forwards...)...)
+	// A forward to an inherited control socket (fd:N) hands that
+	// descriptor to the shim alone, renumbered after the ready pipe; this
+	// process closes its copy, so the command never holds it.
+	extra := []*os.File{w} // fd 3 = shim.ReadyFD
+	args := []string{"__shim"}
+	for _, a := range forwards {
+		f, err := shim.ParseForward(a)
+		if err != nil {
+			w.Close()
+			return err
+		}
+		if f.FD != 0 {
+			ctl := os.NewFile(uintptr(f.FD), "control")
+			if ctl == nil {
+				w.Close()
+				return fmt.Errorf("descriptor %d is not open", f.FD)
+			}
+			defer ctl.Close()
+			a = f.Listen + "=fd:" + strconv.Itoa(shim.ReadyFD+len(extra))
+			extra = append(extra, ctl)
+		}
+		args = append(args, a)
+	}
+	cmd := exec.Command(helper, args...)
 	cmd.Stderr = os.Stderr
-	cmd.ExtraFiles = []*os.File{w} // fd 3 = shim.ReadyFD
+	cmd.ExtraFiles = extra
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	err = cmd.Start()
 	w.Close()
