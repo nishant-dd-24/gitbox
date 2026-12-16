@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/cli"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/session"
@@ -464,43 +465,23 @@ func TestTrustedCourierCrash(t *testing.T) {
 	if dumpable != nil {
 		t.Fatal(dumpable)
 	}
-	var sandbox bool
-	for _, k := range kids {
-		if k.comm == "bwrap" {
-			sandbox = true
+	if !isContainer() {
+		var sandbox bool
+		for _, k := range kids {
+			if k.comm == "bwrap" {
+				sandbox = true
+			}
+		}
+		if !sandbox {
+			t.Fatalf("no sandbox among the supervisor's processes: %+v", kids)
 		}
 	}
-	if !sandbox {
-		t.Fatalf("no sandbox among the supervisor's processes: %+v", kids)
-	}
-	base, _, err := runtimedir.Base()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stale, err := session.SweepStale(base, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var found *runtimedir.Stale
-	for i, st := range stale {
-		if st.Meta != nil && st.Meta.SupervisorPID == pid {
-			found = &stale[i]
-		}
-	}
-	if found == nil {
-		t.Fatalf("the sweep did not find the crashed session: %+v", stale)
-	}
-	if found.Err != nil {
-		t.Fatalf("the crashed session's state was not removed: %v", found.Err)
-	}
-	if _, err := os.Stat(found.Path); !os.IsNotExist(err) {
-		t.Fatalf("%s is still there: %v", found.Path, err)
-	}
+	found := sweepCrashed(t, pid)
 	c := found.Meta.Credential
 	if c == nil || c.Kind != "github-app" || c.Expires.IsZero() {
 		t.Fatalf("credential record %+v, want the app's kind and the expiry GitHub reported", c)
 	}
-	advice := session.CrashAdvice(*found, time.Now())
+	advice := session.CrashAdvice(found, time.Now())
 	for _, w := range []string{"nothing withdrew it from GitHub", "GitHub accepts it until", "settings/apps/authorizations"} {
 		if !strings.Contains(advice, w) {
 			t.Errorf("advice %q lacks %q", advice, w)
@@ -523,7 +504,10 @@ func TestCrashKillsDetachedProcesses(t *testing.T) {
 		code, err := session.Run(ctx, p)
 		t.Fatalf("session ended: %d %v\n%s", code, err, msgs)
 	}
-	_, kids, _ := crashSupervisor(t, "^TestCrashKillsDetachedProcesses$", func(kids []proc) bool {
+	pid, kids, _ := crashSupervisor(t, "^TestCrashKillsDetachedProcesses$", func(kids []proc) bool {
+		if isContainer() {
+			return runningContainer()
+		}
 		n := 0
 		for _, k := range kids {
 			if k.comm == "sleep" {
@@ -532,6 +516,10 @@ func TestCrashKillsDetachedProcesses(t *testing.T) {
 		}
 		return n == 2
 	})
+	if isContainer() {
+		sweepCrashed(t, pid)
+		return
+	}
 	ns := map[string]bool{}
 	for _, k := range kids {
 		if l, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/pid", k.pid)); err == nil {
@@ -539,13 +527,58 @@ func TestCrashKillsDetachedProcesses(t *testing.T) {
 		}
 	}
 	t.Logf("process namespaces seen: %d", len(ns))
+	sweepCrashed(t, pid)
+}
+
+// runningContainer is true once a Gitbox session's container runs and
+// its command has had time to start the background process.
+func runningContainer() bool {
+	out, err := exec.Command(backendKind(), "ps", "--filter", "label=io.gitbox.session", "--format", "{{.Names}}").Output()
+	if err != nil || strings.TrimSpace(string(out)) == "" {
+		return false
+	}
+	time.Sleep(2 * time.Second)
+	return true
+}
+
+// sweepCrashed runs the sweep a later start runs, with the container
+// removers, and checks that it removed the state, and for a container
+// backend the container, of the session whose supervisor was pid.
+func sweepCrashed(t *testing.T, pid int) runtimedir.Stale {
+	t.Helper()
 	base, _, err := runtimedir.Base()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.SweepStale(base, nil); err != nil {
+	stale, err := session.SweepStale(base, cli.StaleRemovers())
+	if err != nil {
 		t.Fatal(err)
 	}
+	var found *runtimedir.Stale
+	for i, st := range stale {
+		if st.Meta != nil && st.Meta.SupervisorPID == pid {
+			found = &stale[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("the sweep did not find the crashed session: %+v", stale)
+	}
+	if found.Err != nil {
+		t.Fatalf("the crashed session's state was not removed: %v", found.Err)
+	}
+	if _, err := os.Stat(found.Path); !os.IsNotExist(err) {
+		t.Fatalf("%s is still there: %v", found.Path, err)
+	}
+	if isContainer() {
+		out, err := exec.Command(backendKind(), "ps", "--all", "--filter", "name=gitbox-"+found.ID, "--format", "{{.Names}}").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := strings.TrimSpace(string(out)); s != "" {
+			t.Fatalf("container left after the sweep: %s", s)
+		}
+	}
+	return *found
 }
 
 // crashSupervisor runs the named test again as a child supervisor,
