@@ -77,10 +77,13 @@ func Main(args []string, env Env) int {
 		switch opts.Command {
 		case CmdGit:
 			return runTrustedGit(context.Background(), opts, cfg, env)
+		case CmdUI, CmdRun:
+			// There is no shell to open in Trusted Mode: a session is the
+			// interface ui.interface names (D-071).
+			return runUI(context.Background(), opts, cfg, env)
 		}
 		// Parsed and checked (D-071); the rest of Trusted Mode is not built
-		// yet (PLAN 18.10, 18.11): stop rather than fall back to Isolated
-		// Mode.
+		// yet (PLAN 18.10): stop rather than fall back to Isolated Mode.
 		sayf(env.Stderr, "gitbox: Trusted Mode (%s, sign-in %s) is not built in this version yet; nothing was started\n", opts.Command, signInPolicy(opts, cfg))
 		return ExitNotBuiltYet
 	}

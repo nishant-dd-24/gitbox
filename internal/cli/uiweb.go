@@ -17,6 +17,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/activity"
 	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/auth"
+	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/session"
@@ -117,7 +118,9 @@ func hasDesktop() bool {
 // runWeb implements `gitbox ui --web` (PLAN 16.1, D-032, D-049, D-068):
 // a server on 127.0.0.1 that only the person at this terminal can sign
 // in to. It runs until ctx ends or the process is interrupted.
-func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set webSettings) int {
+//
+// With ts set it serves that Trusted session instead of a workspace.
+func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set webSettings, ts *trustedSession) int {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	base, _, err := runtimedir.Base()
@@ -157,48 +160,63 @@ func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set
 		Diagnose: uiDiagnose(ctx, opts, cfg, env),
 		End:      stop,
 	}
-	p, sel, done, _ := prepareSessionSel(ctx, opts, cfg, senv)
-	if p == nil {
-		wo.Blocked = notes.take()
-		if len(wo.Blocked) == 0 {
-			wo.Blocked = []string{"Gitbox could not prepare a sandbox here, and said nothing about why."}
+	var p *session.Params
+	name := opts.Repo
+	if ts != nil {
+		// Git runs as the user; only uploads and fetches have a sandbox.
+		// Editing is the user's own editor's work, so the page offers no
+		// command for it (addendum §6).
+		ts.env = senv
+		a := ts.app()
+		name = a.Repo
+		wo.Repo, wo.App, wo.Trusted = name, a, ts.view()
+		if p = ts.params(); p != nil {
+			wo.Sandbox = p.Backend.Name() + ", " + cfg.Profile + " profile, for uploads and fetches"
+			wo.Contract = uiContract(ts.sel, cfg, time.Now())
+		} else {
+			wo.Sandbox = "none: this repository is not uploaded or fetched"
 		}
 	} else {
-		defer done()
-		a := &app.App{Repo: opts.Repo, Runner: &sessionRunner{p: p}, Identity: hostIdentity()}
-		if l := openActivity(cfg, opts.Repo, senv); l != nil {
-			a.Activity, a.RecordFailed = l, activityFailed(senv)
-		}
-		wo.App = a
-		wo.Sandbox = p.Backend.Name() + ", " + cfg.Profile + " profile"
-		wo.Contract = uiContract(sel, cfg, time.Now())
-		name := opts.Repo
 		if name == "" {
 			name = "default"
 		}
-		// Copied into another terminal, maybe in another folder.
-		eo := *opts
-		if eo.ConfigPath != "" {
-			if abs, err := filepath.Abs(eo.ConfigPath); err == nil {
-				eo.ConfigPath = abs
+		var sel *backend.Selected
+		var done func()
+		p, sel, done, _ = prepareSessionSel(ctx, opts, cfg, senv)
+		if p == nil {
+			wo.Blocked = notes.take()
+			if len(wo.Blocked) == 0 {
+				wo.Blocked = []string{"Gitbox could not prepare a sandbox here, and said nothing about why."}
 			}
+		} else {
+			defer done()
+			a := &app.App{Repo: opts.Repo, Runner: &sessionRunner{p: p}, Identity: hostIdentity()}
+			if l := openActivity(cfg, opts.Repo, senv); l != nil {
+				a.Activity, a.RecordFailed = l, activityFailed(senv)
+			}
+			wo.App = a
+			wo.Sandbox = p.Backend.Name() + ", " + cfg.Profile + " profile"
+			wo.Contract = uiContract(sel, cfg, time.Now())
+			// Copied into another terminal, maybe in another folder.
+			eo := *opts
+			if eo.ConfigPath != "" {
+				if abs, err := filepath.Abs(eo.ConfigPath); err == nil {
+					eo.ConfigPath = abs
+				}
+			}
+			wo.EditCommand = "gitbox " + shellWords(editCommand(&eo, name, ""))
 		}
-		wo.EditCommand = "gitbox " + shellWords(editCommand(&eo, name, ""))
-	}
-	name := opts.Repo
-	if name == "" {
-		name = "default"
-	}
-	wo.Activity = func(limit int) ([]activity.Entry, int, error) {
-		key, err := repoKey(name)
-		if err != nil {
-			return nil, 0, err
+		wo.Activity = func(limit int) ([]activity.Entry, int, error) {
+			key, err := repoKey(name)
+			if err != nil {
+				return nil, 0, err
+			}
+			return readActivity(cfg, key, limit)
 		}
-		return readActivity(cfg, key, limit)
-	}
-	if key, err := repoKey(name); err == nil {
-		if mgr, err := workspace.NewManager(cfg.WorkspaceRoot); err == nil {
-			wo.Recovery = &uiRecovery{mgr: mgr, key: key, env: senv}
+		if key, err := repoKey(name); err == nil {
+			if mgr, err := workspace.NewManager(cfg.WorkspaceRoot); err == nil {
+				wo.Recovery = &uiRecovery{mgr: mgr, key: key, env: senv}
+			}
 		}
 	}
 	// Operations run on their own context: stopping the interface ends

@@ -14,6 +14,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/pty"
 	"github.com/nishant-dd-24/gitbox/internal/session"
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"github.com/nishant-dd-24/gitbox/internal/tui"
 	"github.com/nishant-dd-24/gitbox/internal/tui/theme"
 	"github.com/nishant-dd-24/gitbox/internal/version"
@@ -87,8 +88,36 @@ func parseUI(args []string) (*Options, error) {
 }
 
 // runUI implements `gitbox ui` (PLAN 15.1, D-066): it opens the interface
-// that ui.interface names.
-func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int {
+// that ui.interface names. In Trusted Mode (`gitbox ui --mode trusted
+// PATH`, and `gitbox --mode trusted PATH`, which has no shell to open)
+// the repository is opened first, at the terminal, where its question is
+// asked, and closed when the interface ends.
+func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) (code int) {
+	if opts.ModeName() == ModeTrusted {
+		if !opts.Web && cfg.UI.Interface == "cli" {
+			sayf(env.Stdout, "ui.interface is cli: the commands are the interface. 'gitbox git --mode trusted %s status' shows where the repository stands; set ui.interface to tui or auto to use the terminal interface.\n", textsafe.ShellQuote(opts.TrustedPath))
+			return ExitOK
+		}
+		s, c := openTrusted(ctx, opts, cfg, env)
+		if s == nil {
+			return c
+		}
+		defer func() {
+			// The interface ends when it is stopped; the session's last
+			// recovery copy is taken all the same.
+			s.env = env
+			if c := s.close(context.WithoutCancel(ctx), true); c >= 0 && code == ExitOK {
+				code = c
+			}
+		}()
+		return runInterface(ctx, opts, cfg, env, s)
+	}
+	return runInterface(ctx, opts, cfg, env, nil)
+}
+
+// runInterface runs the interface for an Isolated workspace, or for the
+// Trusted session ts.
+func runInterface(ctx context.Context, opts *Options, cfg *config.Config, env Env, ts *trustedSession) int {
 	path := opts.ConfigPath
 	if path == "" {
 		p, err := config.DefaultPath()
@@ -102,7 +131,7 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 		return runWeb(ctx, opts, cfg, env, webSettings{
 			level: cfg.UI.Level(), chosen: cfg.UI.Experience != "", explain: cfg.UI.Explanations,
 			save: func(level string) error { return config.SetExperience(path, level) },
-		})
+		}, ts)
 	}
 	switch cfg.UI.Interface {
 	case "cli":
@@ -125,6 +154,10 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 	if name == "" {
 		name = "default"
 	}
+	if ts != nil {
+		ts.env = senv
+		name = ts.app().Repo
+	}
 	envv := os.Environ()
 	o := tui.Options{
 		Repo:  name,
@@ -137,6 +170,9 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 		In:        in, Out: out, Env: envv,
 	}
 	o.Diagnose = uiDiagnose(ctx, opts, cfg, env)
+	if ts != nil {
+		return runTrustedTUI(ctx, cfg, o, ts, notes)
+	}
 	p, sel, done, code := prepareSessionSel(ctx, opts, cfg, senv)
 	if p == nil {
 		// The preflight gate: the TUI shows why, and starts nothing.
@@ -190,6 +226,36 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, notes
 			return cmd
 		}
+	}
+	if err := tui.Run(ctx, o); err != nil {
+		sayf(notes, "gitbox: the terminal interface stopped: %v\n", err)
+		return ExitFailure
+	}
+	return ExitOK
+}
+
+// runTrustedTUI runs the terminal interface on a Trusted session: Git
+// runs as the user on their own folder, uploads and fetches in the
+// session's network step. Editing is the user's own editor's work, so
+// the interface offers none (addendum §6).
+func runTrustedTUI(ctx context.Context, cfg *config.Config, o tui.Options, ts *trustedSession, notes *tui.Notes) int {
+	o.App = ts.app()
+	o.Trusted = ts.view()
+	o.SignIn = &tui.SignIn{}
+	o.Ledger = &tui.Ledger{}
+	if p := ts.params(); p != nil {
+		p.SignInCode = func(c *auth.Code) {
+			if c == nil {
+				o.SignIn.Ended()
+			} else {
+				o.SignIn.Show(c.VerificationURI, c.UserCode, c.Expires)
+			}
+		}
+		p.Teardown = func(r session.TeardownReport) { o.Ledger.Add(uiTeardown(r)) }
+		o.Sandbox = p.Backend.Name() + ", " + cfg.Profile + " profile, for uploads and fetches"
+		o.Contract = uiContract(ts.sel, cfg, time.Now())
+	} else {
+		o.Sandbox = "none: this repository is not uploaded or fetched"
 	}
 	if err := tui.Run(ctx, o); err != nil {
 		sayf(notes, "gitbox: the terminal interface stopped: %v\n", err)

@@ -122,7 +122,7 @@ func TestTrustedNotBuiltYet(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte(`{"trusted":{"sign_in":"every-operation"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code := Main([]string{"--mode", "trusted", "/srv/app", "--config", cfg}, Env{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb})
+	code := Main([]string{"activity", "--config", cfg, "--mode", "trusted", "/srv/app"}, Env{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb})
 	if code != ExitNotBuiltYet || !strings.Contains(errb.String(), "nothing was started") || !strings.Contains(errb.String(), "every-operation") {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}

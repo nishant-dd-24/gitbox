@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/app"
+	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/hostcheck"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
@@ -15,6 +16,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/session"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"github.com/nishant-dd-24/gitbox/internal/trusted"
+	"github.com/nishant-dd-24/gitbox/internal/uiview"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
@@ -35,8 +37,10 @@ type trustedSession struct {
 	policy  string
 	env     Env
 
-	// The network step; nil when the repository is local only.
+	// The network step; nil when the repository is local only. sel is
+	// the backend it runs in, for the interfaces' contract.
 	steps *session.NetworkSteps
+	sel   *backend.Selected
 	done  func()
 	area  string
 }
@@ -176,7 +180,7 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 	if p == nil {
 		return fail(code)
 	}
-	s.done = done
+	s.done, s.sel = done, sel
 	if s.area, err = os.MkdirTemp(p.RuntimeBase, "gitbox-transfer-"); err != nil {
 		sayf(env.Stderr, "gitbox: %v\n", err)
 		return fail(ExitFailure)
@@ -193,11 +197,26 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		s.policy = SignInEveryOperation
 	}
 	s.steps = &session.NetworkSteps{Params: *p, Area: s.area, Objects: objects, EveryOperation: s.policy == SignInEveryOperation,
-		Notice: func(m string) { sayf(env.Stderr, "gitbox: %s.\n", textsafe.Line(m, 300)) }}
+		Notice: func(m string) { sayf(s.env.Stderr, "gitbox: %s.\n", textsafe.Line(m, 300)) }}
 	s.native.Net = &trusted.Network{Area: s.area, Objects: objects, Format: format, Open: s.openStep}
 	sayf(env.Stderr, "gitbox: Trusted Mode: %s, as your own Git; uploads and fetches with github.com/%s, signing in %s.\n",
 		textsafe.Line(r.Path, 300), s.github, map[string]string{SignInSession: "once for this session", SignInEveryOperation: "for every upload and fetch"}[s.policy])
 	return s, -1
+}
+
+// view is what the interfaces show of this session.
+func (s *trustedSession) view() *uiview.Trusted {
+	return &uiview.Trusted{Path: s.repo.Path, Facts: trusted.Facts}
+}
+
+// params are the network step's sandbox parameters, for the interfaces
+// to bring its sign-in codes and teardowns to the screen; nil when the
+// repository is local only. Set them before the first upload or fetch.
+func (s *trustedSession) params() *session.Params {
+	if s.steps == nil {
+		return nil
+	}
+	return &s.steps.Params
 }
 
 // openStep gives the network step for one operation (trusted.Network.Open).
