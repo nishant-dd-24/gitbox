@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Sign in to Gitbox</title>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/login.css">
+</head>
+<body>
+<main class="gate">
+  <h1>Open Gitbox in this browser</h1>
+  <p>Gitbox printed a code in the terminal where you started it. Type it here. Each code works once, for five minutes; opening this page again prints a new one there.</p>
+  <form method="post" action="/auth">
+    <label for="code">Code from the terminal</label>
+    <input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="9" required autofocus>
+    <button type="submit">Open Gitbox</button>
+  </form>
+</main>
+</body>
+</html>

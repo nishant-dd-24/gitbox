@@ -1,0 +1,447 @@
+package web
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The server (PLAN 16.1, 16.1a; D-032, D-049, D-068). It listens only on
+// 127.0.0.1, lets in only the person who can read the launch file or the
+// terminal, and refuses everything else before any handler runs.
+
+const (
+	// TokenTTL is how long the launch token and the short code last.
+	TokenTTL = 5 * time.Minute
+	// DefaultIdle ends a UI session nobody has used for this long.
+	DefaultIdle = 30 * time.Minute
+	// codeTries is how many wrong short codes end the current one.
+	codeTries = 5
+	csrfHeader = "X-Gitbox-CSRF"
+)
+
+// The short code's alphabet leaves out letters and digits that look alike.
+const codeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+// Config sets up a Server.
+type Config struct {
+	// Port is 0 for a free port chosen by the kernel; any other port is
+	// used as given or the server does not start (D-032).
+	Port int
+	// RuntimeDir is the session's private directory, where launch.html
+	// is written (0600).
+	RuntimeDir string
+	// Idle ends the UI session when no request came for this long
+	// (DefaultIdle when 0).
+	Idle time.Duration
+	// NewCode is told the launch file and the short code each time a
+	// new pair is made: at start, and when the sign-in page is opened
+	// after the last pair was used, expired or ended by wrong codes (at
+	// most once a minute, so the terminal shows each one).
+	NewCode func(launchPath, shortCode string)
+	// API serves /api/; requests reach it only after every check.
+	API http.Handler
+	// Now is the clock (time.Now when nil).
+	Now func() time.Time
+}
+
+// Server is the running web UI.
+type Server struct {
+	cfg  Config
+	ln   net.Listener
+	port int
+	host string
+	srv  *http.Server
+
+	mu         sync.Mutex
+	token      string // the launch token, "" once spent
+	code       string // the short code, "" once spent
+	codeFails  int
+	issued     time.Time
+	reissued   time.Time
+	cookieName string
+	cookie     string // the UI session's secret, "" when none
+	csrf       string
+	lastSeen   time.Time
+}
+
+// ErrPortInUse is returned when a fixed port cannot be had.
+var ErrPortInUse = errors.New("the port is in use")
+
+// Listen binds 127.0.0.1 and writes the launch file; Serve starts
+// answering.
+func Listen(cfg Config) (*Server, error) {
+	if cfg.Idle == 0 {
+		cfg.Idle = DefaultIdle
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Port < 0 || cfg.Port > 65535 {
+		return nil, fmt.Errorf("port %d is not a port", cfg.Port)
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)))
+	if err != nil {
+		if cfg.Port != 0 && errors.Is(err, syscallEADDRINUSE) {
+			return nil, fmt.Errorf("127.0.0.1:%d: %w; no other port is tried", cfg.Port, ErrPortInUse)
+		}
+		return nil, err
+	}
+	s := &Server{cfg: cfg, ln: ln, port: ln.Addr().(*net.TCPAddr).Port}
+	s.host = "127.0.0.1:" + strconv.Itoa(s.port)
+	s.cookieName = "gitbox-" + strconv.Itoa(s.port) + "-" + secret(4)
+	if err := s.issue(); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	s.srv = &http.Server{
+		Handler:           s,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		// The standard library's own messages name no request data, but
+		// nothing here reaches a log the user did not ask for.
+		ErrorLog: log.New(io.Discard, "", 0),
+	}
+	return s, nil
+}
+
+// Port is the port the server listens on.
+func (s *Server) Port() int { return s.port }
+
+// LaunchPath is where the launch file is.
+func (s *Server) LaunchPath() string { return filepath.Join(s.cfg.RuntimeDir, "launch.html") }
+
+// Serve answers until Close.
+func (s *Server) Serve() error {
+	err := s.srv.Serve(s.ln)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+// Close stops listening, ends the UI session and removes the launch file.
+func (s *Server) Close() error {
+	s.mu.Lock()
+	s.token, s.code, s.cookie = "", "", ""
+	s.mu.Unlock()
+	os.Remove(s.LaunchPath())
+	return s.srv.Close()
+}
+
+// secret is n random bytes as hex.
+func secret(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err) // crypto/rand does not fail on Linux
+	}
+	return hex.EncodeToString(b)
+}
+
+func shortCode() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	for i := range b {
+		// 256 is not a multiple of the alphabet's 31, so reject the top.
+		for b[i] >= 248 {
+			var c [1]byte
+			if _, err := rand.Read(c[:]); err != nil {
+				panic(err)
+			}
+			b[i] = c[0]
+		}
+		b[i] = codeAlphabet[int(b[i])%len(codeAlphabet)]
+	}
+	return string(b[:4]) + "-" + string(b[4:])
+}
+
+// issue makes a new launch token and short code and writes the launch
+// file. Callers hold no lock.
+func (s *Server) issue() error {
+	tok, code := secret(32), shortCode()
+	if err := writeLaunch(s.LaunchPath(), s.host, tok); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.token, s.code, s.codeFails, s.issued = tok, code, 0, s.cfg.Now()
+	s.mu.Unlock()
+	if s.cfg.NewCode != nil {
+		s.cfg.NewCode(s.LaunchPath(), code)
+	}
+	return nil
+}
+
+// writeLaunch writes the page that signs the browser in. The token is
+// in the file (0600, in a 0700 directory), never in a URL or on a
+// command line (D-068).
+func writeLaunch(path, host, token string) error {
+	page := `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Opening Gitbox</title>
+<meta name="referrer" content="no-referrer"></head>
+<body><form id="f" method="post" action="http://` + host + `/auth">
+<input type="hidden" name="t" value="` + html.EscapeString(token) + `">
+<p>Opening Gitbox… If nothing happens, <button type="submit">Open Gitbox</button></p>
+</form><script>document.getElementById("f").submit()</script></body></html>
+`
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(page), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// spend forgets the token and code and removes the launch file.
+func (s *Server) spend() {
+	s.token, s.code = "", ""
+	os.Remove(s.LaunchPath())
+}
+
+func eq(a, b string) bool {
+	return a != "" && len(a) == len(b) && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+func (s *Server) headers(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("X-Frame-Options", "DENY")
+}
+
+func plain(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(code)
+	io.WriteString(w, msg+"\n")
+}
+
+// ServeHTTP runs every check, in order, before any page or API answer.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.headers(w)
+	// DNS rebinding: only the exact address this server has.
+	if r.Host != s.host {
+		plain(w, http.StatusMisdirectedRequest, "Gitbox answers only at http://"+s.host+"/.")
+		return
+	}
+	switch r.URL.Path {
+	case "/auth":
+		s.auth(w, r)
+		return
+	case "/login":
+		s.login(w, r)
+		return
+	case "/fonts.css", "/tokens.css", "/login.css":
+		// Styles the sign-in page needs; they say nothing about the work.
+		s.asset(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/fonts/") {
+		s.asset(w, r)
+		return
+	}
+	if !s.signedIn(r) {
+		if r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if !s.sameOrigin(r) || !s.csrfOK(r) {
+			plain(w, http.StatusForbidden, "This request did not come from Gitbox's own page.")
+			return
+		}
+	} else if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		// A read the browser says another site started.
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		if r.URL.Path == "/api/session" {
+			s.session(w, r)
+			return
+		}
+		if s.cfg.API == nil {
+			http.NotFound(w, r)
+			return
+		}
+		s.cfg.API.ServeHTTP(w, r)
+		return
+	}
+	s.asset(w, r)
+}
+
+func (s *Server) sameOrigin(r *http.Request) bool {
+	return r.Header.Get("Origin") == "http://"+s.host
+}
+
+func (s *Server) csrfOK(r *http.Request) bool {
+	s.mu.Lock()
+	c := s.csrf
+	s.mu.Unlock()
+	return eq(r.Header.Get(csrfHeader), c)
+}
+
+// signedIn checks the cookie and the idle time, and counts the request
+// as use.
+func (s *Server) signedIn(r *http.Request) bool {
+	c, err := r.Cookie(s.cookieName)
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !eq(c.Value, s.cookie) {
+		return false
+	}
+	now := s.cfg.Now()
+	if now.Sub(s.lastSeen) > s.cfg.Idle {
+		s.cookie, s.csrf = "", ""
+		return false
+	}
+	s.lastSeen = now
+	return true
+}
+
+// auth takes the launch token or the short code, once.
+func (s *Server) auth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		plain(w, http.StatusMethodNotAllowed, "Open Gitbox with the launch file or the code it printed.")
+		return
+	}
+	// The launch file posts from file://, whose Origin is "null"; the
+	// code form posts from this page. Any other site is refused.
+	if o := r.Header.Get("Origin"); o != "" && o != "null" && o != "http://"+s.host {
+		plain(w, http.StatusForbidden, "This sign-in did not come from Gitbox.")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	if err := r.ParseForm(); err != nil {
+		plain(w, http.StatusBadRequest, "The sign-in could not be read.")
+		return
+	}
+	tok := r.PostForm.Get("t")
+	code := strings.ToUpper(strings.TrimSpace(r.PostForm.Get("code")))
+	if len(code) == 8 {
+		code = code[:4] + "-" + code[4:]
+	}
+	s.mu.Lock()
+	now := s.cfg.Now()
+	expired := now.Sub(s.issued) > TokenTTL
+	ok := !expired && (eq(tok, s.token) || (tok == "" && eq(code, s.code)))
+	if !ok && tok == "" && code != "" && s.code != "" {
+		s.codeFails++
+		if s.codeFails >= codeTries {
+			s.spend()
+		}
+	}
+	if !ok {
+		s.mu.Unlock()
+		msg := "That sign-in is not valid: it was already used, it expired, or it is wrong. Run gitbox ui --web again for a new one."
+		if code != "" {
+			msg = "That code is not valid: it was already used, it expired, or it is wrong. Check the code Gitbox printed and try again; after 5 wrong codes, run gitbox ui --web again."
+		}
+		plain(w, http.StatusForbidden, msg)
+		return
+	}
+	s.spend()
+	s.cookie, s.csrf, s.lastSeen = secret(32), secret(32), now
+	val := s.cookie
+	s.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName, Value: val, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	// A redirect would carry on the launch file's cross-site navigation,
+	// and a SameSite=Strict cookie is not sent on that; this page moves
+	// to / from Gitbox's own origin instead (D-068).
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	io.WriteString(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><title>Gitbox</title></head><body><p><a href="/">Open Gitbox</a></p></body></html>`)
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	s.mu.Lock()
+	now := s.cfg.Now()
+	stale := s.code == "" || now.Sub(s.issued) > TokenTTL
+	again := stale && now.Sub(s.reissued) >= time.Minute
+	if again {
+		s.reissued = now
+	}
+	s.mu.Unlock()
+	if again {
+		// A new code goes to the terminal, which only the user sees.
+		s.issue()
+	}
+	s.asset(w, r)
+}
+
+func (s *Server) session(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	c := s.csrf
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `{"csrf":%q}`, c)
+}
+
+// asset serves the embedded page; nothing else is ever served.
+func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	p := strings.TrimPrefix(r.URL.Path, "/")
+	switch p {
+	case "":
+		p = "index.html"
+	case "login":
+		p = "login.html"
+	}
+	if strings.HasPrefix(p, "fonts/LICENSE") {
+		p = "fonts/LICENSE.txt"
+	}
+	b, err := fs.ReadFile(Assets(), p)
+	if err != nil || !fs.ValidPath(p) {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", contentType(p))
+	w.Write(b)
+}
+
+func contentType(p string) string {
+	switch filepath.Ext(p) {
+	case ".html":
+		return "text/html; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".js":
+		return "text/javascript; charset=utf-8"
+	case ".woff2":
+		return "font/woff2"
+	case ".svg":
+		return "image/svg+xml"
+	}
+	return "text/plain; charset=utf-8"
+}

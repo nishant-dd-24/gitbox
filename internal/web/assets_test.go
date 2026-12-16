@@ -81,7 +81,7 @@ func TestFontsArePinned(t *testing.T) {
 var (
 	rawColour = regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(`)
 	rawPixels = regexp.MustCompile(`\b\d+(\.\d+)?px\b`)
-	fontName  = regexp.MustCompile(`(?i)font-family|IBM Plex|\bsans-serif\b|\bmonospace\b`)
+	fontName  = regexp.MustCompile(`(?i)font-family\s*:\s*[^v\s]|IBM Plex|\bsans-serif\b|\bmonospace\b|\bserif\b`)
 	external  = regexp.MustCompile(`(?i)\bhttps?://|//[a-z0-9.-]+\.[a-z]{2,}/|@import`)
 )
 
