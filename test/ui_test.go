@@ -15,8 +15,10 @@ import (
 )
 
 // `gitbox ui` in a real terminal: it asks the level at first start and
-// saves it, reads the workspace and a file's changes through sandboxes, writes no log file of
-// its own, and gives the terminal back when it quits (PLAN 15.1, D-066).
+// saves it, reads the workspace and a file's changes through sandboxes,
+// saves a checkpoint and makes a branch after a yes, writes no log file
+// of its own, and gives the terminal back when it quits (PLAN 15.1-15.3,
+// D-066).
 func TestUIInATerminal(t *testing.T) {
 	e := setup(t)
 	base := t.TempDir()
@@ -73,6 +75,19 @@ func TestUIInATerminal(t *testing.T) {
 	// The diff of the first file, read through another sandbox.
 	h.master.Write([]byte("\r"))
 	h.waitFor(t, "+Hello, sandbox")
+	// A checkpoint of both files, with the suggested description, then a
+	// new branch: each a change in its own sandbox, after a yes.
+	h.master.Write([]byte("h"))
+	h.master.Write([]byte("c"))
+	h.waitFor(t, "Description:")
+	h.master.Write([]byte("\r"))
+	h.waitFor(t, "Saved checkpoint")
+	h.master.Write([]byte("\r"))
+	h.master.Write([]byte("b"))
+	h.waitFor(t, "(you are here)")
+	h.master.Write([]byte("ntopic\r"))
+	h.waitFor(t, "Now on the new branch")
+	h.master.Write([]byte("\r"))
 	h.master.Write([]byte("q"))
 	select {
 	case err := <-done:
@@ -87,6 +102,12 @@ func TestUIInATerminal(t *testing.T) {
 	b, err := os.ReadFile(cfg)
 	if err != nil || !strings.Contains(string(b), `"experience": "advanced"`) {
 		t.Errorf("level not saved: %v %s", err, b)
+	}
+	for args, want := range map[string]string{"log -1 --format=%s main": "Update 2 files", "branch --show-current": "topic", "status --porcelain": ""} {
+		out, err := exec.Command("git", append([]string{"-C", ws}, strings.Fields(args)...)...).Output()
+		if err != nil || strings.TrimSpace(string(out)) != want {
+			t.Errorf("git %s: %q %v, want %q", args, out, err, want)
+		}
 	}
 	if ents, _ := os.ReadDir(cwd); len(ents) != 0 {
 		t.Errorf("gitbox ui left files in its working directory: %v", ents)
