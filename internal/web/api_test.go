@@ -655,3 +655,57 @@ func readFile(p string) (string, error) {
 	b, err := os.ReadFile(p)
 	return string(b), err
 }
+
+// TestAPIWatchTellsOfChanges: in Trusted Mode the page is told when the
+// repository's state changes, once per change, and nothing when it does
+// not; watching ends with the API's context.
+func TestAPIWatchTellsOfChanges(t *testing.T) {
+	var mu sync.Mutex
+	state := "one"
+	r := newAPIRig(t, func(o *Options) {
+		o.WatchEvery = 10 * time.Millisecond
+		o.Watch = func() (string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return state, nil
+		}
+	})
+	ch := make(chan event, 16)
+	r.api.mu.Lock()
+	r.api.subs[ch] = true
+	r.api.mu.Unlock()
+	quiet := func() {
+		t.Helper()
+		select {
+		case e := <-ch:
+			t.Fatalf("an event with nothing changed: %+v", e)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	select { // the first look tells the page to read the status once
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first look did not tell the page")
+	}
+	quiet()
+	mu.Lock()
+	state = "two"
+	mu.Unlock()
+	select {
+	case e := <-ch:
+		if e.kind != "changed" {
+			t.Fatalf("event %+v", e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the change was not told")
+	}
+	quiet()
+	r.cancel()
+	done := make(chan struct{})
+	go func() { r.api.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("watching did not end with the context")
+	}
+}

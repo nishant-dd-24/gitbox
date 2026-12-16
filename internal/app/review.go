@@ -40,6 +40,16 @@ func (a *App) review(ctx context.Context) (Reviewed, error) {
 	return Reviewed{seen: s}, nil
 }
 
+// Seen is the state a review would record now: the repository's state
+// and its status, with the stat data of the files the status lists. It
+// runs a status, so the interfaces space their looks by its cost.
+func (a *App) Seen(ctx context.Context) (string, error) {
+	if a.Watch == nil {
+		return "", errors.New("app: no watch outside Trusted Mode")
+	}
+	return a.seen(ctx)
+}
+
 func (a *App) seen(ctx context.Context) (string, error) {
 	state, err := a.Watch.State()
 	if err != nil {

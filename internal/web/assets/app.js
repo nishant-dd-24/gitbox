@@ -1074,6 +1074,10 @@
         if (S.view === "workbench") loadStatus();
       }
     });
+    // Trusted Mode: another program changed the repository.
+    on("changed", () => {
+      if (S.view === "workbench" && !S.busy && !S.ending) loadStatus();
+    });
     on("ending", () => { if (!S.endAsked) drawEnding(null, false); });
     es.onopen = () => {
       if (S.lost) {

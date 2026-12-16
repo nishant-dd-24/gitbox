@@ -170,6 +170,7 @@ func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set
 		a := ts.app()
 		name = a.Repo
 		wo.Repo, wo.App, wo.Trusted, wo.Activity = name, a, ts.view(), ts.readHistory
+		wo.Watch = func() (string, error) { return a.Seen(ctx) }
 		if p = ts.params(); p != nil {
 			wo.Sandbox = p.Backend.Name() + ", " + cfg.Profile + " profile, for uploads and fetches"
 			wo.Contract = uiContract(ts.sel, cfg, time.Now())

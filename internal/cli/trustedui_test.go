@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -119,6 +120,40 @@ func TestTrustedWeb(t *testing.T) {
 		t.Fatalf("state: %+v", st)
 	}
 
+	// Another program writes a file: the page is told (D-074).
+	req, _ = http.NewRequest("GET", addr+"/api/events", nil)
+	req.AddCookie(res.Cookies()[0])
+	evRes, err := client.Do(req)
+	if err != nil || evRes.StatusCode != 200 {
+		t.Fatalf("events: %v %v", evRes, err)
+	}
+	// The first look tells the page once whatever happened; only a
+	// notice after the write counts.
+	told := make(chan time.Time, 8)
+	go func() {
+		sc := bufio.NewScanner(evRes.Body)
+		for sc.Scan() {
+			if sc.Text() == "event: changed" {
+				told <- time.Now()
+			}
+		}
+	}()
+	time.Sleep(100 * time.Millisecond)
+	wrote := time.Now()
+	os.WriteFile(filepath.Join(dir, "made-by-editor.txt"), []byte("x\n"), 0o644)
+	for deadline := time.After(10 * time.Second); ; {
+		select {
+		case at := <-told:
+			if at.Before(wrote) {
+				continue
+			}
+		case <-deadline:
+			t.Fatal("the page was not told of the new file")
+		}
+		break
+	}
+	evRes.Body.Close()
+
 	cancel()
 	select {
 	case code := <-done:
@@ -172,6 +207,11 @@ func TestTrustedTUI(t *testing.T) {
 		}
 	}
 	wait("TRUSTED MODE")
+	// Another program writes a file: the screen shows it within a few
+	// seconds, with no key pressed (D-074).
+	wait("No changes since the last checkpoint")
+	os.WriteFile(filepath.Join(dir, "made-by-editor.txt"), []byte("x\n"), 0o644)
+	wait("made-by-editor.txt")
 	master.Write([]byte("3"))
 	wait("Trusted Mode, on")
 	wait("Your editor, build tools")

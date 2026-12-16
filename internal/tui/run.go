@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
@@ -35,6 +36,13 @@ type Options struct {
 	// Trusted, when set, is a Trusted Mode session (D-071): the top bar
 	// says so on every screen and the Inspector says what that means.
 	Trusted *Trusted
+	// Watch, in Trusted Mode, reads the repository's state and status
+	// (app.App.Seen); the screen reads the status again when it changes,
+	// as other programs change that repository at any moment (D-074,
+	// D-082). WatchEvery is how often (0 is two seconds); a slow read
+	// spaces the looks out.
+	Watch      func() (string, error)
+	WatchEvery time.Duration
 	// Blocked, when set, is why no sandbox can start here: the TUI shows
 	// only that, with how to fix it (the preflight gate, D-066).
 	Blocked []string

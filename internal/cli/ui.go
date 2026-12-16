@@ -239,8 +239,10 @@ func runInterface(ctx context.Context, opts *Options, cfg *config.Config, env En
 // session's network step. Editing is the user's own editor's work, so
 // the interface offers none (addendum §6).
 func runTrustedTUI(ctx context.Context, cfg *config.Config, o tui.Options, ts *trustedSession, notes *tui.Notes) int {
-	o.App = ts.app()
+	a := ts.app()
+	o.App = a
 	o.Trusted = ts.view()
+	o.Watch = func() (string, error) { return a.Seen(ctx) }
 	o.Activity = ts.readHistory
 	o.SignIn = &tui.SignIn{}
 	o.Ledger = &tui.Ledger{}

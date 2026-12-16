@@ -585,3 +585,40 @@ func TestCallsRunOneAtATime(t *testing.T) {
 		t.Fatalf("%d calls ran at once", most)
 	}
 }
+
+// TestWatchReadsStatusOnChange: in Trusted Mode the status is read on
+// the first look and again when the repository's state changes, and
+// only then; a change seen while a read runs is looked at again on the
+// next look.
+func TestWatchReadsStatusOnChange(t *testing.T) {
+	m := New(context.Background(), Options{App: &fakeWorkspace{st: status()}, LevelChosen: true, Repo: "o/r",
+		Watch: func() (string, error) { return "", nil }, WatchEvery: time.Hour})
+	if m.watch(0) == nil {
+		t.Fatal("no watch in Trusted Mode")
+	}
+	m.Update(watchMsg{state: "one"})
+	if !m.loading {
+		t.Fatal("the first look did not read the status")
+	}
+	m.Update(statusMsg{s: status()})
+	m.Update(watchMsg{state: "one"})
+	if m.loading {
+		t.Fatal("an unchanged state read the status")
+	}
+	m.Update(watchMsg{state: "two"})
+	if !m.loading || m.watched != "two" {
+		t.Fatalf("a change did not read the status: loading %v, watched %q", m.loading, m.watched)
+	}
+	m.Update(watchMsg{state: "three"})
+	if m.watched != "two" {
+		t.Fatal("a change seen during a read was taken as read")
+	}
+	m.Update(statusMsg{s: status()})
+	m.Update(watchMsg{state: "three"})
+	if !m.loading || m.watched != "three" {
+		t.Fatal("the change was not read on the next look")
+	}
+	if New(context.Background(), Options{App: &fakeWorkspace{st: status()}}).watch(0) != nil {
+		t.Fatal("a watch in Isolated Mode")
+	}
+}

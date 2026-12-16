@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
@@ -81,6 +82,9 @@ type Model struct {
 	status    *gitop.Status
 	statusErr error
 	loading   bool
+	// watched is the repository's state as last read (Trusted Mode).
+	watched   string
+	watchSeen bool
 	fileSel   int
 	marked    map[string]bool // files chosen for the next checkpoint
 	diff      *diffView
@@ -136,7 +140,59 @@ func (m *Model) Init() tea.Cmd {
 	if len(m.o.Blocked) > 0 {
 		return m.loadStatus()
 	}
-	return tea.Batch(m.loadStatus(), m.loadRecovery())
+	return tea.Batch(m.loadStatus(), m.loadRecovery(), m.watch(0))
+}
+
+// watchMsg is the repository's state, read in Trusted Mode, and how
+// long reading it took.
+type watchMsg struct {
+	state string
+	took  time.Duration
+}
+
+// watch reads the repository's state after wait. In Trusted Mode Git
+// runs as the user and starts no sandbox, so the read does not wait for
+// running calls.
+func (m *Model) watch(wait time.Duration) tea.Cmd {
+	read := m.o.Watch
+	if read == nil || m.o.App == nil {
+		return nil
+	}
+	got := func(time.Time) tea.Msg {
+		start := time.Now()
+		s, err := read()
+		if err != nil {
+			s = "" // unreadable: the status read says why
+		}
+		return watchMsg{s, time.Since(start)}
+	}
+	if wait == 0 {
+		return func() tea.Msg { return got(time.Time{}) }
+	}
+	return tea.Tick(wait, got)
+}
+
+// gotWatch reads the status again when the state changed since it was
+// last read, and reads the state again later.
+func (m *Model) gotWatch(msg watchMsg) tea.Cmd {
+	every := m.o.WatchEvery
+	if every <= 0 {
+		every = 2 * time.Second
+	}
+	// A large repository's status is slow: its looks are spaced so that
+	// they take a tenth of the time at most.
+	next := m.watch(max(every, 10*msg.took))
+	// The first look reads the status too: the screen may have read it
+	// before this look and missed a change made in between.
+	if m.watchSeen && msg.state == m.watched {
+		return next
+	}
+	load := m.loadStatus()
+	if load == nil {
+		return next // a read is running; the next look tries again
+	}
+	m.watched, m.watchSeen = msg.state, true
+	return tea.Batch(next, load)
 }
 
 func (m *Model) loadStatus() tea.Cmd {
@@ -197,6 +253,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case notesMsg:
 		m.takeNotes()
+	case watchMsg:
+		return m, m.gotWatch(msg)
 	case activityMsg:
 		m.gotActivity(msg)
 		m.takeNotes()

@@ -62,6 +62,13 @@ type Options struct {
 	// Trusted, when set, is a Trusted Mode session: the page says so in
 	// its top bar on every view, and the Inspector says what it means.
 	Trusted *uiview.Trusted
+	// Watch, in Trusted Mode, reads the repository's state and status
+	// (app.App.Seen); the page is told when it changes, as other
+	// programs change that repository at any moment (D-074, D-082).
+	// WatchEvery is how often (0 is WatchEvery's default); a slow read
+	// spaces the looks out.
+	Watch      func() (string, error)
+	WatchEvery time.Duration
 	// EditCommand is the 'gitbox edit' command for this workspace, ready
 	// for a terminal, to which the page adds a file's path: the page
 	// starts nothing on this computer (D-070). Empty when Blocked.
@@ -136,7 +143,53 @@ func NewAPI(ctx context.Context, o Options) *API {
 	if !config.ValidLevel(a.level) {
 		a.level = config.Beginner
 	}
+	if o.Watch != nil {
+		every := o.WatchEvery
+		if every <= 0 {
+			every = WatchEvery
+		}
+		a.runs.Add(1)
+		go a.watch(every)
+	}
 	return a
+}
+
+// WatchEvery is how often a Trusted Mode repository's state is read.
+const WatchEvery = 2 * time.Second
+
+// watch tells the page when the repository changed, so it reads the
+// status again; the page's reviews are checked again when carried out.
+func (a *API) watch(every time.Duration) {
+	defer a.runs.Done()
+	look := func() (string, time.Duration) {
+		start := time.Now()
+		s, err := a.o.Watch()
+		if err != nil {
+			s = "" // unreadable: shown when the status is read
+		}
+		return s, time.Since(start)
+	}
+	last, took := look()
+	// The page may have read the status before this first look and missed
+	// a change made in between: it reads it again once.
+	a.publish("changed", true)
+	for {
+		// A large repository's status is slow: its looks are spaced so
+		// that they take a tenth of the time at most.
+		t := time.NewTimer(max(every, 10*took))
+		select {
+		case <-a.ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		var now string
+		now, took = look()
+		if now != last {
+			last = now
+			a.publish("changed", true)
+		}
+	}
 }
 
 // Wait waits for running operations; each is a sandbox that cleans up
