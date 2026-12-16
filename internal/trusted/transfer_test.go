@@ -15,9 +15,11 @@ func hostGit(t *testing.T, dir string, args ...string) string {
 	c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com",
 		"-c", "protocol.file.allow=always", "-c", "init.defaultBranch=main"}, args...)...)
 	c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
-	out, err := c.CombinedOutput()
+	var stderr strings.Builder
+	c.Stderr = &stderr
+	out, err := c.Output()
 	if err != nil {
-		t.Fatalf("git %v: %v %s", args, err, out)
+		t.Fatalf("git %v: %v %s%s", args, err, out, stderr.String())
 	}
 	return strings.TrimSpace(string(out))
 }
