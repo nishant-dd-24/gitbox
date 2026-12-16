@@ -13,8 +13,11 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/nishant-dd-24/gitbox/internal/fdpass"
 )
 
 // ReadyFD is the descriptor on which the shim writes Ready once every
@@ -24,11 +27,16 @@ const ReadyFD = 3
 // Ready is the byte written on ReadyFD.
 const Ready = 'R'
 
-// Forward maps a loopback TCP address to a unix socket path.
+// Forward maps a loopback TCP address to a unix socket path, or to a
+// service reached through an inherited control socket (fdpass, D-078 b).
 type Forward struct {
 	Listen string // 127.0.0.1:port
-	Target string // absolute unix socket path
+	Target string // absolute unix socket path, or "fd:N"
+	FD     int    // the control socket's descriptor when Target is "fd:N"
 }
+
+// fdPrefix starts a target that names an inherited control socket.
+const fdPrefix = "fd:"
 
 func (f Forward) String() string { return f.Listen + "=" + f.Target }
 
@@ -41,6 +49,13 @@ func ParseForward(s string) (Forward, error) {
 	ap, err := netip.ParseAddrPort(l)
 	if err != nil || !ap.Addr().IsLoopback() || ap.Port() == 0 {
 		return Forward{}, fmt.Errorf("forward %q: listen address must be a loopback ip:port", s)
+	}
+	if n, ok := strings.CutPrefix(t, fdPrefix); ok {
+		fd, err := strconv.Atoi(n)
+		if err != nil || strconv.Itoa(fd) != n || fd <= ReadyFD || fd > 63 {
+			return Forward{}, fmt.Errorf("forward %q: descriptor must be a number from %d to 63", s, ReadyFD+1)
+		}
+		return Forward{Listen: ap.String(), Target: t, FD: fd}, nil
 	}
 	if !filepath.IsAbs(t) || filepath.Clean(t) != t {
 		return Forward{}, fmt.Errorf("forward %q: socket must be an absolute, clean path", s)
@@ -55,13 +70,27 @@ func Serve(fws []Forward, ready io.WriteCloser) error {
 		return errors.New("no forwards")
 	}
 	var lns []net.Listener
-	for _, f := range fws {
+	dials := make([]func() (net.Conn, error), len(fws))
+	fail := func(err error) error {
+		for _, x := range lns {
+			x.Close()
+		}
+		return err
+	}
+	for i, f := range fws {
+		if f.FD != 0 {
+			ctl, err := fdpass.Control(f.FD)
+			if err != nil {
+				return fail(err)
+			}
+			dials[i] = func() (net.Conn, error) { return fdpass.Dial(ctl) }
+		} else {
+			target := f.Target
+			dials[i] = func() (net.Conn, error) { return net.Dial("unix", target) }
+		}
 		l, err := net.Listen("tcp", f.Listen)
 		if err != nil {
-			for _, x := range lns {
-				x.Close()
-			}
-			return err
+			return fail(err)
 		}
 		lns = append(lns, l)
 	}
@@ -74,12 +103,12 @@ func Serve(fws []Forward, ready io.WriteCloser) error {
 	}
 	errc := make(chan error, len(lns))
 	for i, l := range lns {
-		go func() { errc <- accept(l, fws[i].Target) }()
+		go func() { errc <- accept(l, dials[i]) }()
 	}
 	return <-errc
 }
 
-func accept(l net.Listener, target string) error {
+func accept(l net.Listener, dial func() (net.Conn, error)) error {
 	for {
 		c, err := l.Accept()
 		if err != nil {
@@ -91,7 +120,7 @@ func accept(l net.Listener, target string) error {
 		}
 		go func() {
 			defer c.Close()
-			u, err := net.Dial("unix", target)
+			u, err := dial()
 			if err != nil {
 				// The service is gone (session ending); the client sees
 				// the connection close.
