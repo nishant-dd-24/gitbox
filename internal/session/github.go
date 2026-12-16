@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"io"
 	"net"
 	"time"
@@ -13,6 +12,8 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/broker"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
+	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
@@ -136,13 +137,20 @@ func roundHours(d time.Duration) string {
 // revokeAdvice says where the user can withdraw the app's access, since
 // Gitbox cannot revoke a public client's credential itself (D-012).
 func revokeAdvice(k auth.Kind) string {
+	if k != auth.KindApp && k != auth.KindOAuth {
+		return ""
+	}
+	return "; to withdraw the app's access, use " + settingsURL(k)
+}
+
+// settingsURL is the GitHub settings page where the user removes a
+// credential of kind k.
+func settingsURL(k auth.Kind) string {
 	switch k {
 	case auth.KindApp:
-		return "; to withdraw the app's access, use https://github.com/settings/apps/authorizations"
-	case auth.KindOAuth:
-		return "; to withdraw the app's access, use https://github.com/settings/applications"
+		return "https://github.com/settings/apps/authorizations"
 	}
-	return ""
+	return "https://github.com/settings/applications"
 }
 
 // wipeToken zeroes the credential and confirms it.
@@ -183,4 +191,32 @@ func startBroker(id workspace.ID, tok *auth.Token, upstream, path string, cfg *c
 	}()
 	log.Infof("git broker for %s (credential: %v)", id, tok != nil)
 	return b, nil
+}
+
+// CrashAdvice says, for a session found stale, what its GitHub
+// credential still allows: a session that did not end normally neither
+// wiped nor withdrew it, and GitHub keeps accepting it until it expires
+// or the user removes it (D-080, D-081). Empty when the session had no
+// credential.
+func CrashAdvice(st runtimedir.Stale, now time.Time) string {
+	if st.Meta == nil || st.Meta.Credential == nil {
+		return ""
+	}
+	c := st.Meta.Credential
+	kind := auth.Kind(c.Kind)
+	what := "a GitHub sign-in"
+	switch kind {
+	case auth.KindApp:
+		what = "a GitHub App sign-in"
+	case auth.KindOAuth:
+		what = "an OAuth app sign-in"
+	}
+	head := fmt.Sprintf("session %s ended without finishing (%s) while it held %s. Its copy ended with the process, but nothing withdrew it from GitHub", st.ID, textsafe.Line(st.Reason, 0), what)
+	switch {
+	case c.Expires.IsZero():
+		return head + ", and GitHub reported no expiry, so GitHub keeps accepting it until you remove it at " + settingsURL(kind) + "."
+	case !c.Expires.After(now):
+		return head + fmt.Sprintf("; it expired at %s, so GitHub no longer accepts it.", c.Expires.Local().Format(expiryClock))
+	}
+	return head + fmt.Sprintf(", so GitHub accepts it until %s (in %s); to stop it sooner, remove it at %s.", c.Expires.Local().Format(expiryClock), roundHours(c.Expires.Sub(now)), settingsURL(kind))
 }

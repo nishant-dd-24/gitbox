@@ -32,6 +32,17 @@ type Meta struct {
 	Debugging  bool   `json:"debugging,omitempty"`
 	// InstallScripts is "on" or "off" (D-044).
 	InstallScripts string `json:"install_scripts,omitempty"`
+	// Credential says which GitHub credential the session signed in
+	// with, never the credential itself, so that a sweep after a crash
+	// can say what GitHub still accepts (D-081).
+	Credential *Credential `json:"credential,omitempty"`
+}
+
+// Credential describes a session's GitHub credential without its
+// secret: its kind and the expiry GitHub reported at sign-in.
+type Credential struct {
+	Kind    string    `json:"kind"`
+	Expires time.Time `json:"expires,omitempty"` // zero when GitHub reported none
 }
 
 // NewMeta describes the calling process as the session's supervisor.

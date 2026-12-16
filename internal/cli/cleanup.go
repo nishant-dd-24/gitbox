@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"time"
+
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/session"
 )
@@ -28,6 +30,7 @@ func runCleanup(env Env) int {
 		}
 		sayf(env.Stdout, "removed stale session %s (%s)\n", st.ID, st.Reason)
 	}
+	sayAdvice(env, stale)
 	if len(stale) == 0 {
 		sayln(env.Stdout, "no stale session state found")
 	}
@@ -66,6 +69,7 @@ func runPanic(env Env) int {
 		failed++
 		sayf(env.Stderr, "gitbox: %v\n", err)
 	}
+	sayAdvice(env, stale)
 	if len(killed) == 0 {
 		sayln(env.Stdout, "no running Gitbox session found")
 	}
@@ -77,6 +81,17 @@ func runPanic(env Env) int {
 		return ExitFailure
 	}
 	return ExitOK
+}
+
+// sayAdvice tells, for every session that ended while signed in to
+// GitHub, what GitHub still accepts (D-081).
+func sayAdvice(env Env, stale []runtimedir.Stale) {
+	now := time.Now()
+	for _, st := range stale {
+		if a := session.CrashAdvice(st, now); a != "" {
+			sayf(env.Stderr, "gitbox: %s\n", a)
+		}
+	}
 }
 
 func countErr(stale []runtimedir.Stale) int {

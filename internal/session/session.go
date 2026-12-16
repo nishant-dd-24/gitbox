@@ -328,7 +328,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		log.Infof("workspace %s at %s (existing: %v)", wid, ws.Path, ws.Existed)
 	}
 
-	sweepStale(p.RuntimeBase, p.StaleRemovers, log)
+	sweepStale(p.RuntimeBase, p.StaleRemovers, p.Stderr, log)
 	rt, err := runtimedir.Create(p.RuntimeBase, id)
 	if err != nil {
 		return -1, fmt.Errorf("runtime directory: %w", err)
@@ -356,6 +356,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	meta.FilterHash, meta.Debugging = filterHash, p.AllowDebugging
 	meta.InstallScripts = installScriptsState(p.InstallScripts)
+	if tok != nil {
+		meta.Credential = &runtimedir.Credential{Kind: string(tok.Kind), Expires: tok.Expires.UTC()}
+	}
 	if err == nil {
 		err = rt.WriteMeta(meta)
 	}
@@ -609,7 +612,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 
 // sweepStale removes runtime directories left by crashed supervisors
 // (DESIGN §7). Failures are logged; they do not affect this session.
-func sweepStale(base string, removers map[string]backend.StaleRemover, log *logx.Logger) {
+func sweepStale(base string, removers map[string]backend.StaleRemover, out io.Writer, log *logx.Logger) {
 	stale, err := SweepStale(base, removers)
 	if err != nil {
 		log.Errorf("stale session sweep: %v", err)
@@ -620,6 +623,9 @@ func sweepStale(base string, removers map[string]backend.StaleRemover, log *logx
 			log.Errorf("stale session %s (%s) not removed: %v", st.ID, st.Reason, st.Err)
 		} else {
 			log.Infof("removed stale session %s (%s)", st.ID, st.Reason)
+		}
+		if a := CrashAdvice(st, time.Now()); a != "" {
+			fmt.Fprintln(out, "gitbox: "+a)
 		}
 	}
 }
