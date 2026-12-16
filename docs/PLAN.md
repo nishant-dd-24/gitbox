@@ -213,11 +213,11 @@ Research and design first (addendum §12). No build task starts before Nishant h
 | 18.2 | Nishant reviews the broker design (D-073) and answers: default mode, remote revocation, local steps native | done: "Build as proposed" (16 Dec) |
 | 18.3 | Prove the broker boundary first: transfer repository, network step sandbox with only the transfer repository and native objects, tests that a hostile `core.alternateRefsCommand`, hook, `credential.helper`, `sshCommand`, `ext::` remote, fsmonitor and filter in the native repository never run during a network step and never see the token | done: transfer repository, helper, sandboxed step; tested on bwrap against a hostile repository with a fake GitHub |
 | 18.4 | `--mode` parsing and validation, refusals, no fallback, mode in session.json, journal, `--status` (D-071) | done 16 Dec: parsing and refusals for a session, ui, git, activity and recover list; a Trusted command stops as not built until 18.6, never falling back; mode in session.json, the journal and `--list` (there is no `--status` command; `--list` takes its place) |
-| 18.5 | Native repository registry, opening checks, origin mapping and confirmation, Gitbox lock, Git lock-file refusals (D-074) | todo |
-| 18.6 | Native runner for local steps; `internal/app` unchanged; the shared Git conformance suite runs in both modes (acceptance 12) | todo |
+| 18.5 | Native repository registry, opening checks, origin mapping and confirmation, Gitbox lock, Git lock-file refusals (D-074) | done 16 Dec (the confirmation question itself is asked by the session start, 18.10) |
+| 18.6 | Native runner for local steps; `internal/app` unchanged; the shared Git conformance suite runs in both modes (acceptance 12) | done 16 Dec: every app journey runs through `__gitop --native` under `make integration`; their network steps use the in-process helper until 18.7 |
 | 18.7 | Upload, fetch, get latest and recovery upload through the transfer repository (D-073) | todo |
 | 18.8 | Fingerprint, change detection, plans refused after outside changes (D-074) | todo |
-| 18.9 | Recovery in Trusted Mode: store key, start/end/before-write snapshots, changed-while-copying (D-075) | todo |
+| 18.9 | Recovery in Trusted Mode: store key, start/end/before-write snapshots, changed-while-copying (D-075) | doing: store, before-write snapshots and rechecks done; start and end snapshots come with the session (18.10), listings with 18.11 |
 | 18.10 | Session lifecycle: journal, cleanup report, crash sweep of transfer repositories, `--panic`, never signalling other processes; non-dumpable supervisor checked by a test (D-076, F8) | todo |
 | 18.11 | TUI and web: mode line on every screen, the three statements of addendum §6, Trusted target in headers | todo |
 | 18.12 | Test suite of addendum §10 (repository, credential, recovery, lifecycle, compatibility), as an unprivileged user on bwrap and in CI on Podman | todo |

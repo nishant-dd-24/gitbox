@@ -146,7 +146,7 @@ Nishant asked for a stricter choice for people who would rather sign in for ever
 
 ## 4. Recovery against the native repository (D-075)
 
-- Store key `trusted/<sha256(dev:ino:path)[:16]>`, beside the Isolated keys and never mixed with them; listings name the path.
+- Store `state/recovery-trusted/<first 16 hex digits of sha256(dev:ino:path)>`, a directory of its own so that no workspace name can reach it (a workspace called `trusted` would have met `recovery/trusted/`); listings name the path.
 - Snapshots: before every write operation (as today), when a Trusted session starts, and when it ends; no periodic snapshots (the user's tools, not Gitbox, run the code that could lose work). Local only; independent of sign-in (TR-REC-002).
 - The file list comes from the local step (`git ls-files -z --others --exclude-standard` plus tracked changes), checked host-side to stay inside the repository.
 - Concurrent writes (TR-REC-005): each file is opened without following links, `fstat`ed before and after copying; a file whose size, mtime or inode changed is copied again, up to three times, then kept as copied and listed as *changed while copying* in the manifest and in the snapshot's summary.
