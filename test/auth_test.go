@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/session"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
@@ -57,11 +58,22 @@ echo done
 	gh.addRepo("octo/extra", false)
 	bare := filepath.Join(gh.projects, "octo/secret.git")
 	p.SignIn = gh.flow(t)
+	var shown []string
+	p.SignInCode = func(c *auth.Code) {
+		if c == nil {
+			shown = append(shown, "ended")
+		} else {
+			shown = append(shown, c.UserCode+" "+c.VerificationURI)
+		}
+	}
 	code, err := session.Run(context.Background(), p)
 	b, _ := os.ReadFile(outPath)
 	out := string(b)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v\n%s\n%s", code, err, out, msgs)
+	}
+	if len(shown) != 2 || !strings.HasPrefix(shown[0], "ABCD-1234 ") || shown[1] != "ended" {
+		t.Errorf("the interface heard %q; want the code, then the end", shown)
 	}
 	for _, want := range []string{
 		"readme: hello from octo/secret", "origin: http://127.0.0.1:3129/octo/secret.git",

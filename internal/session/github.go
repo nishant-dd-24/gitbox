@@ -41,7 +41,7 @@ func remoteURL(id workspace.ID) string {
 // number when GitHub shows it before sign-in, so a GitHub App credential
 // reaches that repository only; afterwards GitHub is asked what the
 // credential really reaches, and the user is told (D-040).
-func signIn(ctx context.Context, cfg *config.Config, given *auth.Flow, id workspace.ID, out io.Writer, log *logx.Logger) (*auth.Token, error) {
+func signIn(ctx context.Context, cfg *config.Config, given *auth.Flow, shown func(*auth.Code), id workspace.ID, out io.Writer, log *logx.Logger) (*auth.Token, error) {
 	var flow auth.Flow
 	if given != nil {
 		flow = *given
@@ -75,6 +75,10 @@ func signIn(ctx context.Context, cfg *config.Config, given *auth.Flow, id worksp
 		return nil, fmt.Errorf("GitHub sign-in: %w", err)
 	}
 	fmt.Fprint(out, code.Describe())
+	if shown != nil {
+		shown(code)
+		defer shown(nil)
+	}
 	tok, err := flow.Wait(ctx, code)
 	if err != nil {
 		return nil, fmt.Errorf("GitHub sign-in: %w", err)

@@ -86,6 +86,11 @@ type Params struct {
 	// tests set them, to use a fake GitHub.
 	SignIn    *auth.Flow
 	GitHubURL string
+	// SignInCode, when set, hears the device code as soon as GitHub gives
+	// it, and nil once the sign-in has ended either way, so an interface can show
+	// the code while the session waits. The code is also written to
+	// Stderr, as always.
+	SignInCode func(*auth.Code)
 	// Upload makes this a recovery upload session (PLAN 12.7, D-052).
 	Upload *Upload
 	// GitOp makes this a Git operation session (PLAN 13.1, D-053).
@@ -226,7 +231,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		_ = m.To(Authenticating, "skipped: a local Git operation needs no credential")
 	} else {
 		_ = m.To(Authenticating, "")
-		if tok, err = signIn(ctx, p.Config, p.SignIn, wid, p.Stderr, log); err != nil {
+		if tok, err = signIn(ctx, p.Config, p.SignIn, p.SignInCode, wid, p.Stderr, log); err != nil {
 			return -1, err
 		}
 		if tok != nil {
