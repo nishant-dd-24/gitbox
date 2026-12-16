@@ -201,5 +201,5 @@ Every UI task follows `docs/ui/DESIGN.md` and `UI-DESIGN-RULES.md` as written, i
 ## Phase 17 — External editors (addendum §4.4; D-027)
 | ID | Task | Status |
 |----|------|--------|
-| 17.1 | Configured terminal editor launched inside the sandbox | todo |
+| 17.1 | Configured terminal editor launched inside the sandbox | done: `gitbox edit`, `e` in the TUI, the command on the web page (D-070) |
 | 17.2 | GUI editors: design that keeps their code execution in the sandbox (ask Nishant first) | todo |
