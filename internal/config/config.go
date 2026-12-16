@@ -71,6 +71,25 @@ type Config struct {
 	// as words, never through a shell; empty is the first one found
 	// (D-070).
 	Editor []string `json:"editor"`
+	// Trusted configures Trusted Mode (D-071, D-079).
+	Trusted Trusted `json:"trusted"`
+}
+
+// Trusted configures Trusted Mode.
+type Trusted struct {
+	// SignIn is "session" (one sign-in kept until the session ends,
+	// D-078) or "every-operation" (a sign-in for each fetch and upload,
+	// D-079). Empty is "session".
+	SignIn string `json:"sign_in"`
+}
+
+// TrustedSignInPolicy returns the configured sign-in policy, with the
+// default filled in.
+func (c *Config) TrustedSignInPolicy() string {
+	if c.Trusted.SignIn == "" {
+		return "session"
+	}
+	return c.Trusted.SignIn
 }
 
 // Default returns the built-in defaults.
@@ -204,6 +223,11 @@ func (c *Config) Validate() error {
 				break
 			}
 		}
+	}
+	switch c.Trusted.SignIn {
+	case "", "session", "every-operation":
+	default:
+		add("trusted.sign_in %q: want \"session\" or \"every-operation\"", c.Trusted.SignIn)
 	}
 	switch c.Backend {
 	case "bwrap", "docker", "podman", "auto":

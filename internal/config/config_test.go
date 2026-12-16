@@ -83,6 +83,9 @@ func TestLoadRejects(t *testing.T) {
 		"blank editor":       `{"editor":[""]}`,
 		"editor escape":      `{"editor":["nvim","\u001b[2J"]}`,
 		"editor as text":     `{"editor":"nvim"}`,
+		"bad sign_in":        `{"trusted":{"sign_in":"never"}}`,
+		"sign_in as bool":    `{"trusted":{"sign_in":true}}`,
+		"trusted unknown":    `{"trusted":{"sign_inn":"session"}}`,
 	}
 	for name, body := range cases {
 		p := write(t, body, 0o600)
@@ -115,5 +118,20 @@ func TestParseAllow(t *testing.T) {
 	h, p, err = ParseAllow("*.example.com:8443")
 	if err != nil || h != "*.example.com" || p != 8443 {
 		t.Fatalf("got %q %d %v", h, p, err)
+	}
+}
+
+func TestTrustedSignIn(t *testing.T) {
+	if got := Default().TrustedSignInPolicy(); got != "session" {
+		t.Fatalf("default policy %q, want session", got)
+	}
+	for _, v := range []string{"session", "every-operation"} {
+		c, err := Load(write(t, `{"trusted":{"sign_in":"`+v+`"}}`, 0o600), true)
+		if err != nil {
+			t.Fatalf("%s: %v", v, err)
+		}
+		if got := c.TrustedSignInPolicy(); got != v {
+			t.Fatalf("policy %q, want %q", got, v)
+		}
 	}
 }
