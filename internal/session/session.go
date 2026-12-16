@@ -274,19 +274,16 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		_ = m.To(Authenticating, "skipped: a local Git operation needs no credential")
 	} else {
 		_ = m.To(Authenticating, "")
-		if tok, err = signIn(ctx, p.Config, p.SignIn, p.SignInCode, wid, p.Stderr, log); err != nil {
+		var flow *auth.Flow
+		if tok, flow, err = signIn(ctx, p.Config, p.SignIn, p.SignInCode, wid, p.Stderr, log); err != nil {
 			return -1, err
 		}
 		if tok != nil {
+			// Steps run last added first: the revocation runs after
+			// everything that used the credential has stopped, and
+			// before Gitbox erases its own copy.
 			cleanup.add("wipe GitHub credential", func() error { return wipeToken(tok) })
-			cleanup.add("revoke GitHub credential", func() error {
-				when := "when it expires"
-				if !tok.Expires.IsZero() {
-					when = "at " + tok.Expires.Format(expiryClock)
-				}
-				fmt.Fprintf(p.Stderr, "gitbox: GitHub credential wiped from memory; remote revocation SKIPPED (not available to a public client, D-012); it stops working %s%s.\n", when, revokeAdvice(tok.Kind))
-				return skip("not available to a public client (D-012)")
-			})
+			cleanup.add("revoke GitHub credential", func() error { return revokeToken(flow, tok, p.Stderr, log) })
 		}
 	}
 	_ = m.To(Preparing, "")

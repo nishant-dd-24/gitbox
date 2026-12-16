@@ -42,20 +42,20 @@ func remoteURL(id workspace.ID) string {
 // number when GitHub shows it before sign-in, so a GitHub App credential
 // reaches that repository only; afterwards GitHub is asked what the
 // credential really reaches, and the user is told (D-040).
-func signIn(ctx context.Context, cfg *config.Config, given *auth.Flow, shown func(*auth.Code), id workspace.ID, out io.Writer, log *logx.Logger) (*auth.Token, error) {
+func signIn(ctx context.Context, cfg *config.Config, given *auth.Flow, shown func(*auth.Code), id workspace.ID, out io.Writer, log *logx.Logger) (*auth.Token, *auth.Flow, error) {
 	var flow auth.Flow
 	if given != nil {
 		flow = *given
 	} else {
 		hc, err := auth.NewHTTPClient(cfg.Network.UpstreamProxy)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		flow = auth.Flow{ClientID: cfg.Auth.ClientID, Scopes: cfg.Auth.Scopes, Endpoints: auth.GitHub, HTTP: hc}
 	}
 	if flow.ClientID == "" {
 		fmt.Fprintln(out, "gitbox: GitHub sign-in is not configured (auth.client_id, DECISIONS D-011); this session can fetch public repositories only.")
-		return nil, nil
+		return nil, nil, nil
 	}
 	unbound := ""
 	if flow.RepositoryID == 0 {
@@ -68,12 +68,12 @@ func signIn(ctx context.Context, cfg *config.Config, given *auth.Flow, shown fun
 			unbound = err.Error()
 			log.Infof("credential not limited to %s: %v", id, err)
 		default:
-			return nil, fmt.Errorf("GitHub sign-in: looking up %s: %w", id, err)
+			return nil, nil, fmt.Errorf("GitHub sign-in: looking up %s: %w", id, err)
 		}
 	}
 	code, err := flow.Start(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("GitHub sign-in: %w", err)
+		return nil, nil, fmt.Errorf("GitHub sign-in: %w", err)
 	}
 	fmt.Fprint(out, code.Describe())
 	if shown != nil {
@@ -82,13 +82,13 @@ func signIn(ctx context.Context, cfg *config.Config, given *auth.Flow, shown fun
 	}
 	tok, err := flow.Wait(ctx, code)
 	if err != nil {
-		return nil, fmt.Errorf("GitHub sign-in: %w", err)
+		return nil, nil, fmt.Errorf("GitHub sign-in: %w", err)
 	}
 	if !tok.Secret.Locked() {
 		log.Infof("the GitHub credential could not be locked in memory (RLIMIT_MEMLOCK); it is still excluded from core dumps")
 	}
 	fmt.Fprintln(out, "gitbox: signed in to GitHub. "+textsafe.Line(describeCredential(ctx, &flow, tok, id, unbound, log), textsafe.MaxText))
-	return tok, nil
+	return tok, &flow, nil
 }
 
 // describeCredential says what the credential reaches and until when,
@@ -134,8 +134,8 @@ func roundHours(d time.Duration) string {
 	return fmt.Sprintf("%d hours", int(d.Round(time.Hour)/time.Hour))
 }
 
-// revokeAdvice says where the user can withdraw the app's access, since
-// Gitbox cannot revoke a public client's credential itself (D-012).
+// revokeAdvice says where the user can withdraw the app's access when
+// GitHub has not confirmed a revocation (D-012, D-073 b).
 func revokeAdvice(k auth.Kind) string {
 	if k != auth.KindApp && k != auth.KindOAuth {
 		return ""
@@ -151,6 +151,62 @@ func settingsURL(k auth.Kind) string {
 		return "https://github.com/settings/apps/authorizations"
 	}
 	return "https://github.com/settings/applications"
+}
+
+// revokeLimit bounds the whole revocation, the request and the checks
+// after it, inside the cleanup step's own bound.
+const revokeLimit = 15 * time.Second
+
+// revokeToken asks GitHub to revoke tok (D-073 b) and tells the user what
+// GitHub showed. It never calls the credential revoked unless GitHub then
+// refused it (D-081 (4)). The request is sent once and never retried:
+// GitHub emails the user each time and allows 60 an hour per address. A
+// result short of confirmed is reported as SKIPPED, not as a failure:
+// Gitbox still erases its own copy, which is the next step.
+func revokeToken(f *auth.Flow, tok *auth.Token, out io.Writer, log *logx.Logger) error {
+	ctx, cancel := context.WithTimeout(context.Background(), revokeLimit)
+	defer cancel()
+	r, err := f.Revoke(ctx, tok)
+	line, reason := revocationReport(r, err, tok)
+	fmt.Fprintln(out, "gitbox: "+textsafe.Line(line, textsafe.MaxText))
+	if reason != "" {
+		log.Infof("remote revocation: %s", reason)
+		return skip(reason)
+	}
+	return nil
+}
+
+// revocationReport is the user's line for a revocation result, and the
+// reason the cleanup step is not done ("" when it is).
+func revocationReport(r auth.Revocation, err error, tok *auth.Token) (line, reason string) {
+	const notice = "GitHub emails you each time it revokes one"
+	why := "no reason given"
+	if err != nil {
+		why = err.Error()
+	}
+	switch r {
+	case auth.RevokeConfirmed:
+		return "remote revocation of the GitHub credential: confirmed; GitHub no longer accepts it (" + notice + ").", ""
+	case auth.RevokeRequested:
+		return "remote revocation of the GitHub credential: requested (GitHub accepted it; " + notice + "), not confirmed yet: " + why + ". " + unrevokedAdvice(tok, "If GitHub does not carry it out, "), "requested, not confirmed yet"
+	}
+	return "remote revocation of the GitHub credential: not done (" + why + "). " + unrevokedAdvice(tok, ""), "not done: " + why
+}
+
+// unrevokedAdvice says how long a credential that GitHub did not
+// confirm revoked keeps working, and where the user can withdraw it.
+func unrevokedAdvice(tok *auth.Token, lead string) string {
+	switch {
+	case tok.Kind == auth.KindOAuth && tok.Expires.IsZero():
+		return lead + "this OAuth App credential does not expire; withdraw it at " + settingsURL(tok.Kind) + "."
+	case !tok.Expires.IsZero():
+		what := "it"
+		if tok.Kind == auth.KindApp {
+			what = "this GitHub App credential"
+		}
+		return lead + what + " stops working at " + tok.Expires.Format(expiryClock) + revokeAdvice(tok.Kind) + "."
+	}
+	return lead + "it stops working when it expires" + revokeAdvice(tok.Kind) + "."
 }
 
 // wipeToken zeroes the credential and confirms it.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -38,6 +39,14 @@ type fakeGitHub struct {
 	repoAsked string
 	// installed lists the repositories the app reaches for the user.
 	installed []string
+	// revokeStatus is what POST /credentials/revoke answers (0: 202,
+	// which revokes the credential until the next sign-in issues it
+	// again). revokes counts those requests; revokeBad lists any that
+	// GitHub would refuse (authenticated, or not naming the credential).
+	revokeStatus int
+	revokes      int
+	revokeBad    []string
+	revoked      bool
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -60,8 +69,12 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 			f.polls++
 			n := f.polls
 			f.repoAsked = r.PostForm.Get("repository_id")
+			pending := n == 1
+			if !pending {
+				f.revoked = false // a new sign-in issues the credential again
+			}
 			f.mu.Unlock()
-			if n == 1 {
+			if pending {
 				fmt.Fprint(w, `{"error":"authorization_pending"}`)
 				return
 			}
@@ -75,6 +88,9 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 		a := r.Header.Get("Authorization")
 		f.mu.Lock()
 		f.authSeen = append(f.authSeen, a)
+		if f.revoked && a == want {
+			a = "revoked"
+		}
 		parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 3)
 		priv := len(parts) == 3 && f.private[parts[0]+"/"+parts[1]]
 		f.mu.Unlock()
@@ -129,6 +145,22 @@ func (f *fakeGitHub) api(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/api")
+	if path == "/credentials/revoke" {
+		f.revokes++
+		b, _ := io.ReadAll(r.Body)
+		if r.Method != http.MethodPost || r.Header.Get("Authorization") != "" || string(b) != `{"credentials":["`+fakeToken+`"]}` {
+			f.revokeBad = append(f.revokeBad, r.Method+" auth="+fmt.Sprint(r.Header.Get("Authorization") != "")+" body="+string(b))
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		status := f.revokeStatus
+		if status == 0 {
+			status = http.StatusAccepted
+		}
+		f.revoked = f.revoked || status == http.StatusAccepted
+		w.WriteHeader(status)
+		return
+	}
 	if strings.HasPrefix(path, "/repos/") {
 		full := strings.TrimPrefix(path, "/repos/")
 		id, ok := f.ids[full]
@@ -139,7 +171,7 @@ func (f *fakeGitHub) api(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"id":%d,"full_name":%q}`, id, full)
 		return
 	}
-	if r.Header.Get("Authorization") != "Bearer "+fakeToken {
+	if r.Header.Get("Authorization") != "Bearer "+fakeToken || f.revoked {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -153,6 +185,8 @@ func (f *fakeGitHub) api(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch path {
+	case "/user":
+		fmt.Fprint(w, `{"login":"octo"}`)
 	case "/user/installations":
 		fmt.Fprint(w, `{"total_count":1,"installations":[{"id":1}]}`)
 	case "/user/installations/1/repositories":

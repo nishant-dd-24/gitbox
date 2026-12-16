@@ -209,6 +209,17 @@ func trustedSteps(t *testing.T, every, hostile bool) {
 	if k := strings.Count(out, "cleanup: wipe GitHub credential: done"); k != want {
 		t.Fatalf("credential wiped %d times, want %d\n%s", k, want, out)
 	}
+	// D-073 b, D-078: GitHub is asked once per sign-in, after the
+	// courier or the operation has finished with the credential.
+	if k := strings.Count(out, "remote revocation of the GitHub credential: confirmed"); k != want {
+		t.Fatalf("revocation confirmed %d times, want %d\n%s", k, want, out)
+	}
+	gh.mu.Lock()
+	revokes, bad := gh.revokes, gh.revokeBad
+	gh.mu.Unlock()
+	if revokes != want || len(bad) > 0 {
+		t.Fatalf("GitHub got %d revocation requests, want %d; refused: %q", revokes, want, bad)
+	}
 	if strings.Contains(out, fakeToken) {
 		t.Fatal("the credential is in the session's messages or log")
 	}

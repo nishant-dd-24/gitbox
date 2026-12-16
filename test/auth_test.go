@@ -90,9 +90,9 @@ echo done
 		t.Fatal("credential in output or log")
 	}
 	for _, want := range []string{"Sign in to GitHub on your phone", "ABCD-1234", "signed in to GitHub",
-		"remote revocation SKIPPED", "cleanup: wipe GitHub credential: done", "cleanup: revoke GitHub credential: SKIPPED",
+		"remote revocation of the GitHub credential: confirmed", "cleanup: wipe GitHub credential: done", "cleanup: revoke GitHub credential: done",
 		"It reaches 2 repositories where the app is installed, not only octo/secret: GitHub does not show this repository before sign-in",
-		"It stops working at ", "https://github.com/settings/apps/authorizations"} {
+		"It stops working at "} {
 		if !strings.Contains(msgs.String(), want) {
 			t.Errorf("missing %q in messages:\n%s", want, msgs)
 		}
@@ -102,6 +102,48 @@ echo done
 	}
 	if gh.repoAsked != "" {
 		t.Errorf("repository_id %q sent for a repository whose number is not visible", gh.repoAsked)
+	}
+	if gh.revokes != 1 || len(gh.revokeBad) > 0 || !gh.revoked {
+		t.Errorf("revocation: %d requests, refused %q, revoked %v; want one accepted", gh.revokes, gh.revokeBad, gh.revoked)
+	}
+}
+
+// Addendum §10 "Remote revocation failure": when GitHub refuses the
+// revocation, the session still ends cleanly, Gitbox's copy is wiped,
+// and the user is told the credential was not revoked and until when it
+// works, never that it was revoked.
+func TestRevocationFailure(t *testing.T) {
+	for _, status := range []int{422, 500} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			p, msgs, outPath, gh := sessionParamsGH(t, "octo/secret", "/bin/true")
+			gh.mu.Lock()
+			gh.private["octo/secret"] = true
+			gh.revokeStatus = status
+			gh.mu.Unlock()
+			p.SignIn = gh.flow(t)
+			code, err := session.Run(context.Background(), p)
+			b, _ := os.ReadFile(outPath)
+			if err != nil || code != 0 {
+				t.Fatalf("code %d err %v\n%s\n%s", code, err, b, msgs)
+			}
+			out := msgs.String()
+			for _, want := range []string{
+				"remote revocation of the GitHub credential: not done (GitHub",
+				fmt.Sprintf("HTTP %d", status),
+				"this GitHub App credential stops working at ", "https://github.com/settings/apps/authorizations",
+				"cleanup: revoke GitHub credential: SKIPPED", "cleanup: wipe GitHub credential: done",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q in messages:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "revoked") || strings.Contains(out, "confirmed") || strings.Contains(out, fakeToken) {
+				t.Errorf("messages claim revocation or hold the credential:\n%s", out)
+			}
+			if gh.revokes != 1 || len(gh.revokeBad) > 0 {
+				t.Errorf("GitHub got %d revocation requests (want 1, never retried); refused %q", gh.revokes, gh.revokeBad)
+			}
+		})
 	}
 }
 
