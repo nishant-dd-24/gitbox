@@ -30,7 +30,7 @@ const (
 	// DefaultIdle ends a UI session nobody has used for this long.
 	DefaultIdle = 30 * time.Minute
 	// codeTries is how many wrong short codes end the current one.
-	codeTries = 5
+	codeTries  = 5
 	csrfHeader = "X-Gitbox-CSRF"
 )
 
