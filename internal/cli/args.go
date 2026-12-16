@@ -108,6 +108,15 @@ type Options struct {
 	// workspace itself.
 	Edit     bool
 	EditPath string
+	// Mode is --mode: ModeIsolated, ModeTrusted, or "" when not given,
+	// which is Isolated (D-071); ModeName gives the mode in force.
+	Mode string
+	// TrustedPath is the repository path in Trusted Mode, as given; Repo
+	// is then "".
+	TrustedPath string
+	// SignInEveryTime is --sign-in-every-time (D-079): sign in for each
+	// fetch and upload instead of once for the session.
+	SignInEveryTime bool
 }
 
 // GitArgs are the arguments of `gitbox git` (PLAN 13.2): read-only Git
@@ -183,6 +192,21 @@ func usageErr(format string, args ...any) error {
 
 // Parse parses args (without the program name).
 func Parse(args []string) (*Options, error) {
+	mode, every, rest, err := takeMode(args)
+	if err != nil {
+		return nil, err
+	}
+	o, err := parse(rest)
+	if err != nil {
+		return nil, err
+	}
+	if err := applyMode(o, mode, every); err != nil {
+		return nil, err
+	}
+	return o, nil
+}
+
+func parse(args []string) (*Options, error) {
 	if len(args) > 0 && args[0] == "recover" {
 		return parseRecover(args[1:])
 	}
@@ -583,6 +607,20 @@ const Usage = `gitbox - disposable, isolated development environment
 
 Usage:
   gitbox [options] [OWNER/REPO] [-- COMMAND [ARGS...]]
+  gitbox --mode trusted [options] PATH
+
+Modes (nothing guesses a mode from what you type):
+  --mode isolated       the default: a GitHub repository, OWNER/REPO, in a
+                        sandbox on this computer
+  --mode trusted        a repository on this computer, given as a path that
+                        starts with /, ./, ../ or ~/; your own editor and
+                        tools work on it and Gitbox handles Git and sign-in.
+                        Takes the same place as OWNER/REPO in ui, git,
+                        activity and recover list; not in edit. Not built
+                        in this version yet: it is refused
+  --sign-in-every-time  with --mode trusted: sign in for each fetch and
+                        upload instead of once for the session (also
+                        trusted.sign_in: "every-operation" in the config)
 
 Backends (default from config, normally bwrap):
   --docker              use rootless Docker

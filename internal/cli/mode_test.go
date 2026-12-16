@@ -1,0 +1,129 @@
+package cli
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/nishant-dd-24/gitbox/internal/config"
+)
+
+func TestParseModeValid(t *testing.T) {
+	cases := []struct {
+		args             []string
+		cmd              Command
+		mode, path, repo string
+		every            bool
+	}{
+		{[]string{"octo/repo"}, CmdRun, "", "", "octo/repo", false},
+		{[]string{"--mode", "isolated", "octo/repo"}, CmdRun, "isolated", "", "octo/repo", false},
+		{[]string{"--mode=isolated"}, CmdRun, "isolated", "", "", false},
+		{[]string{"--mode", "trusted", "./code"}, CmdRun, "trusted", "./code", "", false},
+		{[]string{"~/code/app", "--mode=trusted", "--sign-in-every-time"}, CmdRun, "trusted", "~/code/app", "", true},
+		{[]string{"--mode", "trusted", "--mode", "trusted", "/srv/app"}, CmdRun, "trusted", "/srv/app", "", false},
+		{[]string{"--mode", "trusted", "."}, CmdRun, "trusted", ".", "", false},
+		{[]string{"ui", "--mode", "trusted", "../app", "--web"}, CmdUI, "trusted", "../app", "", false},
+		{[]string{"git", "--mode", "trusted", "/srv/app", "status"}, CmdGit, "trusted", "/srv/app", "", false},
+		{[]string{"git", "/srv/app", "save", "--mode", "trusted", "-m", "x", "--", "--mode"}, CmdGit, "trusted", "/srv/app", "", false},
+		{[]string{"activity", "--mode", "trusted", "/srv/app"}, CmdActivity, "trusted", "/srv/app", "", false},
+		{[]string{"recover", "list", "--mode", "trusted", "/srv/app"}, CmdRecover, "trusted", "/srv/app", "", false},
+		{[]string{"--sign-in-every-time", "--mode", "trusted", "/srv/app"}, CmdRun, "trusted", "/srv/app", "", true},
+		// After --, the words are the command's, never Gitbox's options.
+		{[]string{"octo/repo", "--", "tool", "--mode", "trusted"}, CmdRun, "", "", "octo/repo", false},
+	}
+	for _, c := range cases {
+		o, err := Parse(c.args)
+		if err != nil {
+			t.Errorf("%q: %v", c.args, err)
+			continue
+		}
+		if o.Command != c.cmd || o.Mode != c.mode || o.TrustedPath != c.path || o.Repo != c.repo || o.SignInEveryTime != c.every {
+			t.Errorf("%q: got cmd %v mode %q path %q repo %q every %v", c.args, o.Command, o.Mode, o.TrustedPath, o.Repo, o.SignInEveryTime)
+		}
+	}
+	o, _ := Parse([]string{"git", "/srv/app", "save", "--mode", "trusted", "--", "--mode"})
+	if len(o.Git.Paths) != 1 || o.Git.Paths[0] != "--mode" {
+		t.Errorf("a file named --mode after -- was taken as an option: %q", o.Git.Paths)
+	}
+	if got := (&Options{}).ModeName(); got != ModeIsolated {
+		t.Errorf("default mode %q, want isolated", got)
+	}
+}
+
+func TestParseModeInvalid(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string // a phrase the refusal must hold
+	}{
+		{[]string{"./code"}, "--mode trusted"},
+		{[]string{"/srv/app"}, "--mode trusted"},
+		{[]string{"~/app"}, "--mode trusted"},
+		{[]string{"--mode", "isolated", "/srv/app"}, "--mode trusted"},
+		{[]string{"git", "/srv/app", "status"}, "--mode trusted"},
+		{[]string{"ui", "./app"}, "--mode trusted"},
+		{[]string{"activity", "../app"}, "--mode trusted"},
+		{[]string{"recover", "list", "/srv/app"}, "--mode trusted"},
+		{[]string{"--mode", "trusted", "octo/repo"}, "OWNER/REPO"},
+		{[]string{"git", "--mode", "trusted", "octo/repo", "status"}, "OWNER/REPO"},
+		{[]string{"--mode", "trusted", "src"}, "not written as a path"},
+		{[]string{"--mode", "trusted"}, "needs the path"},
+		{[]string{"git", "--mode", "trusted", "default", "status"}, "needs the path"},
+		{[]string{"ui", "--mode", "trusted", "default"}, "needs the path"},
+		{[]string{"--mode"}, "needs a value"},
+		{[]string{"--mode", "--docker"}, "needs a value"},
+		{[]string{"--mode", "sandboxed"}, "unknown mode"},
+		{[]string{"--mode="}, "unknown mode"},
+		{[]string{"--mode", "trusted", "--mode", "isolated", "/a"}, "conflicts"},
+		{[]string{"--sign-in-every-time", "octo/repo"}, "only applies with --mode trusted"},
+		{[]string{"--mode", "isolated", "--sign-in-every-time"}, "only applies with --mode trusted"},
+		{[]string{"--sign-in-every-time=yes", "--mode", "trusted", "/a"}, "does not take a value"},
+		{[]string{"edit", "--mode", "trusted", "/a", "x.go"}, "Isolated Mode only"},
+		{[]string{"edit", "./x.go"}, "needs a workspace first"},
+		{[]string{"--mode", "trusted", "/a", "--", "make"}, "no shell"},
+		{[]string{"--mode", "trusted", "/a", "--allow-debugging"}, "Isolated session"},
+		{[]string{"--mode", "trusted", "/a", "--no-install-scripts"}, "Isolated session"},
+		{[]string{"--mode", "trusted", "--destroy", "octo/repo"}, "--mode applies to"},
+		{[]string{"--list", "--mode", "isolated"}, "--mode applies to"},
+		{[]string{"explain", "--mode", "trusted"}, "--mode applies to"},
+		{[]string{"recover", "show", "abc", "--mode", "trusted"}, "recover list"},
+	}
+	for _, c := range cases {
+		_, err := Parse(c.args)
+		if err == nil {
+			t.Errorf("%q: accepted, want refusal", c.args)
+			continue
+		}
+		if !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: %v, want a usage error holding %q", c.args, err, c.want)
+		}
+	}
+}
+
+func TestSignInPolicy(t *testing.T) {
+	cfg := config.Default()
+	if got := signInPolicy(&Options{}, cfg); got != SignInSession {
+		t.Errorf("default %q, want session", got)
+	}
+	if got := signInPolicy(&Options{SignInEveryTime: true}, cfg); got != SignInEveryOperation {
+		t.Errorf("flag %q, want every-operation", got)
+	}
+	cfg.Trusted.SignIn = SignInEveryOperation
+	if got := signInPolicy(&Options{}, cfg); got != SignInEveryOperation {
+		t.Errorf("config %q, want every-operation", got)
+	}
+}
+
+// TestTrustedNotBuiltYet: until the Trusted runner exists, a Trusted
+// command stops; it never falls back to an Isolated session (D-071).
+func TestTrustedNotBuiltYet(t *testing.T) {
+	var out, errb strings.Builder
+	cfg := t.TempDir() + "/c.json"
+	if err := os.WriteFile(cfg, []byte(`{"trusted":{"sign_in":"every-operation"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code := Main([]string{"--mode", "trusted", "/srv/app", "--config", cfg}, Env{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb})
+	if code != ExitNotBuiltYet || !strings.Contains(errb.String(), "nothing was started") || !strings.Contains(errb.String(), "every-operation") {
+		t.Fatalf("code %d, stderr %q", code, errb.String())
+	}
+}
