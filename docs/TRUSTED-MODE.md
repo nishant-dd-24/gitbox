@@ -116,7 +116,19 @@ The courier dies with the session through `--die-with-parent`, the parent-death 
 
 ### 2c. When Gitbox crashes (D-080, 16 Dec)
 
-The courier is killed with Gitbox. The token is not revoked: it exists only in Gitbox's memory, and Nishant chose not to have a separate guard process hold a copy. A GitHub App token stops working when it expires (8 h); an OAuth App token from the fallback sign-in works until the user removes it in GitHub's settings.
+The courier is killed with Gitbox. The token is not revoked: it exists only in Gitbox's memory, and Nishant chose not to have a separate guard process hold a copy. GitHub stops accepting it at the expiry it reported at sign-in (8 h for a GitHub App user token while the app's token expiry is on; none for an OAuth App token from the fallback sign-in, which works until the user removes it in GitHub's settings).
+
+What a crash leaves, and how each part is covered (D-081):
+
+| Concern | What Gitbox does | Checked by |
+|---|---|---|
+| Token lifetime | Expiry from GitHub's `expires_in`, never assumed; recorded without the secret in session.json | TestCrashAdvice, TestTrustedCourierCrash |
+| Stale state | The next start, `--cleanup` and `--panic` remove it and say what GitHub still accepts | TestTrustedCourierCrash |
+| Every sandbox process ends | Parent-death kill, the sandbox's process namespace, the session cgroup where available | TestTrustedCourierCrash, TestCrashKillsDetachedProcesses |
+| Honest wording | "wiped from memory" and "nothing withdrew it from GitHub", never "revoked" | TestCrashAdvice |
+| No copy on disk, swap, dumps, logs | Sandbox never holds it; locked, undumpable, zeroed region; non-dumpable supervisor; core limit 0; memory-backed runtime dir; never logged | Credential searches in the Trusted tests; non-dumpable check in TestTrustedCourierCrash |
+
+Known limit: each request's Authorization header is a short-lived Go string outside the locked region and could be swapped; encrypted swap or no swap closes it.
 
 ### 2b. Sign-in for every operation, opt-in (D-079, 16 Dec)
 
