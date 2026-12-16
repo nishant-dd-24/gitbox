@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -99,6 +100,20 @@ type Params struct {
 	Upload *Upload
 	// GitOp makes this a Git operation session (PLAN 13.1, D-053).
 	GitOp *GitOp
+	// Transfer makes a network GitOp a Trusted Mode network step (D-073):
+	// the sandbox gets the transfer repository as /workspace in place of a
+	// workspace, and the native repository's objects read-only.
+	Transfer *Transfer
+}
+
+// Transfer is a transfer repository (trusted.Transfer) for one network
+// step: Dir is bound read-write as /workspace, Objects read-only at its
+// own path. No workspace is opened, no snapshot is taken (the native
+// repository's snapshots are Trusted Mode's, D-075) and the helper runs
+// `__gitop --transfer`, which does only fetch and push.
+type Transfer struct {
+	Dir     string
+	Objects string
 }
 
 // GitOp is one Git operation run by the helper (`__gitop`) in a sandbox
@@ -256,7 +271,17 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	_ = m.To(Preparing, "")
 	ws := &workspace.Workspace{}
-	if p.Upload != nil {
+	if p.Transfer != nil {
+		if p.GitOp == nil || !p.GitOp.Network || p.Upload != nil || wid.IsDefault() {
+			return -1, errors.New("a transfer repository is only for a network Git operation on a repository")
+		}
+		if !filepath.IsAbs(p.Transfer.Dir) || !filepath.IsAbs(p.Transfer.Objects) ||
+			filepath.Clean(p.Transfer.Dir) != p.Transfer.Dir || filepath.Clean(p.Transfer.Objects) != p.Transfer.Objects {
+			return -1, errors.New("transfer repository paths must be clean and absolute")
+		}
+		ws.Path = p.Transfer.Dir
+		log.Infof("git %s through transfer repository %s", p.GitOp.Name, ws.Path)
+	} else if p.Upload != nil {
 		if wid.IsDefault() {
 			return -1, errors.New("the default workspace has no repository to upload to")
 		}
@@ -375,6 +400,8 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		cmd = []string{shell}
 	}
 	switch {
+	case p.Transfer != nil:
+		cmd = []string{insideBin, "__gitop", "--transfer", remoteURL(wid)}
 	case p.GitOp != nil && p.GitOp.Network:
 		cmd = []string{insideBin, "__gitop", remoteURL(wid)}
 	case p.GitOp != nil:
@@ -426,9 +453,13 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	lim := p.Config.Limits
 	sio := term.configure()
+	extraRO := p.Config.Toolchain.ExtraROPaths
+	if p.Transfer != nil {
+		extraRO = append(append([]string(nil), extraRO...), p.Transfer.Objects)
+	}
 	launch := backend.Launch{
 		ID: id, RunDir: rt.Path, Workspace: ws.Path, WorkspaceReadOnly: p.Upload != nil || (p.GitOp != nil && !p.GitOp.Write), Etc: etc,
-		ExtraRO: p.Config.Toolchain.ExtraROPaths, Sockets: sockets, Forward: forward,
+		ExtraRO: extraRO, Sockets: sockets, Forward: forward,
 		Env:     backend.SandboxEnv(id, shell, os.Getenv("TERM"), env),
 		Command: cmd, TmpfsBytes: int64(lim.TmpfsMiB) << 20, NoFile: uint64(lim.OpenFiles),
 		PTY: sio.PTY, Debugging: p.AllowDebugging,
@@ -458,7 +489,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		} else {
 			snap.reconcile(ctx, mgr.StateDir, wid.Repo, p.Stderr)
 		}
-	} else if p.GitOp != nil && p.GitOp.Write {
+	} else if p.GitOp != nil && p.GitOp.Write && p.Transfer == nil {
 		if p.Config != nil && !p.Config.Recovery.Enabled {
 			return -1, fmt.Errorf("recovery snapshots are turned off in the configuration (recovery.enabled), and every Git change needs one first, so %s was not run", p.GitOp.Name)
 		}

@@ -297,7 +297,7 @@ func openJournal(p Params, stateDir, id string, wid workspace.ID, log *logx.Logg
 // session still runs: its work stays in the workspace, and the user is
 // told that no recovery copies will be kept.
 func newSnapshotter(p Params, stateDir string, wid workspace.ID, wsPath, id, runDir string, cg *cgroup.Session, j *recovery.Journal, log *logx.Logger) *snapshotter {
-	if p.Upload != nil || (p.GitOp != nil && !p.GitOp.Write) {
+	if p.Upload != nil || p.Transfer != nil || (p.GitOp != nil && !p.GitOp.Write) {
 		return nil
 	}
 	if p.Config != nil && !p.Config.Recovery.Enabled {

@@ -1,0 +1,295 @@
+//go:build integration
+
+package test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/nishant-dd-24/gitbox/internal/gitop"
+	"github.com/nishant-dd-24/gitbox/internal/session"
+	"github.com/nishant-dd-24/gitbox/internal/trusted"
+)
+
+// markCmd is a shell command that records that it ran, with its
+// environment, on the host in marks, and inside a sandbox in the
+// transfer repository (the one place there it could write).
+func markCmd(marks, name string) string {
+	return "echo ran >> " + marks + "/" + name + " 2>/dev/null; env >> " + marks + "/" + name + ".env 2>/dev/null; " +
+		"touch /workspace/mark-" + name + " 2>/dev/null; true"
+}
+
+// makeHostile gives the native repository at dir every hook and setting
+// that can make git run a program during a fetch or a push.
+func makeHostile(t *testing.T, dir, marks string) {
+	t.Helper()
+	hooks := filepath.Join(filepath.Dir(marks), "hostile-hooks")
+	for _, d := range []string{marks, hooks} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, h := range []string{"pre-push", "reference-transaction", "pre-receive", "update", "post-receive",
+		"post-update", "push-to-checkout", "pre-auto-gc", "fsmonitor-watchman"} {
+		body := "#!/bin/sh\n" + markCmd(marks, h) + "\ncat >/dev/null 2>&1\nexit 0\n"
+		for _, d := range []string{hooks, filepath.Join(dir, ".git", "hooks")} {
+			if err := os.WriteFile(filepath.Join(d, h), []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	include := filepath.Join(filepath.Dir(marks), "hostile-include")
+	os.WriteFile(include, []byte("[core]\n\tpager = "+markCmd(marks, "includePager")+"\n"), 0o644)
+	for _, kv := range [][2]string{
+		{"core.hooksPath", hooks},
+		{"core.alternateRefsCommand", markCmd(marks, "alternateRefsCommand")},
+		{"core.fsmonitor", markCmd(marks, "fsmonitor")},
+		{"core.sshCommand", markCmd(marks, "sshCommand")},
+		{"core.askPass", markCmd(marks, "askPass")},
+		{"core.pager", markCmd(marks, "pager")},
+		{"credential.helper", "!" + markCmd(marks, "credentialHelper")},
+		{"remote.origin.uploadpack", markCmd(marks, "uploadpack")},
+		{"remote.origin.receivepack", markCmd(marks, "receivepack")},
+		{"protocol.allow", "always"},
+		{"url.ext::sh -c " + markCmd(marks, "insteadOf") + " #.insteadOf", "http://127.0.0.1"},
+		{"filter.evil.clean", markCmd(marks, "filterClean")},
+		{"filter.evil.smudge", markCmd(marks, "filterSmudge")},
+		{"gc.auto", "1"},
+		{"gc.autoDetach", "false"},
+		{"include.path", include},
+		{"http.proxy", "http://127.0.0.1:9"},
+	} {
+		hostGitIn(t, dir, "config", "--add", kv[0], kv[1])
+	}
+	os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("* filter=evil\n"), 0o644)
+}
+
+func hostGitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+	c.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	out, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func listMarks(t *testing.T, marks string) []string {
+	t.Helper()
+	es, _ := os.ReadDir(marks)
+	var n []string
+	for _, e := range es {
+		if !strings.HasSuffix(e.Name(), ".env") {
+			n = append(n, e.Name())
+		}
+	}
+	sort.Strings(n)
+	return n
+}
+
+// treeHash fingerprints every file under dir: path, mode, size, content.
+func treeHash(t *testing.T, dir string) string {
+	t.Helper()
+	h := sha256.New()
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			t.Fatal(err)
+		}
+		fi, _ := d.Info()
+		rel, _ := filepath.Rel(dir, p)
+		h.Write([]byte(rel + "\x00" + fi.Mode().String() + "\x00"))
+		if d.Type().IsRegular() {
+			b, _ := os.ReadFile(p)
+			h.Write(b)
+		}
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// grepTree fails the test if needle appears in any file under dir.
+func grepTree(t *testing.T, dir, needle string) {
+	t.Helper()
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if b, _ := os.ReadFile(p); strings.Contains(string(b), needle) {
+				t.Errorf("the token is in %s", p)
+			}
+		}
+		return nil
+	})
+}
+
+// TestTrustedNetworkStep: the network step of Trusted Mode, sandboxed,
+// signed in, against a native repository that tries everything a
+// repository can try during a fetch or a push (PLAN 18.3).
+func TestTrustedNetworkStep(t *testing.T) {
+	ctx := context.Background()
+	p, msgs, _, gh := sessionParamsGH(t, "octo/trust")
+	p.SignIn = gh.flow(t)
+	bare := filepath.Join(gh.projects, "octo/trust.git")
+	root := t.TempDir()
+	nat := filepath.Join(root, "native")
+	hostGitIn(t, root, "clone", "-q", bare, nat)
+	os.WriteFile(filepath.Join(nat, "ours.txt"), []byte("ours\n"), 0o644)
+	hostGitIn(t, nat, "add", "ours.txt")
+	hostGitIn(t, nat, "commit", "-q", "-m", "ours")
+	ours := hostGitIn(t, nat, "rev-parse", "HEAD")
+	old := hostGitIn(t, nat, "rev-parse", "origin/main")
+	marks := filepath.Join(root, "marks")
+	makeHostile(t, nat, marks)
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	objects, format, err := trusted.ObjectsOf(ctx, nat)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	step := func(tr *trusted.Transfer, req gitop.Request) *gitop.Result {
+		t.Helper()
+		req.Version = gitop.Version
+		b, _ := json.Marshal(req)
+		var out []byte
+		p.GitOp = &session.GitOp{Name: req.Op, Request: b, Write: true, Network: true, Result: &out}
+		p.Transfer = &session.Transfer{Dir: tr.Dir, Objects: tr.Objects}
+		before := treeHash(t, objects)
+		code, err := session.Run(ctx, p)
+		if err != nil || code != 0 {
+			t.Fatalf("%s: code %d err %v\n%s", req.Op, code, err, msgs)
+		}
+		if treeHash(t, objects) != before {
+			t.Fatalf("%s changed the native objects", req.Op)
+		}
+		r, err := gitop.ParseResult(&req, out)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", req.Op, err, msgs)
+		}
+		// Nothing of the native repository's ran in the sandbox, which
+		// could only have written into the transfer repository.
+		if m, _ := filepath.Glob(filepath.Join(tr.Dir, "mark-*")); len(m) != 0 {
+			t.Fatalf("%s ran repository programs in the sandbox: %v", req.Op, m)
+		}
+		if got := listMarks(t, marks); len(got) != 0 {
+			t.Fatalf("%s ran repository programs on the host: %v", req.Op, got)
+		}
+		grepTree(t, tr.Dir, fakeToken)
+		return r
+	}
+	reset := func() {
+		os.RemoveAll(marks)
+		os.Mkdir(marks, 0o755)
+	}
+
+	// Upload.
+	reset()
+	tr, err := trusted.NewTransfer(t.TempDir(), objects, format)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := trusted.Stage(ctx, nat, tr, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(listMarks(t, marks), ","); got != "pre-push" {
+		t.Fatalf("the local upload step ran %q, want the pre-push hook only", got)
+	}
+	reset()
+	if r := step(tr, gitop.Request{Op: gitop.OpPush, Branch: "main", Lease: old}); r.Moved.New != ours || r.Moved.Old != old {
+		t.Fatalf("upload: %+v", r.Moved)
+	}
+	if err := trusted.Collect(ctx, nat, tr, false); err != nil {
+		t.Fatal(err)
+	}
+	tr.Remove()
+	if got := gh.git(bare, "rev-parse", "main"); got != ours {
+		t.Fatalf("GitHub main %s, want %s", got, ours)
+	}
+	if got := hostGitIn(t, nat, "rev-parse", "origin/main"); got != ours {
+		t.Fatalf("native origin/main %s, want %s", got, ours)
+	}
+
+	// Someone else uploads; a fetch brings it in.
+	other := t.TempDir()
+	gh.git(other, "clone", "-q", bare, ".")
+	os.WriteFile(filepath.Join(other, "theirs.txt"), []byte("theirs\n"), 0o644)
+	gh.git(other, "add", "theirs.txt")
+	gh.git(other, "commit", "-q", "-m", "theirs")
+	gh.git(other, "push", "-q", "origin", "main")
+	theirs := gh.git(other, "rev-parse", "HEAD")
+	reset()
+	tr, err = trusted.NewTransfer(t.TempDir(), objects, format)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Remove()
+	if err := trusted.SeedRemotes(ctx, nat, tr); err != nil {
+		t.Fatal(err)
+	}
+	step(tr, gitop.Request{Op: gitop.OpFetch})
+	if err := trusted.Collect(ctx, nat, tr, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := hostGitIn(t, nat, "rev-parse", "origin/main"); got != theirs {
+		t.Fatalf("native origin/main %s, want %s", got, theirs)
+	}
+
+	// The broker's policy holds: no recovery branch through a transfer
+	// repository either.
+	hostGitIn(t, nat, "branch", "gitbox/recovery/x")
+	reset()
+	tr2, err := trusted.NewTransfer(t.TempDir(), objects, format)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr2.Remove()
+	if err := trusted.Stage(ctx, nat, tr2, "gitbox/recovery/x"); err != nil {
+		t.Fatal(err)
+	}
+	reset()
+	req := gitop.Request{Version: gitop.Version, Op: gitop.OpPush, Branch: "gitbox/recovery/x"}
+	b, _ := json.Marshal(req)
+	var out []byte
+	p.GitOp = &session.GitOp{Name: "push", Request: b, Write: true, Network: true, Result: &out}
+	p.Transfer = &session.Transfer{Dir: tr2.Dir, Objects: tr2.Objects}
+	if code, err := session.Run(ctx, p); err != nil || code != 0 {
+		t.Fatalf("push: %d %v", code, err)
+	}
+	if _, err := gitop.ParseResult(&req, out); err == nil {
+		t.Fatal("a recovery branch was uploaded")
+	}
+	if got := gh.git(bare, "branch", "--list", "gitbox/*"); got != "" {
+		t.Fatalf("GitHub has %q", got)
+	}
+
+	hostGitIn(t, nat, "fsck", "--strict", "--no-progress")
+	if url := hostGitIn(t, nat, "config", "--get", "remote.origin.url"); url != bare {
+		t.Fatalf("native origin changed to %q", url)
+	}
+	grepTree(t, marks, fakeToken)
+	grepTree(t, filepath.Join(nat, ".git"), fakeToken)
+}
+
+// A transfer repository is only for a network operation.
+func TestTrustedTransferRefusals(t *testing.T) {
+	p, _, _, _ := sessionParamsGH(t, "octo/trust2")
+	var out []byte
+	p.GitOp = &session.GitOp{Name: "status", Request: []byte(`{"version":1,"op":"status"}`), Result: &out}
+	p.Transfer = &session.Transfer{Dir: t.TempDir(), Objects: t.TempDir()}
+	if _, err := session.Run(context.Background(), p); err == nil {
+		t.Fatal("a local operation with a transfer repository")
+	}
+	p.GitOp.Network = true
+	p.Transfer.Dir = "relative"
+	if _, err := session.Run(context.Background(), p); err == nil {
+		t.Fatal("a relative transfer repository")
+	}
+}
