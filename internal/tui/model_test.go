@@ -191,6 +191,12 @@ func (hn *harness) run(c tea.Cmd) {
 		return
 	}
 	msg := c()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, c := range batch {
+			hn.run(c)
+		}
+		return
+	}
 	if _, ok := msg.(tea.QuitMsg); ok {
 		hn.quit = true
 		return

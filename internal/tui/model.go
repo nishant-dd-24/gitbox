@@ -37,6 +37,7 @@ const (
 	overPalette
 	overAction
 	overBranches
+	overRecovery
 )
 
 // Workspace is what the TUI asks of internal/app; *app.App has it, and
@@ -88,6 +89,7 @@ type Model struct {
 	naming    *field // a new branch's name, while it is typed
 
 	act activityView
+	rec recoveryView
 
 	notice     string
 	noticeWarn bool
@@ -125,7 +127,12 @@ func New(ctx context.Context, o Options) *Model {
 }
 
 // Init reads the workspace.
-func (m *Model) Init() tea.Cmd { return m.loadStatus() }
+func (m *Model) Init() tea.Cmd {
+	if len(m.o.Blocked) > 0 {
+		return m.loadStatus()
+	}
+	return tea.Batch(m.loadStatus(), m.loadRecovery())
+}
 
 func (m *Model) loadStatus() tea.Cmd {
 	if m.o.App == nil || m.loading || len(m.o.Blocked) > 0 {
@@ -188,10 +195,26 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case activityMsg:
 		m.gotActivity(msg)
 		m.takeNotes()
+	case recoveryMsg:
+		m.gotRecovery(msg)
+		m.takeNotes()
+	case recoveryDetailsMsg:
+		if msg.id == m.rec.detailID && m.rec.details != nil {
+			m.rec.details, m.rec.detailErr = msg.lines, msg.err
+			if msg.err == nil && len(msg.lines) == 0 {
+				m.rec.details = []string{"It holds no files."}
+			}
+		}
+	case recoveryDoneMsg:
+		cmd := m.gotRecoveryDone(msg)
+		m.takeNotes()
+		return m, cmd
 	case tea.PasteMsg:
 		switch {
 		case m.overlay == overBranches && m.naming != nil:
 			m.naming.add(msg.Content)
+		case m.overlay == overRecovery && m.rec.confirm != nil:
+			m.rec.confirm.add(msg.Content)
 		case m.overlay == overNone && m.flow != nil && m.flow.stage == flowReview && m.flow.input != nil:
 			m.flow.input.add(msg.Content)
 		}
@@ -249,6 +272,8 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case overBranches:
 		return m.branchKey(k, key)
+	case overRecovery:
+		return m.recoveryKey(k, key)
 	}
 	if m.flow != nil && m.tab == tabWork {
 		return m.flowKey(k, key)
@@ -291,6 +316,10 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 	case "L":
 		m.overlay = overLevel
 		m.levelSel = levelIndex(m.level)
+	case "R":
+		if m.o.Recovery != nil && len(m.o.Blocked) == 0 {
+			return m.openRecovery()
+		}
 	case "r":
 		return m.loadStatus()
 	case "up", "k":
@@ -493,6 +522,8 @@ func (m *Model) hintBar() string {
 		if m.naming != nil {
 			keys = []string{"type the name", "enter create", "esc cancel"}
 		}
+	case overRecovery:
+		keys = m.recoveryHints()
 	case overNone:
 		if m.flow != nil && m.tab == tabWork {
 			keys = m.flowHints()
@@ -529,6 +560,8 @@ func (m *Model) body() []string {
 		b = m.actionBody()
 	case overBranches:
 		b = m.branchesBody()
+	case overRecovery:
+		b = m.recoveryBody()
 	default:
 		switch {
 		case len(m.o.Blocked) > 0 && m.tab != tabInspector:
@@ -592,6 +625,7 @@ func (m *Model) helpBody() []string {
 		{"u", "upload this branch's checkpoints to GitHub"},
 		{"g", "get the latest of this branch from GitHub"},
 		{"b", "branches: switch, or n for a new one (or page up in changes)"},
+		{"R", "recovery snapshots: look, restore into a new folder, discard"},
 		{"esc", "go back"},
 		{"r", "read the workspace again"},
 		{": or ctrl+k", "find any action, at every level"},
@@ -654,7 +688,8 @@ func (m *Model) actionBody() []string {
 }
 
 // runKey is the workbench key of each operation the screen runs.
-var runKey = map[string]string{"save": "c", "upload": "u", "get": "g", "switch": "b", "new-branch": "b, then n"}
+var runKey = map[string]string{"save": "c", "upload": "u", "get": "g", "switch": "b", "new-branch": "b, then n",
+	"recover-list": "R", "recover-show": "R", "recover-restore": "R", "recover-discard": "R"}
 
 func (m *Model) runAction(id string) tea.Cmd {
 	switch id {
@@ -664,6 +699,11 @@ func (m *Model) runAction(id string) tea.Cmd {
 		return m.upload()
 	case "get":
 		return m.getLatest()
+	case "recover-list", "recover-show", "recover-restore", "recover-discard":
+		if m.o.Recovery == nil {
+			return nil
+		}
+		return m.openRecovery()
 	}
 	cmd := m.openBranches()
 	if id == "new-branch" {

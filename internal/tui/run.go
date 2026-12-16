@@ -45,6 +45,8 @@ type Options struct {
 	// Activity reads the newest entries of what Gitbox changed in this
 	// workspace (PLAN 14.4), with how many could not be read.
 	Activity func(limit int) ([]activity.Entry, int, error)
+	// Recovery reaches this workspace's recovery snapshots (PLAN 15.4).
+	Recovery Recovery
 	In, Out  *os.File
 	Env      []string
 }
