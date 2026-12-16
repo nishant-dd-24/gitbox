@@ -56,35 +56,45 @@ func recoverAction(r RecoverArgs, mgr *workspace.Manager, env Env) error {
 	case "diff":
 		return recoverDiff(r, key, in, stores, mgr, env.Stdout)
 	case "restore":
-		if in.Status != recovery.StatusOK {
-			return fmt.Errorf("snapshot %s is %s (%s); it cannot be restored", in.ID, in.Status, in.Problem)
-		}
-		dest := r.To
-		if dest == "" {
-			parent := filepath.Join(filepath.Dir(mgr.Root), "restored")
-			if err := os.MkdirAll(parent, 0o700); err != nil {
-				return err
-			}
-			dest = filepath.Join(parent, key+"-"+in.ID)
-		}
-		abs, err := filepath.Abs(dest)
+		abs, err := restoreSnapshot(mgr, key, in, st, r.To, env)
 		if err != nil {
 			return err
 		}
-		if err := st.Restore(in.Manifest, abs); err != nil {
-			return fmt.Errorf("restore: %w", err)
-		}
 		sayf(env.Stdout, "restored %d files of snapshot %s (%s) to %s\n", len(in.Manifest.Files), in.ID, in.Manifest.Repo, abs)
 		sayln(env.Stdout, "Nothing in the workspace was changed; compare and copy what you need.")
-		noteActivity(mgr.StateDir, key, activity.Entry{Op: "recover-restore",
-			Summary: fmt.Sprintf("Restored recovery snapshot %s into a new folder, %s.", in.ID, abs),
-			Where:   activity.Local, Reversible: activity.Reversible,
-			Undo: "Nothing in the workspace changed. Delete the new folder when you no longer need it."}, env)
 		return nil
 	case "discard":
 		return recoverDiscard(r, key, in, st, mgr, env)
 	}
 	return fmt.Errorf("unknown recover action %q", r.Action)
+}
+
+// restoreSnapshot writes snapshot in into dest, or a new folder beside
+// the workspaces when dest is "", and records it; it never touches the
+// workspace. It returns where the files went.
+func restoreSnapshot(mgr *workspace.Manager, key string, in *recovery.Info, st *recovery.Store, dest string, env Env) (string, error) {
+	if in.Status != recovery.StatusOK {
+		return "", fmt.Errorf("snapshot %s is %s (%s); it cannot be restored", in.ID, in.Status, in.Problem)
+	}
+	if dest == "" {
+		parent := filepath.Join(filepath.Dir(mgr.Root), "restored")
+		if err := os.MkdirAll(parent, 0o700); err != nil {
+			return "", err
+		}
+		dest = filepath.Join(parent, key+"-"+in.ID)
+	}
+	abs, err := filepath.Abs(dest)
+	if err != nil {
+		return "", err
+	}
+	if err := st.Restore(in.Manifest, abs); err != nil {
+		return "", fmt.Errorf("restore: %w", err)
+	}
+	noteActivity(mgr.StateDir, key, activity.Entry{Op: "recover-restore",
+		Summary: fmt.Sprintf("Restored recovery snapshot %s into a new folder, %s.", in.ID, abs),
+		Where:   activity.Local, Reversible: activity.Reversible,
+		Undo: "Nothing in the workspace changed. Delete the new folder when you no longer need it."}, env)
+	return abs, nil
 }
 
 // findSnapshot looks for id in every workspace's store.
