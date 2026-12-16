@@ -405,7 +405,7 @@ func (m *Model) branchesBody() []string {
 	first := max(0, m.branchSel-room+1)
 	for i := first; i < len(rows) && i < first+room; i++ {
 		r := rows[i]
-		b = append(b, m.row(i == m.branchSel, s(stPlain, fmt.Sprintf("%-28s", r.label)), s(stSecond, "  "+r.detail)))
+		b = append(b, m.row(i == m.branchSel, s(stPlain, fmt.Sprintf("%-28s", elide(r.label, max(28, m.pt.w-34)))), s(stSecond, "  "+r.detail)))
 	}
 	return b
 }

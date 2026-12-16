@@ -97,3 +97,18 @@ func wrap(text string, width int) []string {
 	}
 	return out
 }
+
+// elide fits a name into w cells by cutting its middle, so both its start
+// and its end (a file's name, a branch's number) stay readable.
+func elide(name string, w int) string {
+	sw := ansi.StringWidth(name)
+	if sw <= w {
+		return name
+	}
+	if w < 2 {
+		return ansi.Truncate(name, w, "")
+	}
+	head := (w - 1) / 3
+	tail := w - 1 - head
+	return ansi.Truncate(name, head, "") + "…" + ansi.TruncateLeft(name, sw-tail, "")
+}

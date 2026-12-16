@@ -319,7 +319,7 @@ func (m *Model) recoveryBody() []string {
 	for i := first; i < len(st.Snapshots) && i < first+room; i++ {
 		sn := st.Snapshots[i]
 		if !sn.Usable {
-			b = append(b, m.row(i == rv.sel, s(stDanger, sn.ID), s(stPlain, "  "+strings.ToUpper(sn.Problem))))
+			b = append(b, m.row(i == rv.sel, s(stDanger, sn.ID), s(stPlain, "  cannot be used: "+sn.Problem)))
 			continue
 		}
 		why := stSecond

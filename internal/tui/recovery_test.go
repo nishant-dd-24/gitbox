@@ -61,7 +61,7 @@ func TestRecoveryNoticeAndList(t *testing.T) {
 	hn.press("R")
 	hn.has("Recovery snapshots", "Restoring writes into a new folder", "ended without finishing",
 		"2026-12-02 10:30", WhyInterrupted, "3 files, 2 KiB, main", "taken before a Git operation",
-		"20261201T090000-deadbeef", "MANIFEST UNREADABLE", "enter look", "x discard")
+		"20261201T090000-deadbeef", "cannot be used: manifest unreadable", "enter look", "x discard")
 	hn.press("enter")
 	hn.has("src/a.go  1 KiB", "Left out: .env", "esc back")
 	if got := rec.did[len(rec.did)-1]; got != "details 20261202T103000-a1b2c3d4" {

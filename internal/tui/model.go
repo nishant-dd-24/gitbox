@@ -477,6 +477,12 @@ func (m *Model) screen() string {
 	lines := []string{m.topBar()}
 	body := m.body()
 	room := h - 3
+	// A view longer than the screen never ends silently: the last line
+	// says how much is below.
+	if len(body) > room && room > 1 {
+		more := len(body) - room + 1
+		body = append(body[:room-1:room-1], m.text(s(stSecond, fmt.Sprintf("… %s below", plural(more, "more line")))))
+	}
 	for i := 0; i < room; i++ {
 		if i < len(body) {
 			lines = append(lines, body[i])
@@ -667,7 +673,14 @@ func (m *Model) helpBody() []string {
 		{"?", "show these keys"},
 		{"q, ctrl+c", "quit"},
 	} {
-		b = append(b, m.text(s(stStrong, fmt.Sprintf("%-12s", k[0])), s(stPlain, "  "+k[1])))
+		// Long descriptions wrap under themselves, never cut.
+		for i, l := range wrap(k[1], max(m.pt.w-4-14, 20)) {
+			key := ""
+			if i == 0 {
+				key = k[0]
+			}
+			b = append(b, m.text(s(stStrong, fmt.Sprintf("%-12s", key)), s(stPlain, "  "+l)))
+		}
 	}
 	return b
 }
@@ -766,7 +779,7 @@ func (m *Model) workBody() []string {
 		b = append(b, m.text(s(stPlain, "On branch "), s(stStrong, st.Branch)))
 	}
 	if st.Upstream != "" {
-		b = append(b, m.text(s(stSecond, "Uploads go to "+st.Upstream+": "+app.AheadBehind(st.Ahead, st.Behind)+".")))
+		b = append(b, m.prose(stSecond, "Uploads go to "+st.Upstream+": "+app.AheadBehind(st.Ahead, st.Behind)+".")...)
 	}
 	if m.loading {
 		b = append(b, m.text(s(stSecond, "Reading the workspace again…")))
@@ -784,9 +797,13 @@ func (m *Model) workBody() []string {
 	first := max(0, m.fileSel-room+1)
 	for i := first; i < len(st.Files) && i < first+room; i++ {
 		f := st.Files[i]
-		name := f.Path
+		// The name gets what is left of the row: 4 for the pointer, 2
+		// for the mark, 22 for the state and 2 between.
+		room := max(m.pt.w-30, 8)
+		name := elide(f.Path, room)
 		if f.Kind == gitop.KindRenamed {
-			name = f.Orig + " → " + f.Path
+			half := max((room-3)/2, 4)
+			name = elide(f.Orig, half) + " → " + elide(f.Path, half)
 		}
 		stt := stPlain
 		if f.Kind == gitop.KindConflict {
