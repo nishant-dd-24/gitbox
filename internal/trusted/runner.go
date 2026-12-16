@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -74,11 +73,10 @@ func (n *Native) Run(ctx context.Context, name string, request []byte, write, ne
 func (n *Native) local(ctx context.Context, name string, request []byte) ([]byte, error) {
 	t := n.Timeout
 	if t == 0 {
-		t = 10 * time.Minute
+		t = localStepLimit
 	}
-	ctx, cancel := context.WithTimeout(ctx, t)
+	c, sctx, cancel := stepCommand(ctx, t, n.Self, "__gitop", "--native", n.Repo.Path)
 	defer cancel()
-	c := exec.CommandContext(ctx, n.Self, "__gitop", "--native", n.Repo.Path)
 	c.Dir = n.Repo.Path
 	c.Env = NativeEnv(os.Environ())
 	c.Stdin = bytes.NewReader(request)
@@ -88,7 +86,7 @@ func (n *Native) local(ctx context.Context, name string, request []byte) ([]byte
 	c.Stdout, c.Stderr = lim, &capped{w: &errb, n: gitop.MaxDetailBytes}
 	err := c.Run()
 	switch {
-	case ctx.Err() != nil:
+	case sctx.Err() != nil:
 		return nil, fmt.Errorf("%s did not finish in %s; it was stopped", name, t)
 	case err != nil:
 		d := strings.TrimSpace(errb.String())

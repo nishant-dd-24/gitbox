@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -26,12 +25,16 @@ func native(ctx context.Context, dir string, args ...string) (string, error) {
 	if err := fdguard.CloseOnExecAbove(2); err != nil {
 		return "", err
 	}
-	c := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	c, sctx, cancel := stepCommand(ctx, localStepLimit, "git", append([]string{"-C", dir}, args...)...)
+	defer cancel()
 	c.Dir = dir
 	c.Env = NativeEnv(os.Environ())
 	var out, errb bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errb
 	if err := c.Run(); err != nil {
+		if sctx.Err() != nil {
+			return "", fmt.Errorf("git %s did not finish in %s; it was stopped", args[0], localStepLimit)
+		}
 		d := strings.TrimSpace(errb.String())
 		if d == "" {
 			d = err.Error()
