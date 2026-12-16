@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -77,6 +78,12 @@ type Server struct {
 	cookie     string // the UI session's secret, "" when none
 	csrf       string
 	lastSeen   time.Time
+	// endSession ends the signed-in browser session's context: open
+	// event streams close when it is replaced, idles out or the server
+	// stops.
+	sessCtx    context.Context
+	endSession context.CancelFunc
+	stop       chan struct{}
 }
 
 // ErrPortInUse is returned when a fixed port cannot be had.
@@ -101,7 +108,9 @@ func Listen(cfg Config) (*Server, error) {
 		}
 		return nil, err
 	}
-	s := &Server{cfg: cfg, ln: ln, port: ln.Addr().(*net.TCPAddr).Port}
+	s := &Server{cfg: cfg, ln: ln, port: ln.Addr().(*net.TCPAddr).Port, stop: make(chan struct{})}
+	s.sessCtx, s.endSession = context.WithCancel(context.Background())
+	s.endSession()
 	s.host = "127.0.0.1:" + strconv.Itoa(s.port)
 	s.cookieName = "gitbox-" + strconv.Itoa(s.port) + "-" + secret(4)
 	if err := s.issue(); err != nil {
@@ -129,6 +138,7 @@ func (s *Server) LaunchPath() string { return filepath.Join(s.cfg.RuntimeDir, "l
 
 // Serve answers until Close.
 func (s *Server) Serve() error {
+	go s.watchIdle()
 	err := s.srv.Serve(s.ln)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
@@ -140,6 +150,12 @@ func (s *Server) Serve() error {
 func (s *Server) Close() error {
 	s.mu.Lock()
 	s.token, s.code, s.cookie = "", "", ""
+	s.endSession()
+	select {
+	case <-s.stop:
+	default:
+		close(s.stop)
+	}
 	s.mu.Unlock()
 	os.Remove(s.LaunchPath())
 	return s.srv.Close()
@@ -286,7 +302,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		s.cfg.API.ServeHTTP(w, r)
+		// What the API does for this request ends with the session.
+		s.mu.Lock()
+		sess := s.sessCtx
+		s.mu.Unlock()
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		defer context.AfterFunc(sess, cancel)()
+		s.cfg.API.ServeHTTP(w, r.WithContext(ctx))
 		return
 	}
 	s.asset(w, r)
@@ -317,11 +340,35 @@ func (s *Server) signedIn(r *http.Request) bool {
 	}
 	now := s.cfg.Now()
 	if now.Sub(s.lastSeen) > s.cfg.Idle {
-		s.cookie, s.csrf = "", ""
+		s.signOutLocked()
 		return false
 	}
 	s.lastSeen = now
 	return true
+}
+
+func (s *Server) signOutLocked() {
+	s.cookie, s.csrf = "", ""
+	s.endSession()
+}
+
+// watchIdle ends a session nobody used for the idle time even while a
+// page keeps an event stream open, which is not use.
+func (s *Server) watchIdle() {
+	t := time.NewTicker(min(s.cfg.Idle/4, 15*time.Second))
+	defer t.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+			s.mu.Lock()
+			if s.cookie != "" && s.cfg.Now().Sub(s.lastSeen) > s.cfg.Idle {
+				s.signOutLocked()
+			}
+			s.mu.Unlock()
+		}
+	}
 }
 
 // auth takes the launch token or the short code, once.
@@ -366,6 +413,8 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.spend()
+	s.endSession() // a new sign-in replaces any earlier browser session
+	s.sessCtx, s.endSession = context.WithCancel(context.Background())
 	s.cookie, s.csrf, s.lastSeen = secret(32), secret(32), now
 	val := s.cookie
 	s.mu.Unlock()

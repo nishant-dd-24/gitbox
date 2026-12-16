@@ -1,0 +1,1224 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/activity"
+	"github.com/nishant-dd-24/gitbox/internal/app"
+	"github.com/nishant-dd-24/gitbox/internal/config"
+	"github.com/nishant-dd-24/gitbox/internal/gitop"
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
+	"github.com/nishant-dd-24/gitbox/internal/uiview"
+)
+
+// The web interface's API (PLAN 16.3, D-069): JSON over fetch, and
+// Server-Sent Events for what arrives on its own. Every Git operation
+// goes through internal/app (D-047), each in its own sandbox (D-053);
+// the API only shows the review app makes and runs the plan the user
+// accepted, one operation at a time. Words are composed here, so the
+// page only draws them and the tests read them.
+
+// Workspace is what the web interface asks of internal/app; *app.App has
+// it, and tests use a stand-in.
+type Workspace interface {
+	Status(ctx context.Context) (*gitop.Status, error)
+	Changes(ctx context.Context, staged bool, paths []string) (*gitop.Diff, error)
+	PlanCheckpoint(ctx context.Context, paths []string) (*app.CheckpointPlan, error)
+	Checkpoint(ctx context.Context, p *app.CheckpointPlan, message string) (*gitop.Saved, error)
+	PlanUpload(ctx context.Context, fetch bool) (*app.SyncPlan, error)
+	Upload(ctx context.Context, p *app.SyncPlan) (*gitop.Moved, error)
+	GetLatestNow(ctx context.Context) (*gitop.Moved, *gitop.Log, error)
+	Branches(ctx context.Context) (*gitop.Branches, error)
+	History(ctx context.Context, rev string, limit int) (*gitop.Log, error)
+	PlanDiscard(ctx context.Context, paths []string) (*app.DiscardPlan, error)
+	Discard(ctx context.Context, p *app.DiscardPlan) (*gitop.Status, error)
+}
+
+// Options are what the command line hands the web interface.
+type Options struct {
+	Repo    string
+	Version string
+	// Level is the level in force; LevelChosen is false until the user
+	// chose one, and the page then asks first (D-060). SaveLevel saves a
+	// new choice in the configuration. The level is presentation only
+	// (D-024).
+	Level       string
+	LevelChosen bool
+	SaveLevel   func(level string) error
+	// Explain shows what each operation does (ui.explanations); what is
+	// lost or set aside is shown either way (D-062).
+	Explain bool
+	// Sandbox says what each operation runs in.
+	Sandbox string
+	// Blocked, when set, is why no sandbox can start here: the page shows
+	// only that, with how to fix it (the preflight gate, view A).
+	Blocked []string
+	App     Workspace // nil when Blocked
+	// Activity reads the newest entries of what Gitbox changed here.
+	Activity func(limit int) ([]activity.Entry, int, error)
+	Recovery uiview.Recovery
+	Contract *uiview.Contract
+	Diagnose func() ([]string, error)
+	// End stops the web interface (view F); it is called after the
+	// answer that says so has been sent.
+	End func()
+	Now func() time.Time
+}
+
+// API serves /api/ behind the Server's checks.
+type API struct {
+	o   Options
+	ctx context.Context
+
+	mu        sync.Mutex
+	level     string
+	chosen    bool
+	notes     []string
+	teardowns []uiview.Teardown
+	broken    int // teardowns that did not destroy their sandbox
+	signIn    *SignInCode
+	subs      map[chan event]bool
+	plans     map[string]*plan
+	ending    bool
+
+	op   sync.Mutex // one operation at a time, as in the TUI
+	busy string     // what is running, under mu
+	runs sync.WaitGroup
+}
+
+// SignInCode is a GitHub device sign-in code a session waits on.
+type SignInCode struct {
+	URI     string    `json:"uri"`
+	Code    string    `json:"code"`
+	Expires time.Time `json:"expires"`
+}
+
+type event struct {
+	kind string
+	data any
+}
+
+// plan is a reviewed operation waiting for the user's yes.
+type plan struct {
+	op   string
+	made time.Time
+	run  func(ctx context.Context, text string) ([]Line, error)
+}
+
+// planTTL is how long a review stays valid; the workspace may change.
+const planTTL = 10 * time.Minute
+
+const maxNotes, maxTeardowns = 200, 50
+
+// NewAPI returns the API; ctx bounds every operation it runs.
+func NewAPI(ctx context.Context, o Options) *API {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	a := &API{o: o, ctx: ctx, level: o.Level, chosen: o.LevelChosen,
+		subs: map[chan event]bool{}, plans: map[string]*plan{}}
+	if !config.ValidLevel(a.level) {
+		a.level = config.Beginner
+	}
+	return a
+}
+
+// Wait waits for running operations; each is a sandbox that cleans up
+// when the API's context ends.
+func (a *API) Wait() { a.runs.Wait() }
+
+func (a *API) publish(kind string, data any) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.publishLocked(kind, data)
+}
+
+func (a *API) publishLocked(kind string, data any) {
+	for ch := range a.subs {
+		select {
+		case ch <- event{kind, data}:
+		default: // a reader that fell behind reloads the state
+		}
+	}
+}
+
+// Note shows a line a session wrote to standard error.
+func (a *API) Note(line string) {
+	line = textsafe.Line(line, 300)
+	if line == "" {
+		return
+	}
+	a.mu.Lock()
+	a.notes = append(a.notes, line)
+	if len(a.notes) > maxNotes {
+		a.notes = a.notes[len(a.notes)-maxNotes:]
+	}
+	a.publishLocked("note", line)
+	a.mu.Unlock()
+}
+
+// ShowSignIn shows a sign-in code while a session waits for it; nil
+// takes it away.
+func (a *API) ShowSignIn(c *SignInCode) {
+	if c != nil {
+		c = &SignInCode{URI: textsafe.Line(c.URI, 200), Code: textsafe.Line(c.Code, 40), Expires: c.Expires}
+	}
+	a.mu.Lock()
+	a.signIn = c
+	a.publishLocked("signin", c)
+	a.mu.Unlock()
+}
+
+// Teardown records how a sandbox was taken apart.
+func (a *API) Teardown(t uiview.Teardown) {
+	t = t.Clean()
+	a.mu.Lock()
+	a.teardowns = append(a.teardowns, t)
+	if len(a.teardowns) > maxTeardowns {
+		a.teardowns = a.teardowns[len(a.teardowns)-maxTeardowns:]
+	}
+	if !t.Destroyed {
+		a.broken++
+	}
+	a.publishLocked("teardown", teardownJSON(t))
+	a.mu.Unlock()
+}
+
+// Line is one line of a review or a result, drawn by the page.
+type Line struct {
+	// Kind: strong, plain, second, ok, warn, danger, item (State says
+	// what happened to the file), commit (ID is a short id).
+	Kind  string `json:"kind"`
+	Text  string `json:"text"`
+	State string `json:"state,omitempty"`
+	ID    string `json:"id,omitempty"`
+}
+
+func say(kind, text string) Line { return Line{Kind: kind, Text: text} }
+
+// problemJSON is an app.Problem, or another error, in words.
+type problemJSON struct {
+	What    string `json:"what"`
+	Safe    string `json:"safe,omitempty"`
+	Next    string `json:"next,omitempty"`
+	Details string `json:"details,omitempty"`
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+// fail answers with err in plain words. A Problem is the user's to act
+// on (409); anything else is Gitbox's (500), and its text is cleaned.
+func fail(w http.ResponseWriter, err error) {
+	var p *app.Problem
+	if errors.As(err, &p) {
+		writeJSON(w, http.StatusConflict, map[string]any{"problem": problemJSON{
+			What: textsafe.Line(p.What, 400), Safe: textsafe.Line(p.Safe, 400),
+			Next: textsafe.Line(p.Next, 400), Details: textsafe.Text(p.Details, 2000, ""),
+		}})
+		return
+	}
+	writeJSON(w, http.StatusInternalServerError, map[string]any{"problem": problemJSON{
+		What:    "Gitbox could not do that.",
+		Details: textsafe.Text(err.Error(), 2000, ""),
+	}})
+}
+
+func refuse(w http.ResponseWriter, code int, what, next string) {
+	writeJSON(w, code, map[string]any{"problem": problemJSON{What: what, Next: next}})
+}
+
+// ServeHTTP routes /api/. Reads are GET; anything that changes state or
+// starts a sandbox is POST, which the Server lets through only with the
+// page's own Origin and CSRF header.
+func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/")
+	type route struct {
+		method string
+		h      func(http.ResponseWriter, *http.Request)
+		app    bool // needs a workspace: refused behind the preflight gate
+	}
+	routes := map[string]route{
+		"state":            {"GET", a.state, false},
+		"events":           {"GET", a.events, false},
+		"level":            {"POST", a.setLevel, false},
+		"status":           {"GET", a.status, true},
+		"diff":             {"GET", a.diff, true},
+		"history":          {"GET", a.history, true},
+		"branches":         {"GET", a.branches, true},
+		"activity":         {"GET", a.activity, false},
+		"plan":             {"POST", a.plan, true},
+		"run":              {"POST", a.run, true},
+		"recovery":         {"GET", a.recovery, false},
+		"recovery/details": {"GET", a.recoveryDetails, false},
+		"recovery/restore": {"POST", a.recoveryRestore, false},
+		"recovery/discard": {"POST", a.recoveryDiscard, false},
+		"diagnose":         {"POST", a.diagnose, false},
+		"end":              {"POST", a.end, false},
+	}
+	rt, ok := routes[path]
+	if !ok {
+		refuse(w, http.StatusNotFound, "Gitbox has nothing at that address.", "")
+		return
+	}
+	if r.Method != rt.method && !(rt.method == "GET" && r.Method == http.MethodHead) {
+		w.Header().Set("Allow", rt.method)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if rt.app && a.o.App == nil {
+		refuse(w, http.StatusConflict, "No sandbox can start on this computer as it is set up now.", "The preflight check says why and how to fix it.")
+		return
+	}
+	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	}
+	rt.h(w, r)
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		refuse(w, http.StatusUnsupportedMediaType, "The page sent something Gitbox does not read.", "")
+		return false
+	}
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		refuse(w, http.StatusBadRequest, "The page sent something Gitbox does not read.", "")
+		return false
+	}
+	return true
+}
+
+// opLabel is how a button names an operation at each level (spec §4):
+// a beginner's words, Git's word, and for experts the Git command.
+type opLabel struct {
+	Label   string `json:"label"`
+	Command string `json:"command,omitempty"`
+	Explain string `json:"explain,omitempty"`
+	Warns   bool   `json:"warns,omitempty"`
+}
+
+var gitLabels = map[string]string{
+	"save": "Commit", "upload": "Push", "get": "Pull", "discard": "Discard changes", "branches": "Branches",
+}
+
+var plainLabels = map[string]string{
+	"save": "Save checkpoint", "upload": "Upload", "get": "Get latest", "discard": "Undo changes", "branches": "Work areas",
+}
+
+func (a *API) labels(level string, explain bool) map[string]opLabel {
+	out := map[string]opLabel{}
+	for id, plain := range plainLabels {
+		o, _ := app.Lookup(id)
+		l := opLabel{Label: plain, Explain: app.Explain(id, explain), Warns: o.Warns}
+		if level != config.Beginner {
+			l.Label = gitLabels[id]
+		}
+		if o.CommandShownAt(level) {
+			l.Command = o.Command
+		}
+		out[id] = l
+	}
+	return out
+}
+
+type contractJSON struct {
+	Backend string    `json:"backend"`
+	Profile string    `json:"profile"`
+	Checked time.Time `json:"checked"`
+	Rows    []struct {
+		What     string `json:"what"`
+		Enforced bool   `json:"enforced"`
+	} `json:"rows"`
+	Limits []string `json:"limits"`
+}
+
+func contractOut(c *uiview.Contract) *contractJSON {
+	if c == nil {
+		return nil
+	}
+	out := &contractJSON{Backend: textsafe.Line(c.Backend, 40), Profile: textsafe.Line(c.Profile, 40), Checked: c.Checked, Limits: []string{}}
+	for _, r := range c.Rows {
+		out.Rows = append(out.Rows, struct {
+			What     string `json:"what"`
+			Enforced bool   `json:"enforced"`
+		}{textsafe.Line(r.What, 200), r.Enforced})
+	}
+	for _, l := range c.Limits {
+		out.Limits = append(out.Limits, textsafe.Line(l, 200))
+	}
+	return out
+}
+
+type teardownOut struct {
+	What      string    `json:"what"`
+	Ended     time.Time `json:"ended"`
+	Destroyed bool      `json:"destroyed"`
+	Steps     []struct {
+		Name  string `json:"name"`
+		State string `json:"state"`
+		Err   string `json:"err,omitempty"`
+		Tries int    `json:"tries,omitempty"`
+	} `json:"steps"`
+}
+
+func teardownJSON(t uiview.Teardown) teardownOut {
+	out := teardownOut{What: t.What, Ended: t.Ended, Destroyed: t.Destroyed}
+	for _, s := range t.Steps {
+		out.Steps = append(out.Steps, struct {
+			Name  string `json:"name"`
+			State string `json:"state"`
+			Err   string `json:"err,omitempty"`
+			Tries int    `json:"tries,omitempty"`
+		}{s.Name, s.State, s.Err, s.Tries})
+	}
+	return out
+}
+
+type levelJSON struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Summary string `json:"summary"`
+}
+
+func (a *API) state(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	level, chosen := a.level, a.chosen
+	notes := append([]string{}, a.notes...)
+	tds := make([]teardownOut, 0, len(a.teardowns))
+	for _, t := range a.teardowns {
+		tds = append(tds, teardownJSON(t))
+	}
+	broken, signIn, busy, ending := a.broken, a.signIn, a.busy, a.ending
+	a.mu.Unlock()
+	blocked := []string{}
+	for _, b := range a.o.Blocked {
+		blocked = append(blocked, textsafe.Line(b, 400))
+	}
+	var levels []levelJSON
+	for _, l := range config.Levels {
+		levels = append(levels, levelJSON{l, strings.ToUpper(l[:1]) + l[1:], app.LevelSummary[l]})
+	}
+	name := a.o.Repo
+	if name == "" {
+		name = "default"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"repo":        textsafe.Line(name, 200),
+		"version":     textsafe.Line(a.o.Version, 80),
+		"level":       level,
+		"levelChosen": chosen,
+		"levels":      levels,
+		"explain":     a.o.Explain,
+		"sandbox":     textsafe.Line(a.o.Sandbox, 200),
+		"blocked":     blocked,
+		"contract":    contractOut(a.o.Contract),
+		"teardowns":   tds,
+		"broken":      broken,
+		"notes":       notes,
+		"signIn":      signIn,
+		"busy":        busy,
+		"ending":      ending,
+		"labels":      a.labels(level, a.o.Explain),
+		"canDiagnose": a.o.Diagnose != nil,
+	})
+}
+
+func (a *API) setLevel(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Level string `json:"level"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if !config.ValidLevel(in.Level) {
+		refuse(w, http.StatusBadRequest, "That is not an experience level.", "Choose beginner, advanced or expert.")
+		return
+	}
+	var saveErr error
+	if a.o.SaveLevel != nil {
+		saveErr = a.o.SaveLevel(in.Level)
+	}
+	a.mu.Lock()
+	a.level, a.chosen = in.Level, true
+	a.publishLocked("level", in.Level)
+	a.mu.Unlock()
+	out := map[string]any{"level": in.Level}
+	if saveErr != nil {
+		// The choice holds for this interface; it is only not kept.
+		out["note"] = "The level is in use here, but could not be saved for next time: " + textsafe.Line(saveErr.Error(), 300)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// The events stream (Server-Sent Events): sign-in codes, teardowns,
+// notes, the level, what is running, and the end.
+func (a *API) events(w http.ResponseWriter, r *http.Request) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	ch := make(chan event, 64)
+	a.mu.Lock()
+	a.subs[ch] = true
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		delete(a.subs, ch)
+		a.mu.Unlock()
+	}()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprint(w, ": gitbox\n\n")
+	fl.Flush()
+	tick := time.NewTicker(20 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-a.ctx.Done():
+			return
+		case <-tick.C:
+			fmt.Fprint(w, ": still here\n\n")
+		case e := <-ch:
+			b, err := json.Marshal(e.data)
+			if err != nil {
+				continue
+			}
+			// JSON has no raw newlines, so one data line carries it.
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.kind, b)
+		}
+		fl.Flush()
+	}
+}
+
+// fileJSON is a changed file, in words.
+type fileJSON struct {
+	Path  string `json:"path"`
+	Orig  string `json:"orig,omitempty"`
+	Code  string `json:"code"` // M, A, D, R, ?, U: one character for the list
+	State string `json:"state"`
+}
+
+func fileCode(f gitop.File) string {
+	switch f.Kind {
+	case gitop.KindUntracked:
+		return "?"
+	case gitop.KindConflict:
+		return "U"
+	case gitop.KindRenamed:
+		return "R"
+	}
+	c := f.Worktree
+	if c == "." || c == "" {
+		c = f.Index
+	}
+	if len(c) != 1 {
+		return "M"
+	}
+	return c
+}
+
+func (a *API) status(w http.ResponseWriter, r *http.Request) {
+	s, err := a.o.App.Status(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	files := make([]fileJSON, 0, len(s.Files))
+	for _, f := range s.Files {
+		files = append(files, fileJSON{Path: textsafe.Line(f.Path, 0), Orig: textsafe.Line(f.Orig, 0), Code: fileCode(f), State: app.FileState(f)})
+	}
+	middle := ""
+	for _, x := range []struct{ v, w string }{
+		{s.Merging, "combining another branch"}, {s.Reverting, "undoing a checkpoint"},
+		{s.Copying, "copying a checkpoint"}, {s.Rearranging, "rearranging " + s.Rearranging},
+	} {
+		if x.v != "" {
+			middle = "Stopped part-way through " + x.w + "; the terminal interface or 'gitbox git' can finish or stop it."
+			break
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"branch": textsafe.Line(s.Branch, 200), "head": s.Head, "upstream": textsafe.Line(s.Upstream, 200),
+		"ahead": s.Ahead, "behind": s.Behind, "sync": app.AheadBehind(s.Ahead, s.Behind),
+		"files": files, "middle": middle,
+	})
+}
+
+// diffLine is one line of a patch, classified for the page.
+type diffLine struct {
+	Kind string `json:"kind"` // file, hunk, add, del, ctx, meta
+	Text string `json:"text"`
+	Old  int    `json:"old,omitempty"`
+	New  int    `json:"new,omitempty"`
+}
+
+// maxDiffLines bounds what one answer carries; the rest is counted.
+const maxDiffLines = 5000
+
+func splitPatch(patch string) (out []diffLine, more int) {
+	var oldN, newN int
+	for _, l := range strings.Split(strings.TrimSuffix(patch, "\n"), "\n") {
+		if len(out) >= maxDiffLines {
+			more++
+			continue
+		}
+		d := diffLine{Text: textsafe.Line(l, 2000)}
+		switch {
+		case strings.HasPrefix(l, "diff --git"), strings.HasPrefix(l, "+++ "), strings.HasPrefix(l, "--- "):
+			d.Kind = "file"
+		case strings.HasPrefix(l, "@@"):
+			d.Kind = "hunk"
+			fmt.Sscanf(l, "@@ -%d", &oldN)
+			if i := strings.Index(l, " +"); i >= 0 {
+				fmt.Sscanf(l[i:], " +%d", &newN)
+			}
+		case strings.HasPrefix(l, "+"):
+			d.Kind, d.New = "add", newN
+			newN++
+		case strings.HasPrefix(l, "-"):
+			d.Kind, d.Old = "del", oldN
+			oldN++
+		case strings.HasPrefix(l, " "):
+			d.Kind, d.Old, d.New = "ctx", oldN, newN
+			oldN++
+			newN++
+		default:
+			d.Kind = "meta"
+		}
+		out = append(out, d)
+	}
+	return out, more
+}
+
+func (a *API) diff(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var paths []string
+	if p := q.Get("path"); p != "" {
+		paths = []string{p}
+	}
+	d, err := a.o.App.Changes(r.Context(), q.Get("staged") == "1", paths)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	lines, more := splitPatch(d.Patch)
+	if d.Patch == "" {
+		lines = []diffLine{}
+	}
+	type fileOut struct {
+		Path    string `json:"path"`
+		Added   int    `json:"added"`
+		Deleted int    `json:"deleted"`
+		Binary  bool   `json:"binary"`
+	}
+	files := []fileOut{}
+	for _, f := range d.Files {
+		files = append(files, fileOut{textsafe.Line(f.Path, 0), f.Added, f.Deleted, f.Binary})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"files": files, "lines": lines, "more": more, "truncated": d.Truncated})
+}
+
+type commitJSON struct {
+	ID      string `json:"id"`
+	Short   string `json:"short"`
+	Subject string `json:"subject"`
+	Author  string `json:"author"`
+	When    int64  `json:"when"`
+}
+
+func commitOut(c gitop.Commit) commitJSON {
+	return commitJSON{c.ID, short(c.ID), textsafe.Line(c.Subject, 300), textsafe.Line(c.Author, 100), c.When}
+}
+
+func short(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+func intParam(r *http.Request, name string, def, max int) int {
+	n, err := strconv.Atoi(r.URL.Query().Get(name))
+	if err != nil || n < 1 {
+		return def
+	}
+	return min(n, max)
+}
+
+func (a *API) history(w http.ResponseWriter, r *http.Request) {
+	l, err := a.o.App.History(r.Context(), "", intParam(r, "limit", 50, 500))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	cs := []commitJSON{}
+	for _, c := range l.Commits {
+		cs = append(cs, commitOut(c))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"commits": cs, "more": l.More})
+}
+
+func (a *API) branches(w http.ResponseWriter, r *http.Request) {
+	b, err := a.o.App.Branches(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	type branchJSON struct {
+		Name    string `json:"name"`
+		Remote  bool   `json:"remote"`
+		Current bool   `json:"current"`
+		Ahead   int    `json:"ahead"`
+		Behind  int    `json:"behind"`
+		Gone    bool   `json:"gone"`
+		Head    string `json:"head"`
+	}
+	out := []branchJSON{}
+	for _, x := range b.Branches {
+		out = append(out, branchJSON{textsafe.Line(x.Name, 0), x.Remote, x.Current, x.Ahead, x.Behind, x.Gone, short(x.Head)})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Current != out[j].Current {
+			return out[i].Current
+		}
+		return !out[i].Remote && out[j].Remote
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"branches": out, "default": textsafe.Line(b.Default, 200)})
+}
+
+func (a *API) activity(w http.ResponseWriter, r *http.Request) {
+	if a.o.Activity == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"entries": []any{}, "unreadable": 0})
+		return
+	}
+	es, bad, err := a.o.Activity(intParam(r, "limit", 100, 1000))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	type entryJSON struct {
+		Time       time.Time `json:"time"`
+		Op         string    `json:"op"`
+		Summary    string    `json:"summary"`
+		Branch     string    `json:"branch,omitempty"`
+		Files      []string  `json:"files"`
+		MoreFiles  int       `json:"moreFiles,omitempty"`
+		Where      string    `json:"where"`
+		Remote     bool      `json:"remote"`
+		Reversible string    `json:"reversible"`
+		Undo       string    `json:"undo,omitempty"`
+		Stopped    bool      `json:"stopped,omitempty"`
+	}
+	out := []entryJSON{}
+	for _, e := range es {
+		files := []string{}
+		for _, f := range e.Files {
+			files = append(files, textsafe.Line(f, 300))
+		}
+		out = append(out, entryJSON{e.Time, e.Op, textsafe.Line(e.Summary, 400), textsafe.Line(e.Branch, 200), files, e.MoreFiles,
+			e.Where, e.Where == activity.GitHub, e.Reversible, textsafe.Line(e.Undo, 400), e.Stopped})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": out, "unreadable": bad})
+}
+
+// begin claims the one operation slot; false means it answered busy.
+func (a *API) begin(w http.ResponseWriter, what string) bool {
+	if !a.op.TryLock() {
+		a.mu.Lock()
+		busy := a.busy
+		a.mu.Unlock()
+		refuse(w, http.StatusConflict, "Another operation is still running: "+busy+".", "Wait for it to finish, then try again.")
+		return false
+	}
+	a.mu.Lock()
+	if a.ending {
+		a.mu.Unlock()
+		a.op.Unlock()
+		refuse(w, http.StatusConflict, "The interface is stopping.", "")
+		return false
+	}
+	a.busy = what
+	a.runs.Add(1)
+	a.publishLocked("busy", what)
+	a.mu.Unlock()
+	return true
+}
+
+func (a *API) finish() {
+	a.mu.Lock()
+	a.busy = ""
+	a.publishLocked("busy", "")
+	a.mu.Unlock()
+	a.runs.Done()
+	a.op.Unlock()
+}
+
+// opContext is the API's: a sandbox is not torn down half-way because
+// the tab that asked was reloaded.
+func (a *API) opContext() context.Context { return a.ctx }
+
+var opTitles = map[string]string{
+	"save": "Save a checkpoint", "upload": "Upload to GitHub", "get": "Get the latest from GitHub",
+	"discard": "Undo changes since the last checkpoint",
+}
+
+// planBusy says what is running while a review is read.
+var planBusy = map[string]string{
+	"save": "reading what the checkpoint would save", "upload": "reading what would be uploaded",
+	"get": "getting ready to get the latest", "discard": "reading what would be undone",
+}
+
+// review is what the page shows before the user says yes.
+type review struct {
+	ID      string `json:"id"`
+	Op      string `json:"op"`
+	Title   string `json:"title"`
+	Explain string `json:"explain,omitempty"`
+	Lines   []Line `json:"lines"`
+	// Input asks for a message (a checkpoint's), with a suggestion.
+	Input   *string `json:"input,omitempty"`
+	Yes     string  `json:"yes"`
+	Danger  bool    `json:"danger,omitempty"`
+	Network bool    `json:"network,omitempty"` // may ask the user to sign in to GitHub
+	Command string  `json:"command,omitempty"`
+}
+
+func (a *API) plan(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Op    string   `json:"op"`
+		Paths []string `json:"paths"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if _, ok := opTitles[in.Op]; !ok {
+		refuse(w, http.StatusBadRequest, "Gitbox has no such operation here.", "")
+		return
+	}
+	if len(in.Paths) > 10000 {
+		refuse(w, http.StatusBadRequest, "Too many files were chosen at once.", "Choose fewer, or none to take every changed file.")
+		return
+	}
+	if !a.begin(w, planBusy[in.Op]) {
+		return
+	}
+	defer a.finish()
+	ctx := a.opContext()
+	a.mu.Lock()
+	level, explain := a.level, a.o.Explain
+	a.mu.Unlock()
+	lab := a.labels(level, explain)[in.Op]
+	rv := review{Op: in.Op, Title: opTitles[in.Op], Explain: lab.Explain, Command: lab.Command}
+	var run func(ctx context.Context, text string) ([]Line, error)
+	switch in.Op {
+	case "save":
+		p, err := a.o.App.PlanCheckpoint(ctx, in.Paths)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		rv.Lines, rv.Yes = saveReview(p), lab.Label
+		sug := textsafe.Line(p.Suggestion, 500)
+		rv.Input = &sug
+		run = func(ctx context.Context, text string) ([]Line, error) {
+			saved, err := a.o.App.Checkpoint(ctx, p, text)
+			if err != nil {
+				return nil, err
+			}
+			return []Line{say("ok", "Saved checkpoint "+short(saved.ID)+"."),
+				say("plain", "It is on this computer only until you upload it.")}, nil
+		}
+	case "upload":
+		p, err := a.o.App.PlanUpload(ctx, false)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if len(p.Commits) == 0 && !p.New {
+			refuse(w, http.StatusConflict, p.Branch+" has no checkpoints that GitHub does not have, as last checked.", "Save a checkpoint first.")
+			return
+		}
+		rv.Lines, rv.Network = uploadReview(p), true
+		rv.Yes = fmt.Sprintf("%s %s", lab.Label, plural(len(p.Commits), "checkpoint"))
+		run = func(ctx context.Context, _ string) ([]Line, error) {
+			mv, err := a.o.App.Upload(ctx, p)
+			if err != nil {
+				return nil, err
+			}
+			return []Line{say("ok", "Uploaded "+textsafe.Line(mv.Branch, 200)+"; GitHub now has it at "+short(mv.New)+".")}, nil
+		}
+	case "get":
+		rv.Lines = []Line{
+			say("strong", "Gets new checkpoints from GitHub onto the current branch."),
+			say("second", "It only moves forward: when both sides have new work, or files have unsaved changes it would touch, it stops and changes nothing. A recovery snapshot of how things are now is kept first."),
+		}
+		rv.Yes, rv.Network = lab.Label, true
+		run = func(ctx context.Context, _ string) ([]Line, error) {
+			mv, l, err := a.o.App.GetLatestNow(ctx)
+			if err != nil {
+				return nil, err
+			}
+			branch := textsafe.Line(mv.Branch, 200)
+			if mv.Old == mv.New {
+				return []Line{say("ok", branch+" is up to date with GitHub.")}, nil
+			}
+			if l == nil {
+				l = &gitop.Log{}
+			}
+			out := []Line{say("ok", fmt.Sprintf("Got %s on %s:", plural(len(l.Commits), "new checkpoint"), branch))}
+			for _, c := range l.Commits {
+				out = append(out, commitLine(c))
+			}
+			if l.More {
+				out = append(out, say("second", "And older ones."))
+			}
+			return append(out, say("second", "A recovery snapshot of how things were before is kept.")), nil
+		}
+	case "discard":
+		p, err := a.o.App.PlanDiscard(ctx, in.Paths)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		rv.Lines, rv.Yes, rv.Danger = discardReview(p), lab.Label, true
+		run = func(ctx context.Context, _ string) ([]Line, error) {
+			if _, err := a.o.App.Discard(ctx, p); err != nil {
+				return nil, err
+			}
+			return []Line{say("ok", fmt.Sprintf("Undid the changes to %s.", plural(len(p.Files), "file"))),
+				say("second", "A recovery snapshot of them is kept; the recovery strip can bring them back.")}, nil
+		}
+	}
+	rv.ID = secret(16)
+	a.mu.Lock()
+	now := a.o.Now()
+	for id, p := range a.plans {
+		if now.Sub(p.made) > planTTL {
+			delete(a.plans, id)
+		}
+	}
+	a.plans[rv.ID] = &plan{op: in.Op, made: now, run: run}
+	a.mu.Unlock()
+	writeJSON(w, http.StatusOK, rv)
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+func commitLine(c gitop.Commit) Line {
+	return Line{Kind: "commit", ID: short(c.ID), Text: textsafe.Line(c.Subject, 300)}
+}
+
+func fileName(f gitop.File) string {
+	if f.Orig != "" {
+		return textsafe.Line(f.Orig, 0) + " → " + textsafe.Line(f.Path, 0)
+	}
+	return textsafe.Line(f.Path, 0)
+}
+
+func saveReview(p *app.CheckpointPlan) []Line {
+	where := "not on a branch"
+	if p.Branch != "" {
+		where = "on branch " + textsafe.Line(p.Branch, 200)
+	}
+	r := []Line{say("strong", fmt.Sprintf("It will save %s, %s:", plural(len(p.Files), "file"), where))}
+	for _, f := range p.Files {
+		r = append(r, Line{Kind: "item", State: app.FileState(f), Text: fileName(f)})
+	}
+	if p.Diff != nil && len(p.Diff.Files) > 0 {
+		added, deleted := 0, 0
+		for _, d := range p.Diff.Files {
+			added += d.Added
+			deleted += d.Deleted
+		}
+		r = append(r, say("second", fmt.Sprintf("Changes to files Git already tracks: +%d −%d lines.", added, deleted)))
+	}
+	if len(p.New) > 0 {
+		r = append(r, say("second", fmt.Sprintf("%s Git does not track yet will be added.", plural(len(p.New), "new file"))))
+	}
+	return r
+}
+
+func uploadReview(p *app.SyncPlan) []Line {
+	n := plural(len(p.Commits), "checkpoint")
+	branch := textsafe.Line(p.Branch, 200)
+	var r []Line
+	if p.New {
+		r = append(r, say("strong", branch+" is not on GitHub yet; uploading creates it with "+n+":"))
+	} else {
+		r = append(r, say("strong", "Uploading sends "+n+" on "+branch+" to GitHub:"))
+	}
+	for _, c := range p.Commits {
+		r = append(r, commitLine(c))
+	}
+	if p.More {
+		r = append(r, say("second", "And older ones."))
+	}
+	if p.Unsaved > 0 {
+		r = append(r, say("second", plural(p.Unsaved, "changed file")+" not in a checkpoint will stay on this computer."))
+	}
+	r = append(r, say("second", "It is never forced: if GitHub has work this computer does not, nothing is uploaded."))
+	return r
+}
+
+func discardReview(p *app.DiscardPlan) []Line {
+	r := []Line{say("warn", fmt.Sprintf("This undoes every change to %s since the last checkpoint:", plural(len(p.Files), "file")))}
+	for _, f := range p.Files {
+		r = append(r, Line{Kind: "item", State: app.FileState(f), Text: fileName(f)})
+	}
+	if p.Untouched > 0 {
+		r = append(r, say("second", plural(p.Untouched, "new file")+" Git does not track are left alone, because they were not chosen."))
+	}
+	r = append(r, say("second", "A recovery snapshot of the files as they are now is kept first."))
+	return r
+}
+
+func (a *API) run(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID   string `json:"id"`
+		Text string `json:"text"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	p := a.plans[in.ID]
+	if p != nil && p.op == "save" && strings.TrimSpace(in.Text) == "" {
+		a.mu.Unlock()
+		// The review stays: only the message is missing.
+		refuse(w, http.StatusBadRequest, "A checkpoint needs a message.", "Say in a few words what changed.")
+		return
+	}
+	delete(a.plans, in.ID) // a review is used once
+	a.mu.Unlock()
+	if p == nil || a.o.Now().Sub(p.made) > planTTL {
+		refuse(w, http.StatusConflict, "That review is no longer current.", "Look at it again; the workspace may have changed.")
+		return
+	}
+	if !a.begin(w, strings.ToLower(opTitles[p.op][:1])+opTitles[p.op][1:]) {
+		return
+	}
+	defer a.finish()
+	lines, err := p.run(a.opContext(), in.Text)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
+}
+
+// The recovery strip and its actions (view C), through the same
+// functions as 'gitbox recover'.
+type snapshotJSON struct {
+	ID      string    `json:"id"`
+	When    time.Time `json:"when"`
+	Why     string    `json:"why"`
+	Summary string    `json:"summary"`
+	Usable  bool      `json:"usable"`
+	Problem string    `json:"problem,omitempty"`
+}
+
+func (a *API) recovery(w http.ResponseWriter, r *http.Request) {
+	if a.o.Recovery == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"snapshots": []any{}, "interrupted": []any{}, "outstanding": 0})
+		return
+	}
+	st, err := a.o.Recovery.State()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	snaps := []snapshotJSON{}
+	for _, s := range st.Snapshots {
+		snaps = append(snaps, snapshotJSON{textsafe.Line(s.ID, 80), s.When, textsafe.Line(s.Why, 200), textsafe.Line(s.Summary, 400), s.Usable, textsafe.Line(s.Problem, 400)})
+	}
+	inter := []string{}
+	for _, l := range st.Interrupted {
+		inter = append(inter, textsafe.Line(l, 400))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"snapshots": snaps, "interrupted": inter, "outstanding": st.Outstanding()})
+}
+
+func (a *API) recoveryDetails(w http.ResponseWriter, r *http.Request) {
+	if a.o.Recovery == nil {
+		refuse(w, http.StatusNotFound, "This build has no such part.", "")
+		return
+	}
+	lines, err := a.o.Recovery.Details(r.URL.Query().Get("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	out := []string{}
+	for _, l := range lines {
+		out = append(out, textsafe.Line(l, 400))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lines": out})
+}
+
+func (a *API) recoveryRestore(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if !decode(w, r, &in) || a.o.Recovery == nil {
+		if a.o.Recovery == nil {
+			refuse(w, http.StatusNotFound, "This build has no such part.", "")
+		}
+		return
+	}
+	if !a.begin(w, "restoring a recovery snapshot") {
+		return
+	}
+	defer a.finish()
+	dest, err := a.o.Recovery.Restore(in.ID)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lines": []Line{
+		say("ok", "Restored the snapshot into a new folder:"),
+		{Kind: "path", Text: textsafe.Line(dest, 0)},
+		say("second", "The workspace was not touched. Copy what you need from the folder."),
+	}})
+}
+
+func (a *API) recoveryDiscard(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID    string `json:"id"`
+		Typed string `json:"typed"`
+	}
+	if !decode(w, r, &in) || a.o.Recovery == nil {
+		if a.o.Recovery == nil {
+			refuse(w, http.StatusNotFound, "This build has no such part.", "")
+		}
+		return
+	}
+	// The same confirmation as the terminal: the snapshot's id, typed.
+	if in.ID == "" || strings.TrimSpace(in.Typed) != in.ID {
+		refuse(w, http.StatusBadRequest, "The snapshot was kept: the id typed does not match.", "Type the snapshot's id exactly to discard it.")
+		return
+	}
+	if !a.begin(w, "discarding a recovery snapshot") {
+		return
+	}
+	defer a.finish()
+	if err := a.o.Recovery.Discard(in.ID); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lines": []Line{say("ok", "Discarded snapshot "+textsafe.Line(in.ID, 80)+". It cannot be brought back.")}})
+}
+
+func (a *API) diagnose(w http.ResponseWriter, r *http.Request) {
+	if a.o.Diagnose == nil {
+		refuse(w, http.StatusNotFound, "This build has no such part.", "")
+		return
+	}
+	if !a.begin(w, "checking this computer again") {
+		return
+	}
+	defer a.finish()
+	lines, err := a.o.Diagnose()
+	out := []string{}
+	for _, l := range lines {
+		out = append(out, textsafe.Line(l, 400))
+	}
+	res := map[string]any{"lines": out, "at": a.o.Now()}
+	if err != nil {
+		res["problem"] = textsafe.Line(err.Error(), 400)
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// end stops the interface (view F). With confirm false it only says
+// what is left on this computer and what ending does.
+func (a *API) end(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Confirm bool `json:"confirm"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if !in.Confirm {
+		var lines []Line
+		if a.o.App != nil {
+			if !a.begin(w, "reading what is not saved") {
+				return
+			}
+			s, err := a.o.App.Status(a.opContext())
+			a.finish()
+			switch {
+			case err != nil:
+				lines = append(lines, say("warn", "Gitbox could not read what is unsaved: "+textsafe.Line(err.Error(), 300)))
+			default:
+				if len(s.Files) > 0 {
+					lines = append(lines, say("strong", plural(len(s.Files), "file")+" have changes not in a checkpoint:"))
+					for i, f := range s.Files {
+						if i == 20 {
+							lines = append(lines, say("second", fmt.Sprintf("And %d more.", len(s.Files)-20)))
+							break
+						}
+						lines = append(lines, Line{Kind: "item", State: app.FileState(f), Text: fileName(f)})
+					}
+				}
+				if s.Ahead > 0 {
+					lines = append(lines, say("strong", plural(s.Ahead, "checkpoint")+" on "+textsafe.Line(s.Branch, 200)+" are not uploaded."))
+				}
+				if len(lines) > 0 {
+					lines = append(lines, say("second", "They stay in the workspace on this computer; ending the interface does not touch them. Each operation's sandbox is already gone."))
+				}
+			}
+		}
+		if len(lines) == 0 {
+			lines = append(lines, say("ok", "Nothing is unsaved."))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
+		return
+	}
+	a.mu.Lock()
+	if a.ending {
+		a.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"ending": true})
+		return
+	}
+	busy := a.busy
+	a.ending = true
+	a.publishLocked("ending", true)
+	a.mu.Unlock()
+	steps := []map[string]string{}
+	if busy != "" {
+		steps = append(steps, map[string]string{"name": "Stop what is running (" + busy + ") and take its sandbox apart", "state": "PENDING"})
+	}
+	steps = append(steps,
+		map[string]string{"name": "Stop answering on this address", "state": "PENDING"},
+		map[string]string{"name": "Remove the sign-in file and the interface's private directory", "state": "PENDING"},
+	)
+	writeJSON(w, http.StatusOK, map[string]any{"ending": true, "steps": steps})
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	if a.o.End != nil {
+		go a.o.End()
+	}
+}
