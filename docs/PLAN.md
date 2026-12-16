@@ -182,7 +182,7 @@ The design brief is Nishant's `docs/ui/DESIGN.md`. Every UI task follows it and 
 | 15.1 | Bubbletea app skeleton (screens, lists, prompts, resize), started by `gitbox ui`; dependencies recorded in D-065 | done (screens are filled in by 15.2–15.5) |
 | 15.2 | Preflight and device-auth gates; workbench: file changes and diff viewer | done (preflight gate and diff viewer; the sign-in gate moves to 15.3, where upload and get latest first need it) |
 | 15.3 | Checkpoint, upload, get latest, branches, activity; the device sign-in gate | done (deleting a branch comes with the confirmations in 15.4) |
-| 15.4 | Recovery notices and actions; destructive-operation confirmations | todo |
+| 15.4 | Recovery notices and actions; destructive-operation confirmations | done (look, restore into a new folder, discard; discard changes and delete a branch. Comparing a snapshot, uploading it to a recovery branch, and reset, replace and rearrange stay on the command line, where each already asks) |
 | 15.5 | Inspector, session teardown ledger, diagnostics (expert) | todo |
 | 15.6 | UI rules verification: pty captures at 80×24/120×40/200×60, bans audit, token grep, extreme content | todo |
 
