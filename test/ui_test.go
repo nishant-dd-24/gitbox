@@ -3,6 +3,7 @@
 package test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -166,5 +167,80 @@ func waitForMore(t *testing.T, h *hostTerminal, s string, n int) {
 			t.Fatalf("terminal never showed %q again:\n%q", s, h.out.String())
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestUIAtThreeSizes starts the real binary at 80×24, 120×40 and 200×60,
+// and once grows the terminal while it runs (PLAN 15.6).
+func TestUIAtThreeSizes(t *testing.T) {
+	e := setup(t)
+	base := t.TempDir()
+	os.Chmod(base, 0o700)
+	cfg := filepath.Join(base, "c.json")
+	if err := os.WriteFile(cfg, []byte(`{"workspace_root":"`+base+`/workspaces","profile":"standard","ui":{"experience":"advanced"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(base, "workspaces", "default")
+	os.MkdirAll(ws, 0o700)
+	long := "services/payments-reconciliation/internal/adapters/razorpay/settlement_batches/2027/q1"
+	os.MkdirAll(filepath.Join(ws, long), 0o700)
+	gen := filepath.Join(ws, long, "batch_007_report_generator.go")
+	os.WriteFile(gen, []byte("package q1\n"), 0o600)
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"}, {"config", "user.name", "t"}, {"config", "user.email", "t@example.com"},
+		{"add", "."}, {"commit", "-q", "-m", "first"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", ws}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	os.WriteFile(gen, []byte("package q1\n\n// changed\n"), 0o600)
+
+	for _, sz := range []pty.Size{{Rows: 24, Cols: 80}, {Rows: 40, Cols: 120}, {Rows: 60, Cols: 200}} {
+		t.Run(fmt.Sprintf("%dx%d", sz.Cols, sz.Rows), func(t *testing.T) {
+			h := newHostTerminal(t)
+			pty.SetSize(h.slave.Fd(), sz)
+			c := exec.Command(e.self, "ui", "default", "--config", cfg)
+			c.Dir = t.TempDir()
+			c.Env = append(os.Environ(), "TERM=xterm-256color")
+			c.Stdin, c.Stdout, c.Stderr = h.slave, h.slave, h.slave
+			c.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+			if err := c.Start(); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- c.Wait() }()
+			t.Cleanup(func() {
+				if c.ProcessState == nil {
+					c.Process.Kill()
+					<-done
+				}
+			})
+			h.waitFor(t, "level advanced")
+			// The long path keeps its file name at every width.
+			h.waitFor(t, "batch_007_report_generator.go")
+			h.master.Write([]byte("3"))
+			h.waitFor(t, "Each Git operation runs in its own sandbox")
+			if sz.Cols == 80 {
+				// Grown while it runs, it draws for the new size: help's
+				// longest line no longer wraps.
+				pty.SetSize(h.slave.Fd(), pty.Size{Rows: 60, Cols: 200})
+				h.master.Write([]byte("?"))
+				h.waitFor(t, "d to delete (or page up in changes)")
+				h.master.Write([]byte("\x1b"))
+				// A lone escape is told from the start of a key's
+				// sequence by the pause after it.
+				time.Sleep(300 * time.Millisecond)
+			}
+			h.master.Write([]byte("q"))
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("gitbox ui: %v\n%q", err, h.out.String())
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatalf("gitbox ui did not quit:\n%q", h.out.String())
+			}
+		})
 	}
 }
