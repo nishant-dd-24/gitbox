@@ -360,6 +360,12 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	meta.FilterHash, meta.Debugging = filterHash, p.AllowDebugging
 	meta.Mode = runtimedir.ModeIsolated
+	switch {
+	case p.Courier != nil:
+		meta.Mode, meta.SignIn = runtimedir.ModeTrusted, "session"
+	case p.Transfer != nil:
+		meta.Mode, meta.SignIn = runtimedir.ModeTrusted, "every-operation"
+	}
 	meta.InstallScripts = installScriptsState(p.InstallScripts)
 	if tok != nil {
 		meta.Credential = &runtimedir.Credential{Kind: string(tok.Kind), Expires: tok.Expires.UTC()}

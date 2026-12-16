@@ -399,6 +399,18 @@ func TestTrustedCourier(t *testing.T) {
 	if r.Moved.New != ours {
 		t.Fatalf("upload: %+v", r.Moved)
 	}
+	// The courier's session says it is Trusted Mode's, signed in for the
+	// session (D-071, 18.4).
+	live, _ := runtimedir.List(p.RuntimeBase)
+	trustedSeen := false
+	for _, id := range live {
+		if m, err := runtimedir.ReadMeta(p.RuntimeBase, id); err == nil && m.Workspace == "octo/courier" {
+			trustedSeen = m.ModeName() == runtimedir.ModeTrusted && m.SignIn == "session"
+		}
+	}
+	if !trustedSeen {
+		t.Fatal("the courier's session.json does not say Trusted Mode, sign-in for the session")
+	}
 	if err := trusted.Collect(ctx, nat, tr, false); err != nil {
 		t.Fatal(err)
 	}
