@@ -263,11 +263,16 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		ws.Path = p.Upload.Dir
 		log.Infof("recovery upload from %s", ws.Path)
 	} else if p.GitOp != nil {
-		// An operation never creates a workspace.
-		ws.Path = mgr.Path(wid)
-		if fi, err := os.Lstat(ws.Path); err != nil || !fi.IsDir() {
+		// An operation never creates a workspace, and works only on one
+		// that Gitbox made for this repository.
+		found, err := mgr.Existing(wid)
+		if errors.Is(err, os.ErrNotExist) {
 			return -1, ErrNoWorkspace
 		}
+		if err != nil {
+			return -1, err
+		}
+		ws = found
 		log.Infof("git %s in %s", p.GitOp.Name, ws.Path)
 	} else {
 		if ws, err = mgr.Open(wid); err != nil {

@@ -20,8 +20,7 @@ func TestActivityEndToEnd(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte(`{"workspace_root":"`+base+`/workspaces","profile":"standard"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ws := filepath.Join(base, "workspaces", "default")
-	os.MkdirAll(ws, 0o700)
+	ws := gitboxMakes(t, filepath.Join(base, "workspaces"), "")
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main"}, {"config", "user.name", "t"}, {"config", "user.email", "t@example.com"},
 		{"commit", "-q", "--allow-empty", "-m", "first"},

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -259,5 +260,49 @@ func TestList(t *testing.T) {
 	}
 	if l[0].ID != (ID{Repo: DefaultName}) || l[0].Path != m.Path(l[0].ID) {
 		t.Fatalf("default: %+v", l[0])
+	}
+}
+
+// Existing serves a Git operation: it never creates or records a
+// workspace, and refuses one Gitbox did not make for this repository.
+func TestExistingNeverAdopts(t *testing.T) {
+	m := newMgr(t)
+	alice, _ := ParseID("alice/tool")
+	bob, _ := ParseID("bob/tool")
+	if _, err := m.Existing(alice); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("no workspace: %v", err)
+	}
+	if _, err := os.Stat(m.Path(alice)); !os.IsNotExist(err) {
+		t.Fatal("Existing made a workspace")
+	}
+	ws, err := m.Open(alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Existing(alice)
+	if err != nil || got.Path != ws.Path || !got.Existed {
+		t.Fatalf("Gitbox's own workspace: %+v %v", got, err)
+	}
+	if _, err := m.Existing(bob); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "alice/tool") {
+		t.Fatalf("same name, other owner: %v", err)
+	}
+	os.Mkdir(filepath.Join(m.Root, "planted"), 0o700)
+	pl, _ := ParseID("x/planted")
+	if _, err := m.Existing(pl); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a folder Gitbox did not make: %v", err)
+	}
+	if _, err := m.Open(pl); !errors.Is(err, ErrConflict) {
+		t.Fatalf("Existing recorded the planted folder: %v", err)
+	}
+	os.Chmod(ws.Path, 0o770)
+	if _, err := m.Existing(alice); err == nil {
+		t.Fatal("a group-writable workspace accepted")
+	}
+	os.Chmod(ws.Path, 0o700)
+	// A symlink in place of a recorded workspace.
+	os.Rename(ws.Path, ws.Path+".moved")
+	os.Symlink(t.TempDir(), ws.Path)
+	if _, err := m.Existing(alice); err == nil {
+		t.Fatal("a symlinked workspace accepted")
 	}
 }

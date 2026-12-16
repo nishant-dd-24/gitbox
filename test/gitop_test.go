@@ -49,13 +49,21 @@ func TestGitOpInSandbox(t *testing.T) {
 		t.Fatalf("an operation made a workspace: %v", err)
 	}
 
-	os.MkdirAll(ws, 0o700)
+	gitboxMakes(t, mgr.Root, "octo/ops")
 	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"commit", "-q", "--allow-empty", "-m", "first"}} {
 		c := exec.Command("git", append([]string{"-C", ws, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
 		if out, err := c.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
+	// Another owner's repository of the same name is not this workspace.
+	other := p
+	other.Repo = "other/ops"
+	other.GitOp = &session.GitOp{Name: "status", Request: []byte("{}"), Result: new([]byte)}
+	if _, err := session.Run(context.Background(), other); !errors.Is(err, workspace.ErrConflict) {
+		t.Fatalf("another owner's operation: %v", err)
+	}
+
 	os.WriteFile(filepath.Join(ws, "new.txt"), []byte("x\n"), 0o644)
 	st := recoveryStore(t, p, "ops")
 	before, _ := st.List()
@@ -141,8 +149,7 @@ func TestGitOpRearrangeInSandbox(t *testing.T) {
 	p.SignIn = nil
 	mgr, _ := workspace.NewManager(p.Config.WorkspaceRoot)
 	os.MkdirAll(mgr.StateDir, 0o700)
-	ws := filepath.Join(mgr.Root, "arrange")
-	os.MkdirAll(ws, 0o700)
+	ws := gitboxMakes(t, mgr.Root, "octo/arrange")
 	git := func(args ...string) string {
 		t.Helper()
 		c := exec.Command("git", append([]string{"-C", ws, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
@@ -192,8 +199,7 @@ func TestGitOpNetwork(t *testing.T) {
 	bare := filepath.Join(gh.projects, "octo/net.git")
 	mgr, _ := workspace.NewManager(p.Config.WorkspaceRoot)
 	os.MkdirAll(mgr.StateDir, 0o700)
-	ws := filepath.Join(mgr.Root, "net")
-	os.MkdirAll(filepath.Dir(ws), 0o700)
+	ws := gitboxMakes(t, mgr.Root, "octo/net") // empty: the host clones into it
 	hostGit := func(dir string, args ...string) string {
 		c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
 		out, err := c.CombinedOutput()

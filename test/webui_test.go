@@ -104,8 +104,7 @@ func TestWebUIThroughSandboxes(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte(`{"workspace_root":"`+base+`/workspaces","profile":"standard","ui":{"experience":"advanced"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ws := filepath.Join(base, "workspaces", "default")
-	os.MkdirAll(ws, 0o700)
+	ws := gitboxMakes(t, filepath.Join(base, "workspaces"), "")
 	git := func(args ...string) string {
 		t.Helper()
 		out, err := exec.Command("git", append([]string{"-C", ws}, args...)...).CombinedOutput()

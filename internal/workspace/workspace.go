@@ -255,6 +255,51 @@ func (m *Manager) open(id ID) (*Workspace, error) {
 	return ws, nil
 }
 
+// Existing checks the workspace for id as Open does, but never creates
+// or records it: a Git operation works only on a workspace that Gitbox
+// made for this repository. It returns an error matching
+// os.ErrNotExist when there is none.
+func (m *Manager) Existing(id ID) (*Workspace, error) {
+	p := m.Path(id)
+	if _, err := os.Lstat(p); err != nil {
+		return nil, err
+	}
+	st, err := m.loadState()
+	if err != nil {
+		return nil, err
+	}
+	rec, ok := st[id.Repo]
+	switch {
+	case !ok:
+		return nil, fmt.Errorf("%w: %s exists but was not created by Gitbox; move it away or choose another name", ErrConflict, p)
+	case rec.Owner != id.Owner:
+		other := rec.Owner + "/" + id.Repo
+		if rec.Owner == "" {
+			other = "the default workspace"
+		}
+		return nil, fmt.Errorf("%w: %s is used by %s", ErrConflict, p, other)
+	}
+	if err := checkPrivate(p); err != nil {
+		return nil, err
+	}
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return nil, err
+	}
+	rootReal, err := filepath.EvalSymlinks(m.Root)
+	if err != nil {
+		return nil, err
+	}
+	if filepath.Dir(real) != rootReal {
+		return nil, fmt.Errorf("workspace %s resolves outside the workspace root", p)
+	}
+	ws := &Workspace{ID: id, Path: real, Existed: true}
+	if fi, err := os.Lstat(filepath.Join(real, ".git")); err == nil && fi.IsDir() {
+		ws.IsRepo = true
+	}
+	return ws, nil
+}
+
 // Lock takes an exclusive, non-blocking lock on the workspace so that two
 // sessions never share it. The kernel releases it if the process dies.
 func (m *Manager) Lock(id ID) (release func(), err error) {
