@@ -3,9 +3,10 @@ package tui
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/nishant-dd-24/gitbox/internal/uiview"
 )
 
 // The recovery screen (PLAN 15.4): this workspace's recovery snapshots,
@@ -14,52 +15,18 @@ import (
 // touched) or discarded after its id is typed. The command line keeps
 // the snapshots; the screen only asks it.
 
-// Recovery is what the interface can do with this workspace's recovery
-// snapshots. Its calls run off the screen, one at a time with the
-// workspace's operations.
-type Recovery interface {
-	State() (*RecoveryState, error)
-	Details(id string) ([]string, error)
-	Restore(id string) (dest string, err error)
-	Discard(id string) error
-}
-
-// RecoveryState is what the recovery screen lists.
-type RecoveryState struct {
-	Snapshots []Snapshot // newest first
-	// Interrupted are sessions of this workspace that ended without
-	// finishing, in words; their work is reviewed at the next session.
-	Interrupted []string
-}
-
-// Snapshot is one recovery snapshot, in words.
-type Snapshot struct {
-	ID      string
-	When    time.Time
-	Why     string // why it was taken
-	Summary string // its files, size and branch
-	Usable  bool   // its manifest reads; Problem says why not
-	Problem string
-}
-
-// outstanding is how much interrupted work the state holds: sessions
-// not yet reviewed and snapshots kept from them.
-func (r *RecoveryState) outstanding() int {
-	if r == nil {
-		return 0
-	}
-	n := len(r.Interrupted)
-	for _, s := range r.Snapshots {
-		if s.Why == WhyInterrupted {
-			n++
-		}
-	}
-	return n
-}
+// The recovery snapshots are the command line's words (uiview); its
+// calls run off the screen, one at a time with the workspace's
+// operations.
+type (
+	Recovery      = uiview.Recovery
+	RecoveryState = uiview.RecoveryState
+	Snapshot      = uiview.Snapshot
+)
 
 // WhyInterrupted is the Why of a snapshot kept from an interrupted
 // session.
-const WhyInterrupted = "kept from an interrupted session"
+const WhyInterrupted = uiview.WhyInterrupted
 
 type recoveryMsg struct {
 	state *RecoveryState
@@ -118,7 +85,7 @@ func (m *Model) gotRecovery(msg recoveryMsg) {
 	m.rec.state, m.rec.err = msg.state, msg.err
 	if msg.state != nil {
 		m.rec.sel = min(m.rec.sel, max(len(msg.state.Snapshots)-1, 0))
-		if n := msg.state.outstanding(); n > 0 && !m.rec.seen && m.overlay != overRecovery {
+		if n := msg.state.Outstanding(); n > 0 && !m.rec.seen && m.overlay != overRecovery {
 			m.say(true, "Work from an interrupted session is kept. R reviews it.")
 		}
 	}

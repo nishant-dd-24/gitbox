@@ -4,50 +4,25 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
+	"github.com/nishant-dd-24/gitbox/internal/uiview"
 )
 
 // The Inspector tab (PLAN 15.5): what isolates this session's Git
 // operations, how the last sandbox was taken apart, and, on request, the
 // host check run again. It changes nothing.
 
-// Contract is what the chosen backend and profile promise on this host,
-// as the host check found it when Gitbox started.
-type Contract struct {
-	Backend, Profile string
-	Checked          time.Time
-	// Rows are the profile's protections in words, each "enforced" or
-	// "NOT ENFORCED" (a best-effort one this host lacks).
-	Rows []ContractRow
-	// Limits are the configured limits, in words.
-	Limits []string
-}
-
-// ContractRow is one protection.
-type ContractRow struct {
-	What     string
-	Enforced bool
-}
-
-// Teardown is how one sandbox was taken apart.
-type Teardown struct {
-	What      string // the operation
-	Ended     time.Time
-	Steps     []TeardownStep
-	Destroyed bool
-}
-
-// TeardownStep is one cleanup step: State is "done", "SKIPPED",
-// "FAILED" or "TIMED OUT"; Err says why for any but done.
-type TeardownStep struct {
-	Name, State, Err string
-	Tries            int
-}
+// The contract and teardowns are the command line's words (uiview).
+type (
+	Contract     = uiview.Contract
+	ContractRow  = uiview.ContractRow
+	Teardown     = uiview.Teardown
+	TeardownStep = uiview.TeardownStep
+)
 
 // Ledger brings each sandbox's teardown to the screen as it happens;
 // the command line hands it to the sessions it starts.
@@ -64,11 +39,7 @@ func (l *Ledger) Add(t Teardown) {
 	if l == nil {
 		return
 	}
-	t.What = textsafe.Line(t.What, 80)
-	for i := range t.Steps {
-		t.Steps[i].Name = textsafe.Line(t.Steps[i].Name, 120)
-		t.Steps[i].Err = textsafe.Line(t.Steps[i].Err, 200)
-	}
+	t = t.Clean()
 	l.mu.Lock()
 	send := l.send
 	if send == nil {
