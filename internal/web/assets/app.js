@@ -441,7 +441,7 @@
       el("div", { class: "files", id: "files" }),
       el("div", { class: "composer", id: "composer" }));
     const pane = el("section", { class: "pane", id: "pane", "aria-label": "Changes" });
-    setMain(el("div", { class: "split", id: "split" }, tabs, rail, pane));
+    setMain(el("div", { class: "split", id: "split" }, el("h1", { class: "visually-hidden", text: "Workbench" }), tabs, rail, pane));
     syncPaneTabs();
     if (S.review) drawReview();
     loadStatus();
@@ -721,7 +721,7 @@
   async function drawActivity() {
     const rail = el("aside", { class: "rail", "aria-label": beginner() ? "Work areas and recovery snapshots" : "Branches and recovery snapshots" });
     const pane = el("section", { class: "pane", id: "pane", "aria-labelledby": "act-h" });
-    setMain(el("div", { class: "split", id: "split" }, rail, pane));
+    setMain(el("div", { class: "split", id: "split" }, el("h1", { class: "visually-hidden", text: "Activity" }), rail, pane));
     const [b, a, h] = await Promise.allSettled([api("branches"), api("activity?limit=200"), api("history?limit=50")]);
     if (S.view !== "activity") return;
     // The rail: work areas, then recovery snapshots.

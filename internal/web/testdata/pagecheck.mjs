@@ -370,7 +370,16 @@ function audit(step) {
   }
   if (doc.body.querySelectorAll("main").length !== 1) failures.push(step + ": not exactly one main landmark");
   if (!doc.body.querySelectorAll("h1, h2").some(visible)) failures.push(step + ": no heading");
+  const heads = doc.body.querySelectorAll("h1, h2, h3, h4, h5, h6").filter(visible);
+  if (heads.filter((h) => h.tagName === "H1").length !== 1) failures.push(step + ": " + heads.filter((h) => h.tagName === "H1").length + " visible h1 headings, not one");
+  for (let i = 1; i < heads.length; i++) {
+    if (Number(heads[i].tagName[1]) > Number(heads[i - 1].tagName[1]) + 1) failures.push(step + ": heading levels skip from " + heads[i - 1].tagName + " to " + heads[i].tagName);
+  }
+  for (const n of doc.body.querySelectorAll("nav, aside").filter(visible)) {
+    if (!n.getAttribute("aria-label") && !n.getAttribute("aria-labelledby")) failures.push(step + ": a " + n.tagName.toLowerCase() + " landmark with no name");
+  }
   contrast(step);
+  keyboard(step);
 }
 
 // ---- Contrast: what the stylesheet paints each piece of text with. ----
@@ -378,8 +387,8 @@ function audit(step) {
 // A small cascade over app.css and tokens.css: selectors with the
 // descendant and child combinators, classes, ids, attributes and the
 // pseudo-classes the stylesheet uses (:hover, :disabled, :checked,
-// :not(), :has(); :focus-visible only draws a ring, so it is taken as
-// off), with specificity and source order. Every piece of text is
+// :not(), :has(), and :focus-visible for the element given as focused,
+// none when checking text), with specificity and source order. Every piece of text is
 // checked with each element above it hovered in turn and at a wide and
 // a narrow width, so a hover or a media rule cannot hide a pair. The
 // colour is inherited, the background is the nearest painted one, and
@@ -468,7 +477,7 @@ function parseCompound(s) {
       if (name === "hover") { c.tests.push((e, x) => x.hovered.has(e)); c.spec = add(c.spec, [0, 1, 0]); }
       else if (name === "disabled") { c.tests.push((e) => e.disabled); c.spec = add(c.spec, [0, 1, 0]); }
       else if (name === "checked") { c.tests.push((e) => e.checked); c.spec = add(c.spec, [0, 1, 0]); }
-      else if (name === "focus-visible" || name === "focus") { c.tests.push(() => false); c.spec = add(c.spec, [0, 1, 0]); }
+      else if (name === "focus-visible" || name === "focus") { c.tests.push((e, x) => x.focused === e); c.spec = add(c.spec, [0, 1, 0]); }
       else if (name === "not") {
         const inner = parseSelector(arg);
         c.tests.push((e, x) => !matchSel(e, inner, x));
@@ -557,6 +566,31 @@ function sig(e) {
   }
   return parts.join("<");
 }
+// keyboard checks that everything the page answers a click on can be
+// reached and used from the keyboard (a native control, no positive
+// tabindex), and that each such control, focused, wears the focus ring
+// and is not covered by a rule that sets its own shadow or outline.
+const focusable = (e) => (e.tagName === "A" && e.hasAttribute("href")) || ["BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY"].includes(e.tagName);
+const ringSeen = new Set();
+function keyboard(step, sink = failures) {
+  if (!styles) loadStyles();
+  for (const e of doc.body.querySelectorAll("*").filter(visible)) {
+    const ti = e.getAttribute("tabindex");
+    if (ti !== null && Number(ti) > 0) sink.push(step + ": a positive tabindex on " + e.tagName.toLowerCase());
+    if ((e._onclick || (e.listeners.click || []).length) && !focusable(e)) sink.push(step + ": a " + e.tagName.toLowerCase() + " answers clicks but cannot be reached from the keyboard: " + e.textContent.slice(0, 40));
+    if (!focusable(e) || e.disabled || (e.tagName === "INPUT" && e.getAttribute("type") === "hidden")) continue;
+    const key = sig(e);
+    if (ringSeen.has(key)) continue;
+    ringSeen.add(key);
+    for (const narrow of [false, true]) {
+      const x = { narrow, hovered: new Set(), focused: e };
+      const shadow = value(e, "box-shadow", x), outline = value(e, "outline", x);
+      if (!shadow || !shadow.includes("var(--focus-ring)")) sink.push(step + ": " + e.tagName.toLowerCase() + " \"" + e.textContent.trim().slice(0, 30) + "\" shows no focus ring when focused (box-shadow: " + shadow + ")" + (narrow ? ", narrow" : ""));
+      if (outline && outline !== "none") sink.push(step + ": " + e.tagName.toLowerCase() + " \"" + e.textContent.trim().slice(0, 30) + "\" draws an outline over the focus ring: " + outline);
+    }
+  }
+}
+
 function contrast(step, sink = failures) {
   if (!styles) loadStyles();
   const walk = (n) => {
@@ -784,6 +818,22 @@ if (FakeEventSource.last) FakeEventSource.last.close();
   said = run();
   styles = kept;
   if (!/"a link" is drawn in the browser's link blue/.test(said)) failures.push("contrast self-test: an uncoloured link was not refused: " + said);
+  const got = [];
+  ringSeen.clear();
+  const plain = new Element("button"); plain.setAttribute("type", "button"); plain.append("plain");
+  const div = new Element("div"); div.onclick = () => {}; div.append("clickable div");
+  probe.append(plain, div);
+  keyboard("self-test", got);
+  said = got.join("\n");
+  if (/"plain"/.test(said)) failures.push("keyboard self-test: a plain button was refused: " + said);
+  if (!/a div answers clicks but cannot be reached/.test(said)) failures.push("keyboard self-test: a clickable div was not refused: " + said);
+  const keptRules = styles;
+  styles = styles.filter((r) => !r.selectors.some((sel) => sel.parts.some((p) => p.c.tests.length && /focus/.test(String(p.c.tests[p.c.tests.length - 1])))));
+  ringSeen.clear();
+  got.length = 0;
+  keyboard("self-test", got);
+  styles = keptRules;
+  if (!/"plain" shows no focus ring/.test(got.join("\n"))) failures.push("keyboard self-test: a button with no ring was not refused: " + got.join("\n"));
   probe.remove(); line.remove();
 }
 seen.push("contrast: " + contrastChecked + " kinds of text checked");

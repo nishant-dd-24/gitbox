@@ -51,6 +51,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent-primary
   text-decoration: none; font-weight: var(--weight-medium); font-size: var(--text-sm); }
 .ledger nav a:hover { background: var(--bg-hover); color: var(--ink-primary); }
 .ledger nav a[aria-current="page"] { color: var(--ink-primary); background: var(--bg-base); box-shadow: inset 0 calc(-1 * var(--border-width)) 0 var(--accent-primary); }
+/* Its own shadow would hide the focus ring; keep both. */
+.ledger nav a[aria-current="page"]:focus-visible { box-shadow: var(--focus-ring), inset 0 calc(-1 * var(--border-width)) 0 var(--accent-primary); }
 .ledger .isolation { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--ink-secondary); }
 .ledger .busy { font-size: var(--text-sm); }
 .ledger .spacer { flex: 1; }
