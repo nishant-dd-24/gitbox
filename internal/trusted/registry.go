@@ -201,7 +201,14 @@ type Lock struct{ f *os.File }
 var ErrBusy = errors.New("another Gitbox Trusted session has this repository open")
 
 // LockRepo takes Gitbox's lock on r without waiting.
-func (g Registry) LockRepo(r *Repo) (*Lock, error) {
+func (g Registry) LockRepo(r *Repo) (*Lock, error) { return g.lock(r.Dev, r.Ino, r.Path) }
+
+// LockEntry takes the lock a Trusted session of e's folder holds, without
+// waiting, so that its recovery store can be tidied while no session
+// writes to it.
+func (g Registry) LockEntry(e Entry) (*Lock, error) { return g.lock(e.Dev, e.Ino, e.Path) }
+
+func (g Registry) lock(dev, ino uint64, path string) (*Lock, error) {
 	dir := filepath.Join(g.StateDir, "trusted-locks")
 	if err := ensurePrivateDir(g.StateDir); err != nil {
 		return nil, fmt.Errorf("state directory: %w", err)
@@ -209,7 +216,7 @@ func (g Registry) LockRepo(r *Repo) (*Lock, error) {
 	if err := ensurePrivateDir(dir); err != nil {
 		return nil, fmt.Errorf("lock directory: %w", err)
 	}
-	name := strconv.FormatUint(r.Dev, 10) + "-" + strconv.FormatUint(r.Ino, 10) + ".lock"
+	name := strconv.FormatUint(dev, 10) + "-" + strconv.FormatUint(ino, 10) + ".lock"
 	f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, err
@@ -217,7 +224,7 @@ func (g Registry) LockRepo(r *Repo) (*Lock, error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("%s: %w", r.Path, ErrBusy)
+			return nil, fmt.Errorf("%s: %w", path, ErrBusy)
 		}
 		return nil, err
 	}

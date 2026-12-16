@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -231,12 +232,55 @@ func TestTrustedRecover(t *testing.T) {
 	if code, _, errb := runMain(t, "", "recover", "diff", id, "--config", cfg); code == ExitOK || !strings.Contains(errb, "Trusted Mode") {
 		t.Fatalf("diff with a workspace: %d %s", code, errb)
 	}
+	// While a Trusted session of the folder holds its lock, a discard
+	// keeps the contents; once none does, discarding every copy leaves
+	// no contents behind.
+	g := trusted.Registry{StateDir: state}
+	entries, err := g.Entries()
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("registry: %+v %v", entries, err)
+	}
+	if code, out, errb := runTrusted(t, "", cfg, dir, "status"); code != ExitOK {
+		t.Fatalf("second session: %d\n%s\n%s", code, out, errb)
+	}
+	busy, err := g.LockEntry(entries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	code, out, errb = runMain(t, id+"\n", "recover", "discard", id, "--config", cfg)
-	if code != ExitOK || !strings.Contains(out, "discarded snapshot "+id) || !strings.Contains(out, "stay in the store") {
+	if code != ExitOK || !strings.Contains(out, "discarded snapshot "+id) || !strings.Contains(out, "removed later") {
 		t.Fatalf("discard: %d\n%s\n%s", code, out, errb)
 	}
+	busy.Release()
 	if _, out, _ := runMain(t, "", "recover", "list", "--config", cfg, "--mode", "trusted", dir); strings.Contains(out, id) {
 		t.Fatalf("still listed after discard:\n%s", out)
+	}
+	blobs := func() int {
+		n := 0
+		filepath.WalkDir(filepath.Join(state, "recovery-trusted"), func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() && strings.Contains(p, "/blobs/") {
+				n++
+			}
+			return nil
+		})
+		return n
+	}
+	if blobs() == 0 {
+		t.Fatal("contents went while a session held the lock")
+	}
+	_, out, _ = runMain(t, "", "recover", "list", "--config", cfg, "--mode", "trusted", dir)
+	if strings.Count(out, "session-start") != 1 {
+		t.Fatalf("want the second session's copy left:\n%s", out)
+	}
+	for _, line := range strings.Split(out, "\n")[1:] {
+		if f := strings.Fields(line); len(f) > 0 && strings.Contains(f[0], "T") && strings.Contains(f[0], "-") {
+			if code, out, errb := runMain(t, f[0]+"\n", "recover", "discard", f[0], "--config", cfg); code != ExitOK || strings.Contains(out, "removed later") {
+				t.Fatalf("discard %s: %d\n%s\n%s", f[0], code, out, errb)
+			}
+		}
+	}
+	if n := blobs(); n != 0 {
+		t.Fatalf("%d contents left after every copy was discarded", n)
 	}
 }
 

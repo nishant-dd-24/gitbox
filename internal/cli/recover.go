@@ -375,23 +375,28 @@ func recoverDiscard(r RecoverArgs, key string, in *recovery.Info, st *recovery.S
 		return err
 	}
 	sayf(env.Stdout, "discarded snapshot %s\n", in.ID)
-	if isTrustedKey(key) {
-		// Its contents may be shared with other copies of the same
-		// repository, and a Trusted session of it may be running; they
-		// stay until a version of Gitbox that removes them safely.
-		sayln(env.Stdout, "its files' contents stay in the store for now; Gitbox does not yet remove them for repositories on this computer")
-		return nil
-	}
 	noteActivity(mgr.StateDir, key, activity.Entry{Op: "recover-discard",
 		Summary: fmt.Sprintf("Discarded recovery snapshot %s.", in.ID),
 		Where:   activity.Local, Reversible: activity.No,
 		Undo: "A discarded snapshot cannot be brought back."}, env)
 	// Unreferenced file contents are removed only when no session of
-	// the workspace is running (the store's rule).
-	release, err := mgr.Lock(workspace.ID{Repo: key})
-	if err != nil {
-		sayf(env.Stdout, "its files' contents are removed later: %v\n", err)
-		return nil
+	// the workspace, or of the Trusted folder, is running (the store's
+	// rule: a running session writes contents before their snapshot).
+	var release func()
+	if isTrustedKey(key) {
+		l, err := lockTrustedStore(mgr.StateDir, key)
+		if err != nil {
+			sayf(env.Stdout, "its files' contents are removed later: %v\n", err)
+			return nil
+		}
+		release = func() { l.Release() }
+	} else {
+		r, err := mgr.Lock(workspace.ID{Repo: key})
+		if err != nil {
+			sayf(env.Stdout, "its files' contents are removed later: %v\n", err)
+			return nil
+		}
+		release = r
 	}
 	defer release()
 	if _, err := st.GC(); err != nil {
@@ -410,4 +415,22 @@ func humanBytes(n int64) string {
 		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
 	}
 	return fmt.Sprintf("%d B", n)
+}
+
+// lockTrustedStore takes the lock that a Trusted session of the store's
+// folder holds. A store whose folder is no longer in the registry is not
+// locked: a later open of the same folder would write to it without
+// Gitbox knowing which lock to wait for, so its contents are kept.
+func lockTrustedStore(stateDir, key string) (*trusted.Lock, error) {
+	g := trusted.Registry{StateDir: stateDir}
+	entries, err := g.Entries()
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if recovery.TrustedPrefix+recovery.TrustedKey(e.Dev, e.Ino, e.Path) == key {
+			return g.LockEntry(e)
+		}
+	}
+	return nil, errors.New("the folder it was taken from is no longer known to Gitbox, so its contents are kept")
 }
