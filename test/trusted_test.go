@@ -559,10 +559,10 @@ func controlHolders(t *testing.T, pid int) []string {
 		dir := fmt.Sprintf("/proc/%d/fd", k.pid)
 		ents, err := os.ReadDir(dir)
 		if err != nil {
-			if k.comm == "bwrap" {
-				continue // bwrap's own processes pass the descriptor on
+			if k.comm == "bwrap" || !alive(k) {
+				continue // bwrap passes the descriptor on; an ended process holds nothing
 			}
-			out = append(out, "unreadable: "+name)
+			out = append(out, "unreadable: "+k.comm+" "+name)
 			continue
 		}
 		for _, e := range ents {
