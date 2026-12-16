@@ -166,7 +166,7 @@ Native development processes can read and write the repository at any moment (ad
 
 - A Trusted session is the supervisor's life: from `gitbox ... --mode trusted PATH` to its exit. It has a session id, a journal and a runtime directory like an Isolated session, and its own Gitbox lock on the repository.
 - Gitbox-managed processes are only: local-step `git` children (process group of the helper) and network-step sandboxes. Cleanup ends those by their recorded pids and sandbox handles. It never signals any other process, the user's editor included.
-- Normal end: wait for or end the running step, remove the transfer repository, close any broker, wipe any token, take the end snapshot, remove the runtime directory, release the lock, report each step's state (D-062's report).
+- Normal end: wait for the running step (a local Git step is never stopped part way, D-083), remove the transfer repository, close any broker, wipe any token, take the end snapshot, remove the runtime directory, release the lock, report each step's state (D-062's report).
 - Crash: the next start and `--cleanup` find the dead session in the journal, sweep its runtime directory (transfer repository, sockets), report the snapshots it left, report any Git operation left in progress in the repository, and say that a credential from an interrupted network step stays valid until expiry. `--panic` ends Trusted sessions too and touches no repository.
 - Never removed: the repository, the user's Git configuration and credential stores, anything outside Gitbox's own directories.
 
@@ -187,3 +187,33 @@ Native development processes can read and write the repository at any moment (ad
 1. Default mode: Isolated (suggested)?
 2. Remote revocation through `POST /credentials/revoke` after each network step, in both modes, accepting an email from GitHub each time (§2.4)?
 3. Local steps in Trusted Mode run as the user's own Git (hooks, filters, signing, the user's configuration) rather than in a sandbox (§2.2). This is the recommendation; the alternative sandboxes them and breaks hooks that need the user's home.
+
+## 9. The addendum's test list (§10), mapped to tests (16 Dec)
+
+Tests marked *gbtest* need an unprivileged user (Gitbox refuses root); CI runs them that way, on bwrap and rootless Podman. *Integration* means `go test -tags integration ./test/` with a built `gitbox`.
+
+| §10 item | Test |
+|---|---|
+| Native repository discovery | TestOpenRefuses, TestOpenAndMoved, TestOriginOf, TestGitHubOf, TestTrustedGitLocal (first-open question) |
+| Concurrent file modifications | TestRefusedAfterOutsideChange, TestTrustedPlanRefusedAfterOutsideChange, TestTrustedTUI and TestTrustedWeb (another program's file shows within seconds) |
+| Concurrent Git operations; repository lock handling | TestGitLocks, TestLockRepo, TestTrustedGitRefusals (a busy Gitbox lock; Git's lock file named and left alone) |
+| External branch changes; external commits and working-tree changes | TestRefusedAfterOutsideChange (switch, commit, staging, new file, edit), TestStateSeesGitChanges, TestFilesSeesEdits |
+| Credential leakage: environment, process arguments, logs | TestTrustedNetworkSteps, in both sign-in policies: the arguments and environment of the supervisor and of every readable process below it while the sandbox runs, the pre-push hook's and every hostile program's environment, the session's messages and log |
+| Malicious hooks, credential helpers, external transport helpers | TestTrustedNetworkStep, TestTrustedCourier, TestTrustedNetworkSteps/*/hostile (both sign-in policies), TestNetworkStepIgnoresTheNativeRepository |
+| Credential cleanup after normal termination | TestTrustedNetworkSteps (one wipe per sign-in, nothing left in transfer areas or the repository) |
+| Cleanup after abnormal termination | TestTrustedCourierCrash, TestCrashKillsDetachedProcesses, TestTrustedCrashSweep, TestTrustedPanic |
+| Remote revocation failure | not yet: revocation itself is 18.14 |
+| Recovery after unexpected termination | TestTrustedPanic (the next start reports the interrupted session, keeps the repository as left, resolves the journal) |
+| Recovery with uncommitted modifications and untracked files | TestSnapshotNative, TestTrustedGitLocal |
+| Recovery during concurrent external modifications | TestCaptureNamesChangingFiles and the Recheck tests in recovery (a file that keeps changing is named, never called complete) |
+| Recovery when remote authentication is unavailable | Snapshots are local only and never sign in: TestTrustedGitLocal and TestTrustedRecover run with no origin and no sign-in |
+| Preservation of native repository contents | TestTrustedPanic, TestTrustedSignals, TestTrustedCrashSweep (an uncommitted edit, Git's lock file and MERGE_HEAD survive); `git fsck --strict` after the hostile runs |
+| Normal shutdown | TestTrustedGitLocal (journal ends clean), TestTrustedCrashSweep (no runtime directory left) |
+| SIGINT and SIGTERM | TestTrustedSignals (at a question: nothing done; during a commit: the commit completes), TestLocalStepFinishesWhenCancelled |
+| Supervisor failure | TestTrustedCourierCrash, TestTrustedPanic |
+| Orphaned Gitbox-managed processes | TestCrashKillsDetachedProcesses, TestLocalStepLimitEndsItsGroup (a hook's background child ends with its step) |
+| Stale runtime files; stale authentication state | TestTrustedCrashSweep; TestCrashAdvice and TestTrustedCourierCrash (what GitHub still accepts after a crash) |
+| Different native editors | Simulated: another program writes files while the TUI and web interface are open (TestTrustedTUI, TestTrustedWeb). UNVERIFIED with real editors on a desktop |
+| Existing Git configurations | TestTrustedGitLocal (the repository's own identity over the global one), TestNativeEnv (Git's location overrides removed, the user's files kept) |
+| Repositories with hooks and custom helpers | TestNativeWriteRunsHooksWithoutLeakedDescriptors, the hostile runs above |
+| Ongoing merge or rebase operations | TestTrustedOutsideRebase (a rebase the user's Git left at a conflict: shown, then aborted), TestTrustedCrashSweep (a merge reported), the merge and conflict journeys of internal/app run through the native runner with `GITBOX_BIN` |
