@@ -195,7 +195,7 @@ Every UI task follows `docs/ui/DESIGN.md` and `UI-DESIGN-RULES.md` as written, i
 | 16.1 | Local server per D-032 and D-068: `127.0.0.1:0` default, `--ui-port` fails closed if occupied, a 0600 `launch.html` holding the one-time token (never on a command line or in a URL), only its path printed, printed short code as fallback (D-049), `xdg-open` on the file when `DISPLAY`/`WAYLAND_DISPLAY` is set unless `--no-open`; `gitbox ui --web` | done |
 | 16.1a | `/auth` single-use token or code → `HttpOnly; SameSite=Strict` cookie, then a same-origin page to `/` (D-068, not a 302); replay/expiry/wrong code refused; exact Host; Origin and CSRF header on changes; `Sec-Fetch-Site` on reads; CSP; port-qualified random cookie name; idle expiry; no CORS; nothing logged; tests for each. No WebSocket (D-067: Server-Sent Events) | done |
 | 16.2 | Conformance test: UI port unreachable from inside the sandbox, directly and via the egress proxy | done |
-| 16.3 | Views A–F of the spec (preflight, device auth with QR, workbench, activity, inspector, teardown) and the disclosure matrix | todo |
+| 16.3 | Views A–F of the spec (preflight, device sign-in without the QR code per P-ADR-12, workbench, activity, inspector, ending) and the disclosure matrix (D-069) | done: checked by the page harness (`internal/web/testdata/pagecheck.mjs`) and end to end through real sandboxes |
 | 16.4 | Verification: screenshots at 360/768/1440 px, bans audit, token grep, extremes, keyboard/focus/landmarks/contrast | todo |
 
 ## Phase 17 — External editors (addendum §4.4; D-027)
