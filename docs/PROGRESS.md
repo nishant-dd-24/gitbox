@@ -259,6 +259,8 @@ Phase 10. `gitbox --panic` kills every running session at once and removes all r
 
 D-078 (16 Dec). Nishant asked to sign in once per session and keep the signed-in network process idle until the session ends. Recorded as D-078 (the courier), amending D-073 and D-076; PLAN 18.15.
 
+D-080 (16 Dec). Nishant asked that a crash also destroy the signed-in sandbox and revoke the token. The sandbox already dies with Gitbox. He declined any guard process outside Gitbox, sandboxed or not ("Drop the guard"), so after a crash the token is unrevoked until it expires (GitHub App, 8 h) or he removes it on GitHub (OAuth fallback). PLAN 18.17 adds the kill test.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|
