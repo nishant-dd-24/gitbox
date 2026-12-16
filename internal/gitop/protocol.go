@@ -119,7 +119,10 @@ func RewrittenRef(branch, id string) string { return "refs/gitbox/rewritten/" + 
 
 // ReplacedRef is where a replacing upload keeps the commit GitHub's
 // branch was at, so the work it took off GitHub stays on this computer.
-func ReplacedRef(branch, id string) string { return "refs/gitbox/replaced/" + branch + "/" + id }
+func ReplacedRef(branch, id string) string { return ReplacedPrefix + branch + "/" + id }
+
+// ReplacedPrefix is where every ReplacedRef lives.
+const ReplacedPrefix = "refs/gitbox/replaced/"
 
 // Ways to settle a conflicted file.
 const (

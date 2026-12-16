@@ -32,17 +32,25 @@ var gitConfig = []string{
 // whenever it wrote a result, failed operations included.
 //
 // The one optional argument is the session broker's URL for the
-// repository, given only to network operations.
+// repository, given only to network operations. `--transfer URL` runs
+// the request in a transfer repository instead (RunTransfer).
 func Main(args []string) int {
-	remote := ""
+	remote, transfer := "", false
 	switch {
 	case len(args) == 1 && RemoteOK(args[0]):
 		remote = args[0]
+	case len(args) == 2 && args[0] == "--transfer" && RemoteOK(args[1]):
+		remote, transfer = args[1], true
 	case len(args) != 0:
-		fmt.Fprintln(os.Stderr, "gitbox __gitop: the only argument is the broker's URL")
+		fmt.Fprintln(os.Stderr, "gitbox __gitop: the only arguments are [--transfer] and the broker's URL")
 		return 125
 	}
-	res := Run("/workspace", remote, os.Stdin)
+	var res *Result
+	if transfer {
+		res = RunTransfer("/workspace", remote, os.Stdin)
+	} else {
+		res = Run("/workspace", remote, os.Stdin)
+	}
 	w := bufio.NewWriter(os.Stdout)
 	if err := json.NewEncoder(w).Encode(res); err != nil {
 		return 125
@@ -144,6 +152,9 @@ func fail(kind, detail string) *Result {
 type gitRunner struct {
 	bin, dir string
 	env      []string // more environment for the next commands
+	cfg      []string // more -c settings, after gitConfig
+	// clean drops GIT_* variables of the caller's environment.
+	clean bool
 }
 
 func open(dir string) (*gitRunner, *Result) {
@@ -186,8 +197,18 @@ func (g *gitRunner) runCut(max int, args ...string) ([]byte, bool, *Error) {
 
 // runAll is runCut that also returns the output of a failed command.
 func (g *gitRunner) runAll(max int, args ...string) ([]byte, bool, *Error) {
-	c := exec.Command(g.bin, append(append(append([]string(nil), gitConfig...), "-C", g.dir), args...)...)
-	c.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_PAGER=cat",
+	pre := append(append(append([]string(nil), gitConfig...), g.cfg...), "-C", g.dir)
+	c := exec.Command(g.bin, append(pre, args...)...)
+	env := os.Environ()
+	if g.clean {
+		env = env[:0:0]
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, "GIT_") {
+				env = append(env, kv)
+			}
+		}
+	}
+	c.Env = append(env, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_PAGER=cat",
 		// A path is a name, never pathspec magic such as ":(glob)" or ":!".
 		"GIT_LITERAL_PATHSPECS=1", "GIT_EDITOR=true")
 	c.Env = append(c.Env, g.env...)
