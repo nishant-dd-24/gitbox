@@ -23,19 +23,58 @@ import (
 // The user's pre-push hook runs on this computer and never sees the
 // credential; the credential is wiped each time a sandbox ends and is
 // never written anywhere Gitbox or the user can find it afterwards.
+//
+// The hostile runs repeat it all against a native repository that tries
+// everything a repository can try during a fetch or a push (makeHostile,
+// PLAN 18.12): its hooks, filters and fsmonitor may run on this computer
+// in the user's own local Git steps, as the user's Git always runs them,
+// but nothing of the repository's runs during a network step, here or in
+// the sandbox, no program meant only for the network (upload-pack,
+// receive-pack, ssh, askpass, credential helper, ext:: transport) runs at
+// all, and none of them sees the credential.
 func TestTrustedNetworkSteps(t *testing.T) {
-	for _, every := range []bool{false, true} {
-		name := map[bool]string{false: "session", true: "every-operation"}[every]
-		t.Run(name, func(t *testing.T) {
-			if !every {
-				onlyBwrap(t, "the courier needs a backend that passes the broker's descriptor (D-078 b)")
+	for _, hostile := range []bool{false, true} {
+		for _, every := range []bool{false, true} {
+			name := map[bool]string{false: "session", true: "every-operation"}[every]
+			if hostile {
+				name += "/hostile"
 			}
-			trustedSteps(t, every)
-		})
+			t.Run(name, func(t *testing.T) {
+				if !every {
+					onlyBwrap(t, "the courier needs a backend that passes the broker's descriptor (D-078 b)")
+				}
+				trustedSteps(t, every, hostile)
+			})
+		}
 	}
 }
 
-func trustedSteps(t *testing.T, every bool) {
+// networkOnly are the programs that only a fetch or a push from the
+// native repository itself would run.
+var networkOnly = []string{"uploadpack", "receivepack", "sshCommand", "askPass", "credentialHelper", "insteadOf", "alternateRefsCommand"}
+
+// watchedCourier checks each network step of a hostile run as it ends,
+// before its transfer repository is removed.
+type watchedCourier struct {
+	t           *testing.T
+	inner       trusted.Courier
+	area, marks string
+}
+
+func (w watchedCourier) Do(dir string, request []byte) ([]byte, error) {
+	before := listMarks(w.t, w.marks)
+	out, err := w.inner.Do(dir, request)
+	if m, _ := filepath.Glob(filepath.Join(w.area, dir, "mark-*")); len(m) != 0 {
+		w.t.Errorf("a network step ran repository programs in the sandbox: %v", m)
+	}
+	if after := listMarks(w.t, w.marks); strings.Join(after, ",") != strings.Join(before, ",") {
+		w.t.Errorf("a network step ran repository programs on this computer: %v, before %v", after, before)
+	}
+	grepTree(w.t, filepath.Join(w.area, dir), fakeToken)
+	return out, err
+}
+
+func trustedSteps(t *testing.T, every, hostile bool) {
 	ctx := context.Background()
 	p, msgs, _, gh := sessionParamsGH(t, "octo/steps")
 	p.SignIn = gh.flow(t)
@@ -49,6 +88,13 @@ func trustedSteps(t *testing.T, every bool) {
 	os.Mkdir(marks, 0o755)
 	os.WriteFile(filepath.Join(nat, ".git", "hooks", "pre-push"),
 		[]byte("#!/bin/sh\nenv > "+filepath.Join(marks, "pre-push-env")+"\ncat >/dev/null\n"), 0o755)
+	pushEnv := filepath.Join(marks, "pre-push-env")
+	if hostile {
+		// core.hooksPath now names the hostile hooks, so their pre-push
+		// runs instead, writing its environment beside its mark.
+		makeHostile(t, nat, marks)
+		pushEnv = filepath.Join(marks, "pre-push.env")
+	}
 
 	r, err := trusted.Open(nat, trusted.Places{})
 	if err != nil {
@@ -72,6 +118,9 @@ func trustedSteps(t *testing.T, every bool) {
 				c, release, err := steps.Open(ctx)
 				if err != nil {
 					return nil, nil, err
+				}
+				if hostile {
+					return watchedCourier{t, c, area, marks}, release, nil
 				}
 				return c, release, nil
 			}}}
@@ -100,7 +149,7 @@ func trustedSteps(t *testing.T, every bool) {
 	if got := gh.git(bare, "rev-parse", "main"); got != ours {
 		t.Fatalf("GitHub main %s, want %s", got, ours)
 	}
-	env, err := os.ReadFile(filepath.Join(marks, "pre-push-env"))
+	env, err := os.ReadFile(pushEnv)
 	if err != nil {
 		t.Fatal("the pre-push hook did not run on this computer")
 	}
@@ -160,4 +209,31 @@ func trustedSteps(t *testing.T, every bool) {
 	}
 	grepTree(t, marks, fakeToken)
 	grepTree(t, filepath.Join(nat, ".git"), fakeToken)
+	if hostile {
+		ran := listMarks(t, marks)
+		for _, m := range networkOnly {
+			for _, r := range ran {
+				if r == m {
+					t.Errorf("%s ran", m)
+				}
+			}
+		}
+		if len(ran) == 0 {
+			t.Fatal("no hostile program ran at all: the hostile repository is not set up")
+		}
+		envs, _ := filepath.Glob(filepath.Join(marks, "*.env"))
+		for _, f := range envs {
+			b, _ := os.ReadFile(f)
+			for _, e := range strings.Split(string(b), "\n") {
+				if strings.HasPrefix(e, "GITBOX_") && !own[e] {
+					t.Errorf("%s saw %q from Gitbox's sandbox", filepath.Base(f), e)
+				}
+			}
+		}
+		hostGitIn(t, nat, "fsck", "--strict", "--no-progress")
+		if url := hostGitIn(t, nat, "config", "--get", "remote.origin.url"); url != bare {
+			t.Fatalf("native origin changed to %q", url)
+		}
+		t.Logf("ran on this computer in the user's own local steps: %v", ran)
+	}
 }
