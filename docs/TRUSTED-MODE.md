@@ -90,6 +90,30 @@ Why this shape:
 - `POST /credentials/revoke` (F7) works without the secret. Accepted (D-073 b, Nishant 16 Dec; it also applies to Isolated Mode): after each network step, submit the token for revocation and report "remote revocation: requested (GitHub accepted it; GitHub emails you each time)", then confirm with `GET /user` answering 401, reported as "confirmed" or "not confirmed yet". Cost: one notification from GitHub per network step and the 60-an-hour limit per address. Without it: local wipe, and the report says "remote revocation: not done; this GitHub App credential stops working at HH:MM" or, for an OAuth App credential, "does not expire; withdraw it at github.com/settings/applications".
 - Either way, a crash, power loss or network failure leaves the token valid until expiry, and the next start says so (addendum §5.2).
 
+### 2a. One sign-in per session: the courier (D-078, 16 Dec)
+
+Nishant asked to keep the signed-in network process alive, idle, for the whole session, so that he signs in once, and to have it destroyed with the session. That replaces the per-step sign-in of §2 in Trusted Mode:
+
+```
+supervisor (user's namespaces, non-dumpable, holds the token in the broker)
+   ├─ local steps: the user's git, native repository ⇄ transfer repository, no credential
+   └─ courier sandbox (started by the first fetch or upload, idle in between)
+         binds: runtime/transfer-area rw, native objects/ ro; nothing else from the host
+         fd:    one end of a socket pair; each Git connection is a new socket sent over it
+         runs:  `gitbox __courier`: one request at a time, each in a fresh transfer
+                repository under the area, removed afterwards
+```
+
+| | Per step (§2, still used on Docker) | Courier (D-078) |
+|---|---|---|
+| Sign-ins | one per fetch or upload | one per session, again after the token expires (8 h) |
+| Token lifetime in memory | seconds | the session |
+| Broker reachable by | anything of the same user that finds the socket path during the step | only the courier: there is no path |
+| GitHub revocation emails | one per operation | one per session |
+| After a crash | token valid until expiry | the same, for a token that lived longer |
+
+The courier dies with the session through `--die-with-parent`, the parent-death signal on the backend process and the session cgroup; `--cleanup` and the next start sweep what a dead session left.
+
 ## 3. Native repository access (D-074)
 
 - **Opening.** `PATH` is resolved with symlinks once, then held by its device and inode. Refused: not a directory owned by the invoking user; no `.git` directory (a `.git` *file*, as in worktrees and submodules, is refused in the first version, with the reason); a bare repository; `$HOME` itself or `/`; anything inside Gitbox's workspace root or state directory (Isolated workspaces stay Isolated); a repository already open in another Gitbox Trusted session.
