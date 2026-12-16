@@ -97,6 +97,12 @@ type Options struct {
 	Explain string
 	// ActivityLimit is `gitbox activity --limit` (0 is 30).
 	ActivityLimit int
+	// Web, UIPort and NoOpen are `gitbox ui --web [--ui-port N]
+	// [--no-open]`: the web interface instead of ui.interface, on a
+	// fixed port (0 is a free one), without opening a browser.
+	Web    bool
+	UIPort int
+	NoOpen bool
 }
 
 // GitArgs are the arguments of `gitbox git` (PLAN 13.2): read-only Git
@@ -563,9 +569,12 @@ Commands:
   --cleanup             remove state left by crashed sessions
   --panic               kill every running Gitbox session and wipe its state
                         (workspaces are kept)
-  ui OWNER/REPO|default
+  ui OWNER/REPO|default [--web [--ui-port N] [--no-open]]
                         open the interface ui.interface names: the terminal
-                        interface unless set otherwise (needs 80x24 or more)
+                        interface unless set otherwise (needs 80x24 or more);
+                        --web opens the web interface on 127.0.0.1 instead,
+                        on port N if given (and nowhere else if it is taken),
+                        and --no-open only prints how to sign in
   level [beginner|advanced|expert]
                         show the experience level, or change it; it decides
                         what Gitbox shows and explains, never what is allowed

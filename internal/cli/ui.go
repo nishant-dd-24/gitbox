@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 )
 
 // parseUI parses `gitbox ui OWNER/REPO|default [--config P] [--profile P]
-// [--log-file F]`.
+// [--log-file F] [--web [--ui-port N] [--no-open]]`.
 func parseUI(args []string) (*Options, error) {
 	o := &Options{Command: CmdUI}
 	for i := 0; i < len(args); i++ {
@@ -48,6 +49,19 @@ func parseUI(args []string) (*Options, error) {
 			}
 		case name == "--log-file":
 			o.LogFile, err = value()
+		case a == "--web":
+			o.Web = true
+		case a == "--no-open":
+			o.NoOpen = true
+		case name == "--ui-port":
+			var v string
+			if v, err = value(); err == nil {
+				n, perr := strconv.Atoi(v)
+				if perr != nil || n < 1 || n > 65535 {
+					err = usageErr("--ui-port wants a port from 1 to 65535, got %q", v)
+				}
+				o.UIPort = n
+			}
 		case strings.HasPrefix(a, "-"):
 			err = usageErr("ui: unknown option %q", a)
 		case o.Repo != "":
@@ -58,6 +72,9 @@ func parseUI(args []string) (*Options, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	if (o.UIPort != 0 || o.NoOpen) && !o.Web {
+		return nil, usageErr("--ui-port and --no-open go with --web")
 	}
 	switch o.Repo {
 	case "":
@@ -71,10 +88,10 @@ func parseUI(args []string) (*Options, error) {
 // runUI implements `gitbox ui` (PLAN 15.1, D-066): it opens the interface
 // that ui.interface names.
 func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int {
+	if opts.Web || cfg.UI.Interface == "web" {
+		return runWeb(ctx, opts, cfg, env, nil)
+	}
 	switch cfg.UI.Interface {
-	case "web":
-		sayln(env.Stderr, "gitbox: ui.interface is web, and the web interface is not built yet. Set ui.interface to tui or auto in the configuration to use the terminal interface.")
-		return ExitNotBuiltYet
 	case "cli":
 		sayln(env.Stdout, "ui.interface is cli: the commands are the interface. 'gitbox --help' lists them; set ui.interface to tui or auto to use the terminal interface.")
 		return ExitOK

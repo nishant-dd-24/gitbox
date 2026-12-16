@@ -26,11 +26,16 @@ func TestParseUI(t *testing.T) {
 	if o, err := Parse([]string{"ui", "default"}); err != nil || o.Repo != "" {
 		t.Errorf("default: %+v %v", o, err)
 	}
+	if o, err := Parse([]string{"ui", "default", "--web", "--ui-port=8765", "--no-open"}); err != nil || !o.Web || o.UIPort != 8765 || !o.NoOpen {
+		t.Errorf("web: %+v %v", o, err)
+	}
 	if CmdUI.String() != "ui" {
 		t.Errorf("CmdUI is %q", CmdUI)
 	}
 	for _, bad := range [][]string{
 		{"ui"}, {"ui", "a/b", "c/d"}, {"ui", "a/b", "--profile", "loose"}, {"ui", "a/b", "--yes"}, {"ui", "a/b", "--config"},
+		{"ui", "a/b", "--ui-port", "8080"}, {"ui", "a/b", "--no-open"}, {"ui", "a/b", "--web", "--ui-port", "0"},
+		{"ui", "a/b", "--web", "--ui-port", "65536"}, {"ui", "a/b", "--web", "--ui-port", "http"}, {"ui", "a/b", "--web", "--ui-port"},
 	} {
 		if _, err := Parse(bad); err == nil {
 			t.Errorf("%v accepted", bad)
@@ -52,9 +57,6 @@ func TestUIFollowsTheConfiguredInterface(t *testing.T) {
 		var out, errb bytes.Buffer
 		code := Main([]string{"ui", "octo/hello", "--config", path}, Env{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb})
 		return code, out.String(), errb.String()
-	}
-	if code, _, errs := run("web"); code != ExitNotBuiltYet || !strings.Contains(errs, "web interface is not built yet") {
-		t.Errorf("web: %d %q", code, errs)
 	}
 	if code, out, _ := run("cli"); code != ExitOK || !strings.Contains(out, "'gitbox --help' lists them") {
 		t.Errorf("cli: %d %q", code, out)
