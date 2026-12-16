@@ -244,3 +244,71 @@ func TestUIAtThreeSizes(t *testing.T) {
 		})
 	}
 }
+
+// TestUIEditKey: e in the real TUI hands the terminal to the configured
+// editor in its own sandboxed session, then takes it back and reads the
+// workspace again (D-070).
+func TestUIEditKey(t *testing.T) {
+	e := setup(t)
+	base := t.TempDir()
+	os.Chmod(base, 0o700)
+	cfg := filepath.Join(base, "c.json")
+	script := `[ -e made-by-editor.txt ] && exit 3; printf 'edited in %s\n' "$PWD" >> "$1"; : > made-by-editor.txt`
+	conf := fmt.Sprintf(`{"workspace_root":%q,"profile":"standard","ui":{"experience":"advanced"},"editor":["/bin/sh","-c",%q,"editor"]}`, base+"/workspaces", script)
+	if err := os.WriteFile(cfg, []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The workspace is made by a first session, as Gitbox makes it.
+	ws := filepath.Join(base, "workspaces", "default")
+	first := exec.Command(e.self, "--config", cfg, "--", "sh", "-c",
+		"git init -q -b main && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m first && printf 'hello\\n' > notes.txt")
+	first.Dir = t.TempDir()
+	if out, err := first.CombinedOutput(); err != nil {
+		t.Fatalf("first session: %v\n%s", err, out)
+	}
+
+	h := newHostTerminal(t)
+	pty.SetSize(h.slave.Fd(), pty.Size{Rows: 24, Cols: 80})
+	c := exec.Command(e.self, "ui", "default", "--config", cfg)
+	c.Dir = t.TempDir()
+	c.Env = append(os.Environ(), "TERM=xterm-256color", "VISUAL=false")
+	c.Stdin, c.Stdout, c.Stderr = h.slave, h.slave, h.slave
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	t.Cleanup(func() {
+		if c.ProcessState == nil {
+			c.Process.Kill()
+			<-done
+		}
+	})
+
+	h.waitFor(t, "notes.txt")
+	screens := strings.Count(h.out.String(), "\x1b[?1049h")
+	h.master.Write([]byte("e"))
+	// The terminal is given back for the editor, then taken again, and
+	// the file the editor made is read.
+	waitForMore(t, h, "\x1b[?1049h", screens)
+	h.waitFor(t, "made-by-editor.txt")
+	b, err := os.ReadFile(filepath.Join(ws, "notes.txt"))
+	if err != nil || string(b) != "hello\nedited in /workspace\n" {
+		t.Errorf("notes.txt: %q %v", b, err)
+	}
+	// An editor that fails: the screen comes back and says how it ended.
+	screens = strings.Count(h.out.String(), "\x1b[?1049h")
+	h.master.Write([]byte("e"))
+	waitForMore(t, h, "\x1b[?1049h", screens)
+	h.waitFor(t, "The editor's session ended with status 3.")
+	h.master.Write([]byte("q"))
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("gitbox ui: %v\n%q", err, h.out.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("gitbox ui did not quit:\n%q", h.out.String())
+	}
+}

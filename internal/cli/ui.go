@@ -184,7 +184,10 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 	if self, err := os.Executable(); err == nil {
 		o.Edit = func(path string) *exec.Cmd {
 			cmd := exec.Command(self, editCommand(opts, name, path)...)
-			cmd.Stderr = notes
+			// The terminal itself, not the TUI's reader: through a pipe the
+			// editor would have no terminal, and Wait would hold on until
+			// the next key press.
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, notes
 			return cmd
 		}
 	}

@@ -55,9 +55,14 @@ func (m *Model) edited(msg editedMsg) tea.Cmd {
 	switch {
 	case msg.err == nil:
 	case errors.As(msg.err, &ee):
-		if !said {
-			m.say(true, fmt.Sprintf("The editor's session ended with status %d.", ee.ExitCode()))
+		// The status first, always: what the session said last may be a
+		// note of its own and not why it ended, and a narrow screen cuts
+		// the line's end.
+		text := fmt.Sprintf("The editor's session ended with status %d.", ee.ExitCode())
+		if said {
+			text += " It said: " + m.notice
 		}
+		m.say(true, text)
 	default:
 		m.say(true, "The editor could not be started: "+textsafe.Line(msg.err.Error(), 300))
 	}

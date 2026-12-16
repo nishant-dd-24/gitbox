@@ -97,8 +97,28 @@ func Run(ctx context.Context, o Options) error {
 		go p.Send(teardownMsg{t})
 	}
 	defer o.Ledger.attach(nil)
-	o.Notes.notify(func() { p.Send(notesMsg{}) })
+	// A note never waits on the screen: while an editor has the terminal
+	// (D-070) the screen reads no messages, and the editor's session,
+	// whose standard error the notes are, would wait on it in turn.
+	// Waiting notes become one message.
+	noted := make(chan struct{}, 1)
+	o.Notes.notify(func() {
+		select {
+		case noted <- struct{}{}:
+		default:
+		}
+	})
 	defer o.Notes.notify(nil)
+	go func() {
+		for {
+			select {
+			case <-noted:
+				p.Send(notesMsg{})
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 	defer o.SignIn.attach(nil)
 	_, err := p.Run()
 	return err

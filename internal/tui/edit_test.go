@@ -48,11 +48,13 @@ func TestEditKey(t *testing.T) {
 		t.Error("the changes stayed open after the editor")
 	}
 
-	// What the editor's session said is shown; else its status.
+	// A failed session's status is shown, then what it said last.
 	notes.Write([]byte("workspace octo/hello is in use by another Gitbox session\n"))
 	hn.send(editedMsg{path: "both.go", err: exitErr(t, 3)})
-	hn.has("in use by another Gitbox session")
-	hn.lacks("status 3")
+	hn.has("The editor's session ended with status 3. It said: workspace")
+	if !strings.HasSuffix(hn.m.notice, "It said: workspace octo/hello is in use by another Gitbox session") {
+		t.Errorf("notice %q", hn.m.notice)
+	}
 	hn.send(editedMsg{path: "both.go", err: exitErr(t, 3)})
 	hn.has("The editor's session ended with status 3.")
 	hn.send(editedMsg{err: errors.New("exec: no such file")})
