@@ -66,6 +66,24 @@ func TestCleanupRetriesAndReport(t *testing.T) {
 	if hung.Load() != 1 || broken.Load() != 3 {
 		t.Errorf("hung step started %d times, broken step %d times", hung.Load(), broken.Load())
 	}
+	tr := teardownReport(Params{GitOp: &GitOp{Name: "status"}}, rs, false)
+	if tr.What != "status" || tr.Destroyed || len(tr.Steps) != len(want) || tr.Ended.IsZero() {
+		t.Fatalf("teardown %+v", tr)
+	}
+	for i, w := range []CleanupStep{
+		{Name: "close proxy", State: "done", Tries: 3},
+		{Name: "kill sandbox", State: "TIMED OUT", Tries: 1, Err: "did not finish within 100ms"},
+		{Name: "remove dir", State: "FAILED", Tries: 3, Err: "directory busy"},
+		{Name: "revoke", State: "SKIPPED", Tries: 1, Err: "not available"},
+		{Name: "release lock", State: "done", Tries: 1},
+	} {
+		if tr.Steps[i] != w {
+			t.Errorf("teardown step %d: %+v, want %+v", i, tr.Steps[i], w)
+		}
+	}
+	if tr := teardownReport(Params{Upload: &Upload{}}, nil, true); tr.What != "recovery upload" || !tr.Destroyed {
+		t.Errorf("upload teardown %+v", tr)
+	}
 	rep := cleanupReport(rs)
 	for _, line := range []string{
 		"session NOT fully destroyed",

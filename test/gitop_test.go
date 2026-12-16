@@ -60,9 +60,25 @@ func TestGitOpInSandbox(t *testing.T) {
 	st := recoveryStore(t, p, "ops")
 	before, _ := st.List()
 
+	// PLAN 15.5: the interface hears how the sandbox was taken apart.
+	var teardown []session.TeardownReport
+	p.Teardown = func(r session.TeardownReport) { teardown = append(teardown, r) }
 	r, err := run(false)
 	if err != nil {
 		t.Fatalf("status: %v\n%s", err, msgs)
+	}
+	p.Teardown = nil
+	if len(teardown) != 1 || teardown[0].What != "status" || !teardown[0].Destroyed {
+		t.Fatalf("teardown %+v", teardown)
+	}
+	states := map[string]string{}
+	for _, s := range teardown[0].Steps {
+		states[s.Name] = s.State
+	}
+	for _, name := range []string{"terminate sandbox", "remove runtime directory", "release workspace lock"} {
+		if states[name] != "done" {
+			t.Errorf("teardown step %q: %q in %+v", name, states[name], teardown[0].Steps)
+		}
 	}
 	if r.Status.Branch != "main" || len(r.Status.Files) != 1 || r.Status.Files[0].Path != "new.txt" {
 		t.Fatalf("status = %+v", r.Status)

@@ -91,6 +91,10 @@ type Params struct {
 	// the code while the session waits. The code is also written to
 	// Stderr, as always.
 	SignInCode func(*auth.Code)
+	// Teardown, when set, hears every cleanup step's result once the
+	// session's cleanup has run, so an interface can show how the
+	// sandbox was taken apart (PLAN 15.5).
+	Teardown func(TeardownReport)
 	// Upload makes this a recovery upload session (PLAN 12.7, D-052).
 	Upload *Upload
 	// GitOp makes this a Git operation session (PLAN 13.1, D-053).
@@ -180,7 +184,11 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		}
 		m.Terminate(reason)
 		_ = m.To(Cleaning, "")
-		if results, cerr := cleanup.run(); cerr != nil {
+		results, cerr := cleanup.run()
+		if p.Teardown != nil {
+			p.Teardown(teardownReport(p, results, cerr == nil))
+		}
+		if cerr != nil {
 			_ = m.To(Failed, cerr.Error())
 			fmt.Fprint(p.Stderr, cleanupReport(results))
 			if err == nil {
@@ -725,6 +733,49 @@ func runBounded(fn func() error, timeout time.Duration) (err error, ok bool) {
 	case <-t.C:
 		return nil, false
 	}
+}
+
+// TeardownReport is how one session's sandbox was taken apart.
+type TeardownReport struct {
+	// What names the session: a Git operation's name, "recovery upload"
+	// or "session".
+	What  string
+	Ended time.Time
+	// Steps are in the order they ran.
+	Steps []CleanupStep
+	// Destroyed: every step was done or skipped. Otherwise the session
+	// ended NOT fully destroyed, as cleanupReport says.
+	Destroyed bool
+}
+
+// CleanupStep is one cleanup step's result. State is "done", "SKIPPED"
+// (it could not apply; never shown as done), "FAILED" or "TIMED OUT".
+type CleanupStep struct {
+	Name, State string
+	Tries       int
+	Err         string // why, for any state but done
+}
+
+func teardownReport(p Params, rs []stepResult, destroyed bool) TeardownReport {
+	r := TeardownReport{What: "session", Ended: time.Now(), Destroyed: destroyed}
+	switch {
+	case p.GitOp != nil:
+		r.What = p.GitOp.Name
+	case p.Upload != nil:
+		r.What = "recovery upload"
+	}
+	for _, s := range rs {
+		c := CleanupStep{Name: s.name, State: s.state, Tries: s.tries}
+		if s.err != nil && s.state != "done" {
+			c.Err = s.err.Error()
+			var sk skipped
+			if errors.As(s.err, &sk) {
+				c.Err = sk.reason
+			}
+		}
+		r.Steps = append(r.Steps, c)
+	}
+	return r
 }
 
 // cleanupReport is what the user is shown when cleanup is incomplete:
