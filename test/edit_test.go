@@ -8,8 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/pty"
 )
 
 // `gitbox edit` runs the editor in a session's sandbox, on the
@@ -82,5 +85,59 @@ func TestEditRunsTheEditorInTheSandbox(t *testing.T) {
 	os.WriteFile(cfg, b, 0o600)
 	if code, out := run([]string{"VISUAL=false", "EDITOR=true"}, "edit", "default", "notes.txt"); code != 1 {
 		t.Errorf("VISUAL=false: exit %d, want 1\n%s", code, out)
+	}
+}
+
+// A real editor, vim, on a real terminal through `gitbox edit`: keys
+// typed on the host's terminal reach it in the sandbox, and what it
+// writes lands in the workspace (D-070).
+func TestEditWithVimOnATerminal(t *testing.T) {
+	e := setup(t)
+	if _, err := exec.LookPath("vim"); err != nil {
+		t.Skip("no vim here")
+	}
+	base := t.TempDir()
+	os.Chmod(base, 0o700)
+	cfg := filepath.Join(base, "c.json")
+	b, _ := json.Marshal(map[string]any{
+		"workspace_root": base + "/workspaces", "profile": "standard",
+		"editor": []string{"vim", "-u", "NONE", "-i", "NONE", "-N", "-n"},
+	})
+	if err := os.WriteFile(cfg, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ws := gitboxMakes(t, filepath.Join(base, "workspaces"), "")
+	os.WriteFile(filepath.Join(ws, "notes.txt"), []byte("hello\n"), 0o600)
+
+	h := newHostTerminal(t)
+	pty.SetSize(h.slave.Fd(), pty.Size{Rows: 24, Cols: 80})
+	c := exec.Command(e.self, "edit", "--config", cfg, "default", "notes.txt")
+	c.Dir = t.TempDir()
+	c.Env = append(os.Environ(), "TERM=xterm-256color")
+	c.Stdin, c.Stdout, c.Stderr = h.slave, h.slave, h.slave
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	t.Cleanup(func() {
+		if c.ProcessState == nil {
+			c.Process.Kill()
+			<-done
+		}
+	})
+	h.waitFor(t, "notes.txt")
+	h.master.Write([]byte("A, from vim\x1b:wq\r"))
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("gitbox edit: %v\n%q", err, h.out.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("vim did not end:\n%q", h.out.String())
+	}
+	if got, _ := os.ReadFile(filepath.Join(ws, "notes.txt")); string(got) != "hello, from vim\n" {
+		t.Errorf("notes.txt: %q", got)
 	}
 }
