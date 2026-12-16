@@ -46,7 +46,7 @@ func TestJournalInterrupted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	j.Append(Record{Type: JournalStart, Repo: "o/r", BootID: "boot-1"})
+	j.Append(Record{Type: JournalStart, Repo: "o/r", Mode: "isolated", BootID: "boot-1"})
 	j.Append(Record{Type: JournalSnapshot, Snapshot: snap1})
 	j.Append(Record{Type: JournalSnapshot, Snapshot: "../../etc"})
 	j.f.Close() // killed: no end record, lock released
@@ -56,7 +56,7 @@ func TestJournalInterrupted(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	i := got[0]
-	if i.Session != sessA || i.Repo != "o/r" || i.Torn || i.Dirty || len(i.Snapshots) != 1 || i.Snapshots[0] != snap1 {
+	if i.Session != sessA || i.Repo != "o/r" || i.Mode != "isolated" || i.Torn || i.Dirty || len(i.Snapshots) != 1 || i.Snapshots[0] != snap1 {
 		t.Fatalf("%+v", i)
 	}
 	if !i.SameBoot("boot-1") || i.SameBoot("boot-2") || (Interrupted{}).SameBoot("") {

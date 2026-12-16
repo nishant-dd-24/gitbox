@@ -18,6 +18,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
+	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
@@ -280,7 +281,7 @@ func openJournal(p Params, stateDir, id string, wid workspace.ID, log *logx.Logg
 	}
 	j, err := recovery.OpenJournal(stateDir, id)
 	if err == nil {
-		err = j.Append(recovery.Record{Type: recovery.JournalStart, Repo: wid.String(), BootID: bootID(), PID: os.Getpid()})
+		err = j.Append(recovery.Record{Type: recovery.JournalStart, Repo: wid.String(), Mode: runtimedir.ModeIsolated, BootID: bootID(), PID: os.Getpid()})
 		if err != nil {
 			j.Discard()
 		}

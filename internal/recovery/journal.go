@@ -52,6 +52,7 @@ type Record struct {
 	Repo     string    `json:"repo,omitempty"`     // start
 	BootID   string    `json:"boot_id,omitempty"`  // start
 	PID      int       `json:"pid,omitempty"`      // start: the supervisor
+	Mode     string    `json:"mode,omitempty"`     // start: isolated or trusted (D-071); empty before modes, which was isolated
 	Snapshot string    `json:"snapshot,omitempty"` // snapshot-written
 	Outcome  string    `json:"outcome,omitempty"`  // end
 }
@@ -183,6 +184,7 @@ func ReadJournal(r io.Reader) (recs []Record, torn bool, err error) {
 type Interrupted struct {
 	Session   string
 	Repo      string
+	Mode      string // "isolated" or "trusted"; empty in journals from before modes
 	Started   time.Time
 	BootID    string
 	Snapshots []string // snapshot ids it recorded, oldest first
@@ -264,7 +266,7 @@ func inspectJournal(p, session string) (*Interrupted, bool, error) {
 	for _, r := range recs {
 		switch r.Type {
 		case JournalStart:
-			i.Repo, i.Started, i.BootID = r.Repo, r.Time, r.BootID
+			i.Repo, i.Mode, i.Started, i.BootID = r.Repo, r.Mode, r.Time, r.BootID
 		case JournalSnapshot:
 			if snapshotRe.MatchString(r.Snapshot) {
 				i.Snapshots = append(i.Snapshots, r.Snapshot)

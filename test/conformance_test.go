@@ -173,9 +173,13 @@ func TestSupervisorSIGKILLTakesSandboxDown(t *testing.T) {
 	// boot.
 	got, err := recovery.ScanJournals(m.StateDir)
 	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	if err != nil || len(got) != 1 || got[0].Session != left[0] || got[0].Repo != "octo/crash" ||
+	if err != nil || len(got) != 1 || got[0].Session != left[0] || got[0].Repo != "octo/crash" || got[0].Mode != runtimedir.ModeIsolated ||
 		!got[0].SameBoot(strings.TrimSpace(string(boot))) || got[0].Dirty || got[0].Torn {
 		t.Fatalf("interrupted session not found in the journal: %+v %v", got, err)
+	}
+	// D-071: the mode is recorded in session.json as well as the journal.
+	if meta, err := runtimedir.ReadMeta(base, left[0]); err != nil || meta.Mode != runtimedir.ModeIsolated {
+		t.Fatalf("session.json mode %q, want isolated: %v", meta.Mode, err)
 	}
 	out, err := exec.Command(e.self, "--cleanup").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "removed stale session "+left[0]) {

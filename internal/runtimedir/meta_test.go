@@ -35,6 +35,10 @@ func TestMetaRoundTripAndLiveness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if m.ModeName() != ModeIsolated {
+		t.Fatalf("mode %q before any was set, want isolated", m.ModeName())
+	}
+	m.Mode, m.SignIn = ModeTrusted, "every-operation"
 	if err := d.WriteMeta(m); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +49,7 @@ func TestMetaRoundTripAndLiveness(t *testing.T) {
 		t.Fatalf("mode %o", fi.Mode().Perm())
 	}
 	got, err := ReadMeta(base, "0123456789abcdef")
-	if err != nil || got.SupervisorPID != os.Getpid() || got.Workspace != "octo/x" || got.SupervisorStart == 0 {
+	if err != nil || got.SupervisorPID != os.Getpid() || got.Workspace != "octo/x" || got.SupervisorStart == 0 || got.ModeName() != ModeTrusted || got.SignIn != "every-operation" {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if !got.SupervisorAlive() {

@@ -39,7 +39,7 @@ func runList(cfg *config.Config, env Env) int {
 		case w.Missing:
 			notes = append(notes, "directory missing")
 		case live[w.ID.String()]:
-			notes = append(notes, "in use by a running session")
+			notes = append(notes, "in use by a running Isolated session")
 		}
 		if st := stores[w.ID.Repo]; st != nil {
 			if snaps, err := st.List(); err == nil && len(snaps) > 0 {

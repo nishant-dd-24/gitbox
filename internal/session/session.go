@@ -359,6 +359,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		meta.Cgroup = cg.Path
 	}
 	meta.FilterHash, meta.Debugging = filterHash, p.AllowDebugging
+	meta.Mode = runtimedir.ModeIsolated
 	meta.InstallScripts = installScriptsState(p.InstallScripts)
 	if tok != nil {
 		meta.Credential = &runtimedir.Credential{Kind: string(tok.Kind), Expires: tok.Expires.UTC()}

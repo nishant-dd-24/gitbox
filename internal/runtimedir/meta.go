@@ -36,6 +36,26 @@ type Meta struct {
 	// with, never the credential itself, so that a sweep after a crash
 	// can say what GitHub still accepts (D-081).
 	Credential *Credential `json:"credential,omitempty"`
+	// Mode is ModeIsolated or ModeTrusted (D-071); empty in a file
+	// written before modes existed, which was Isolated.
+	Mode string `json:"mode,omitempty"`
+	// SignIn is a Trusted session's sign-in policy, "session" or
+	// "every-operation" (D-079).
+	SignIn string `json:"sign_in,omitempty"`
+}
+
+// Modes recorded in session.json and the journal (D-071).
+const (
+	ModeIsolated = "isolated"
+	ModeTrusted  = "trusted"
+)
+
+// ModeName is the session's mode, Isolated when none was recorded.
+func (m Meta) ModeName() string {
+	if m.Mode == "" {
+		return ModeIsolated
+	}
+	return m.Mode
 }
 
 // Credential describes a session's GitHub credential without its

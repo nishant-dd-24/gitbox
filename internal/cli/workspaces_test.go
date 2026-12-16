@@ -120,7 +120,7 @@ func TestListShowsWorkspaceInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, out, e := runIn(t, "", "--list", "--config", cfg)
-	if c != ExitOK || !strings.Contains(out, "octo/busy") || !strings.Contains(out, "(in use by a running session)") || strings.Count(out, "in use") != 1 {
+	if c != ExitOK || !strings.Contains(out, "octo/busy") || !strings.Contains(out, "(in use by a running Isolated session)") || strings.Count(out, "in use") != 1 {
 		t.Fatalf("list: %d %q %q", c, out, e)
 	}
 	// And --destroy is refused while it runs: the session holds the
