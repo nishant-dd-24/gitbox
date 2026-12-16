@@ -2,7 +2,7 @@
 
 Design for the Trusted Mode addendum ([Trusted-Mode-Addendum.md](Trusted-Mode-Addendum.md)), written before any
 code as its §12 requires. Decisions: DECISIONS.md D-071 to D-077. Tasks: PLAN.md Phase 18.
-Status: **design, waiting for Nishant's review of §2 (credential brokerage) before any build task starts.**
+Status: **accepted** (Nishant, 16 Dec: "Build as proposed"). §8's three questions were answered as recommended.
 
 Terms. *Supervisor*: the `gitbox` process the user starts. *Native repository*: the user's own working tree and
 `.git` at the path they name. *Network step*: the only part of an operation that reaches GitHub. *Local step*:
@@ -87,7 +87,7 @@ Why this shape:
 ### 2.4 Revocation (TR-AUTH-007/008)
 
 - Client-ID endpoints need the secret (F6): not usable.
-- `POST /credentials/revoke` (F7) works without the secret. Proposed (D-073 b, **needs Nishant's word**, it also changes Isolated Mode): after each network step, submit the token for revocation and report "remote revocation: requested (GitHub accepted it; GitHub emails you each time)", then confirm with `GET /user` answering 401, reported as "confirmed" or "not confirmed yet". Cost: one notification from GitHub per network step and the 60-an-hour limit per address. Without it: local wipe, and the report says "remote revocation: not done; this GitHub App credential stops working at HH:MM" or, for an OAuth App credential, "does not expire; withdraw it at github.com/settings/applications".
+- `POST /credentials/revoke` (F7) works without the secret. Accepted (D-073 b, Nishant 16 Dec; it also applies to Isolated Mode): after each network step, submit the token for revocation and report "remote revocation: requested (GitHub accepted it; GitHub emails you each time)", then confirm with `GET /user` answering 401, reported as "confirmed" or "not confirmed yet". Cost: one notification from GitHub per network step and the 60-an-hour limit per address. Without it: local wipe, and the report says "remote revocation: not done; this GitHub App credential stops working at HH:MM" or, for an OAuth App credential, "does not expire; withdraw it at github.com/settings/applications".
 - Either way, a crash, power loss or network failure leaves the token valid until expiry, and the next start says so (addendum §5.2).
 
 ## 3. Native repository access (D-074)

@@ -210,7 +210,7 @@ Research and design first (addendum §12). No build task starts before Nishant h
 |----|------|--------|
 | 18.0 | Save the addendum; map it onto the code (one Git service, explicit remotes, per-step sign-in) | done |
 | 18.1 | Research §12 items 1–6 and write the design and ADRs D-071 to D-077, with the transfer-repository prototype | done |
-| 18.2 | Nishant reviews the broker design (D-073) and answers: default mode, remote revocation, local steps native | waiting |
+| 18.2 | Nishant reviews the broker design (D-073) and answers: default mode, remote revocation, local steps native | done: "Build as proposed" (16 Dec) |
 | 18.3 | Prove the broker boundary first: transfer repository, network step sandbox with only the transfer repository and native objects, tests that a hostile `core.alternateRefsCommand`, hook, `credential.helper`, `sshCommand`, `ext::` remote, fsmonitor and filter in the native repository never run during a network step and never see the token | todo |
 | 18.4 | `--mode` parsing and validation, refusals, no fallback, mode in session.json, journal, `--status` (D-071) | todo |
 | 18.5 | Native repository registry, opening checks, origin mapping and confirmation, Gitbox lock, Git lock-file refusals (D-074) | todo |
@@ -221,4 +221,5 @@ Research and design first (addendum §12). No build task starts before Nishant h
 | 18.10 | Session lifecycle: journal, cleanup report, crash sweep of transfer repositories, `--panic`, never signalling other processes; non-dumpable supervisor checked by a test (D-076, F8) | todo |
 | 18.11 | TUI and web: mode line on every screen, the three statements of addendum §6, Trusted target in headers | todo |
 | 18.12 | Test suite of addendum §10 (repository, credential, recovery, lifecycle, compatibility), as an unprivileged user on bwrap and in CI on Podman | todo |
+| 18.14 | Remote revocation after each network step, both modes (D-073 b): request, confirm, report honestly | todo |
 | 18.13 | Docs: THREAT_MODEL Trusted section, USER-GUIDE, README; acceptance §11 checked item by item | todo |
