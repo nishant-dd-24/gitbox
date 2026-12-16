@@ -263,6 +263,8 @@ D-080 (16 Dec). Nishant asked that a crash also destroy the signed-in sandbox an
 
 D-081 (16 Dec). Nishant asked to take five review points into account: real token lifetime, cleanup on the next start, every sandbox process ends, honest wording, no credential on disk, swap, dumps or logs. Each is recorded in D-081 with its test; the Authorization header copy outside locked memory is a stated limit, and the cgroup path on a crash is UNVERIFIED on this host. Removing the protection made the kill test and the non-dumpable check fail, as they should; the detached-process and sweep-advice tests were not tried that way. Under Podman and Docker the crash tests check that the sweep removes the session's container.
 
+18.15 (16 Dec). The courier's broker has no socket path: the supervisor passes one end of a socket pair as descriptor 7 and the port forwarder sends a new socket over it for each connection (fdpass). Tests: fdpass refuses anything but one connected unix stream socket per message; the courier session leaves no socket in the runtime directory and only the forwarder holds the control socket. Podman and Docker refuse the courier for now.
+
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
 |---|-----------|--------|

@@ -114,6 +114,8 @@ supervisor (user's namespaces, non-dumpable, holds the token in the broker)
 
 The courier dies with the session through `--die-with-parent`, the parent-death signal on the backend process and the session cgroup; `--cleanup` and the next start sweep what a dead session left.
 
+The broker is reached only through descriptor 7, a socket pair the supervisor creates; the port forwarder inside sends a new connected socket over it for each Git connection. No file in the runtime directory leads to the broker. Podman and Docker cannot pass the descriptor yet, so a courier is refused there.
+
 ### 2c. When Gitbox crashes (D-080, 16 Dec)
 
 The courier is killed with Gitbox. The token is not revoked: it exists only in Gitbox's memory, and Nishant chose not to have a separate guard process hold a copy. GitHub stops accepting it at the expiry it reported at sign-in (8 h for a GitHub App user token while the app's token expiry is on; none for an OAuth App token from the fallback sign-in, which works until the user removes it in GitHub's settings).
