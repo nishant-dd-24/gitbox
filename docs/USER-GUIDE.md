@@ -271,6 +271,103 @@ this too.
 long without terminal activity (0 means no limit). Such a session exits
 with status 124.
 
+## Trusted Mode
+
+Isolated Mode, the default, puts a GitHub repository in a sandbox and
+keeps your computer away from it. Trusted Mode is for a repository you
+already have on this computer and trust: your own editor, terminal and
+tools keep working on it where it is, outside any sandbox, and Gitbox
+gives you its reviewed Git operations, recovery copies and a GitHub
+sign-in that your other programs never see. Nothing chooses Trusted Mode
+for you, and a failed Isolated start never falls back to it.
+
+```sh
+gitbox --mode trusted ~/src/app              # the interface ui.interface names
+gitbox ui --mode trusted ~/src/app --web     # the web interface
+gitbox git --mode trusted ~/src/app status   # any git operation, as above
+gitbox git --mode trusted ~/src/app upload
+gitbox recover list --mode trusted ~/src/app
+gitbox activity --mode trusted ~/src/app
+gitbox --mode trusted --sign-in-every-time ~/src/app
+```
+
+A path must start with `/`, `./`, `../` or `~/`, so it can never be taken
+for OWNER/REPO. `gitbox edit` is Isolated only: in Trusted Mode you use
+your own editor.
+
+**Opening a folder.** The first time, Gitbox asks whether to open it and
+names the GitHub repository it will upload to and fetch from, read from
+the folder's `origin`. It accepts `https://github.com/OWNER/REPO`,
+`git@github.com:OWNER/REPO` and `ssh://git@github.com/OWNER/REPO`; any
+other origin means the folder is local only, and uploads and fetches are
+refused with the reason. It asks again when the folder was moved,
+replaced or made again, or when its origin changed. Refused: a folder you
+do not own, one without a `.git` directory (worktrees and submodules,
+whose `.git` is a file, are not supported yet), a bare repository, your
+home folder, `/`, anything inside Gitbox's own directories, and a folder
+another Gitbox session already has open.
+
+**What runs where.** Every local step (status, save, combine, switch and
+the rest) runs as your own Git would: your configuration, your name and
+email, your hooks, filters and signing. Gitbox passes no identity of its
+own. Only the network part of `upload` and `get` runs in a sandbox, on a
+separate copy of the branches being sent or fetched, with read-only access
+to your repository's objects and nothing else of yours. Your hooks,
+credential helpers and other programs the repository names never run in
+that sandbox, and nothing Gitbox runs ever holds the sign-in.
+
+**Signing in.** By default you sign in once per session, at the first
+upload or fetch; a sandbox stays up, idle, for later ones and ends with
+the session. With `--sign-in-every-time`, or `"trusted": {"sign_in":
+"every-operation"}` in the configuration, you sign in for each upload and
+fetch instead, and each sign-in ends with its operation. On Podman and
+Docker Gitbox cannot keep one sign-in safely, so it tells you and signs in
+for each operation. Gitbox installs no credential helper and changes none
+of your Git configuration: your own `git push` keeps using whatever
+credentials you already had.
+
+**When the session ends**, Gitbox asks GitHub to withdraw the credential
+and says whether GitHub confirmed it. GitHub emails you each time.
+Confirmation means GitHub no longer accepts it; otherwise Gitbox says when
+it stops working (8 hours for a GitHub App sign-in) or, for the OAuth App
+fallback, where to withdraw it in GitHub's settings. If Gitbox is killed,
+the credential is wiped from memory with it but GitHub was not asked, and
+the next start says how long GitHub still accepts it.
+
+**Recovery copies are required.** Trusted Mode works on your only copy, so
+it does not start with `recovery.enabled` set to false. A copy is taken
+when a session starts, when it ends and before every operation that
+writes. Files that kept changing while they were copied are named, never
+called complete. `gitbox recover restore ID` writes a copy into a new
+folder and never into your repository; `recover upload ID` sends it to a
+new branch of the folder's GitHub repository after you review it.
+Discarding copies frees their space once no session of that folder runs.
+
+**Your other programs keep working on the folder.** Gitbox looks at the
+repository every 2 seconds and shows what changed. Every plan you review
+carries what the repository looked like; if the branch, a checkpoint, the
+staged files or the working tree changed after you reviewed it, Gitbox
+refuses to carry it out and asks you to review again. A `git status` run
+by another program can rewrite Git's index, and that counts as a change
+too. This narrows the window, it does not close it: a change made after
+the last check and before Git does its work is not seen. Gitbox never
+removes or waits out Git's own lock files; if one is there it names the
+file and stops.
+
+**Ending a session** with Ctrl-C or a signal lets a Git step that has
+started finish (a checkpoint is never left half made), then cleans up. It
+never stops your editor or any process Gitbox did not start, and it never
+changes your repository on the way out. A merge or rebase left unfinished,
+by Gitbox or by your own Git, is shown first at the next start.
+
+**What Trusted Mode does not protect against.** Your editor, terminal and
+every program you run have your full access to the folder and to the rest
+of your account, as they always do. A hostile program running as you can
+reach Gitbox's broker during an upload or fetch and push within the same
+rules, or simply use your own credentials. Trusted Mode keeps Gitbox's
+sign-in away from the repository's own hooks and helpers; it does not make
+your computer safe to run untrusted code. For that, use Isolated Mode.
+
 ## Troubleshooting
 
 Each entry is a line `gitbox --check` can mark `FAIL`.
