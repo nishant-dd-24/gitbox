@@ -789,6 +789,24 @@ const scenarios = {
     audit("ended elsewhere");
   },
 
+  // A Trusted session: the bar says so on every view, the Inspector gives
+  // the addendum's three statements, the report names the mode.
+  async trusted() {
+    const iso = () => doc.getElementById("isolation");
+    for (const v of ["#workbench", "#activity", "#inspector"]) {
+      await go(v);
+      expect(iso().textContent === "Trusted Mode · your own folder" && iso().classList.contains("trusted"), v + ": the bar: " + iso().textContent);
+    }
+    expect(has("Trusted Mode, on /home/ada/proj") && has("First fact.") && has("Second fact.") && has("Third fact."), "the Inspector's statements");
+    expect(has("Uploads and fetches run in a sandbox (bwrap, strict profile)"), "where uploads run");
+    expect(!has("Each operation runs in its own sandbox"), "an Isolated sentence in Trusted Mode");
+    await press("Copy report");
+    expect(clip.some((c) => c.includes("Mode: Trusted, Git as you on /home/ada/proj")), "the report names the mode");
+    audit("trusted, inspector");
+    await go("#workbench");
+    audit("trusted, workbench");
+  },
+
   async signin() {
     expect(has("Sign in to GitHub on your phone, not on this computer") && has("ABCD-1234") && /Expires in 1[34]:\d\d/.test(shown()), "the device sign-in");
     await press("Copy code");

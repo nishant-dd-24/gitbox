@@ -132,6 +132,19 @@
   function isolation() {
     const st = S.state;
     const c = st.contract;
+    if (st.trusted) {
+      // Trusted Mode works on the user's own folder; the bar says so on
+      // every view (addendum §6).
+      if (!c) return "Trusted Mode · your own folder · local only";
+      switch (st.level) {
+        case "beginner":
+          return "Trusted Mode · your own folder";
+        case "advanced":
+          return "Trusted Mode · Git as you · uploads in " + c.backend;
+        default:
+          return "Trusted Mode · Git as you · uploads and fetches in " + c.backend + " · " + c.profile;
+      }
+    }
     if (!c) return "No sandbox yet";
     const on = c.rows.filter((r) => r.enforced).length;
     switch (st.level) {
@@ -154,6 +167,7 @@
       else a.removeAttribute("aria-current");
     }
     byId("isolation").textContent = isolation();
+    byId("isolation").classList.toggle("trusted", !!st.trusted);
     const sel = byId("level");
     if (!sel.options.length) {
       for (const l of st.levels) sel.append(el("option", { value: l.id, text: l.name }));
@@ -597,7 +611,7 @@
     const back = button("Go back", backToChanges);
     yes.addEventListener("click", async () => {
       yes.disabled = back.disabled = true;
-      fill(slot, el("p", { class: "second", text: "Running. Each operation gets its own sandbox, taken apart when it ends." }));
+      fill(slot, el("p", { class: "second", text: S.state.trusted ? "Running. Git runs as you; an upload or fetch gets a sandbox of its own." : "Running. Each operation gets its own sandbox, taken apart when it ends." }));
       try {
         const r = await api("run", { id: rv.id, text: msg ? msg.value : "" });
         S.review = null;
@@ -833,7 +847,9 @@
 
   function report() {
     const st = S.state;
-    const out = ["Gitbox " + st.version + " · " + st.repo, "Sandbox: " + (st.sandbox || "none")];
+    const out = ["Gitbox " + st.version + " · " + st.repo];
+    if (st.trusted) out.push("Mode: Trusted, Git as you on " + st.trusted.path);
+    out.push("Sandbox: " + (st.sandbox || "none"));
     if (st.contract) {
       out.push("Isolation contract, checked " + when(st.contract.checked) + ":");
       for (const r of st.contract.rows) out.push((r.enforced ? "  ENFORCED      " : "  NOT ENFORCED  ") + r.what);
@@ -877,11 +893,16 @@
       el("section", { "aria-labelledby": "diag-h" }, el("h2", { id: "diag-h", text: "This computer, checked again" }),
         diag.childNodes.length ? diag : (diag.append(el("p", { class: "second small", text: "Not checked again in this session." })), diag)));
     let body = tables;
+    // A Trusted session says what it means before anything else.
+    const mode = st.trusted ? el("section", { class: "lines", "aria-labelledby": "mode-h" },
+      el("h2", { id: "mode-h", text: "Trusted Mode, on " + st.trusted.path }),
+      st.trusted.facts.map((f, i) => el("p", { class: i === st.trusted.facts.length - 1 ? "warn" : "", text: f })),
+      el("p", { text: c ? "Uploads and fetches run in a sandbox (" + st.sandbox + ") that holds only a copy made for them." : "This repository has no GitHub repository, so nothing is uploaded or fetched." })) : null;
     if (beginner()) {
       const on = c ? c.rows.filter((r) => r.enforced).length : 0;
       const done = st.teardowns.filter((t) => t.destroyed).length;
       body = el("div", { class: "lines" },
-        el("p", { text: c ? "Each operation runs in its own sandbox (" + st.sandbox + "), which is taken apart when the operation ends." : "No sandbox can start on this computer yet." }),
+        st.trusted ? null : el("p", { text: c ? "Each operation runs in its own sandbox (" + st.sandbox + "), which is taken apart when the operation ends." : "No sandbox can start on this computer yet." }),
         c ? el("p", { text: on + " of " + plural(c.rows.length, "protection") + " are enforced on this computer." }) : null,
         el("p", { class: st.broken ? "danger" : "", text: plural(done, "sandbox") + " taken apart so far in this session" + (st.broken ? "; " + st.broken + " not fully, which the details below show." : ".") }),
         el("p", { text: "Network access from a sandbox goes only to the hosts its profile allows." }),
@@ -899,7 +920,7 @@
     const pane = el("div", { class: "pane" },
       el("header", { class: "actions" },
         el("h1", { class: "mono", text: "ISOLATION CONTRACT · VERIFIED AT " + (c ? when(c.checked) || "an unrecorded time" : "never") }), rerun),
-      body,
+      mode, body,
       el("section", { "aria-labelledby": "log-h", class: "lines" },
         el("h2", { id: "log-h", text: "Session log" }),
         el("p", { class: "second small", text: "What each operation's session wrote. Gitbox never writes tokens or passwords here." }),

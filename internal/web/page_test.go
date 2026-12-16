@@ -70,6 +70,10 @@ func TestPageDrawsEveryView(t *testing.T) {
 			ws.hist = &gitop.Log{Commits: []gitop.Commit{{ID: "eeeeeeeeeeee", Subject: strings.Repeat("x", 500), Author: "B", When: 1767600000}}}
 		}},
 		{name: "clean", ws: func(ws *fakeWS) { ws.st.Files = nil }},
+		{name: "trusted", mod: func(o *Options) {
+			o.Trusted = &uiview.Trusted{Path: "/home/ada/proj", Facts: []string{"First fact.", "Second fact.", "Third fact."}}
+			o.EditCommand = ""
+		}},
 		{name: "signin", after: nil},
 		{name: "teardown", after: nil},
 	}

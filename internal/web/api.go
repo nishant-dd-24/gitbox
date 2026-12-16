@@ -59,6 +59,9 @@ type Options struct {
 	Explain bool
 	// Sandbox says what each operation runs in.
 	Sandbox string
+	// Trusted, when set, is a Trusted Mode session: the page says so in
+	// its top bar on every view, and the Inspector says what it means.
+	Trusted *uiview.Trusted
 	// EditCommand is the 'gitbox edit' command for this workspace, ready
 	// for a terminal, to which the page adds a file's path: the page
 	// starts nothing on this computer (D-070). Empty when Blocked.
@@ -428,6 +431,7 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		"levels":      levels,
 		"explain":     a.o.Explain,
 		"sandbox":     textsafe.Line(a.o.Sandbox, 200),
+		"trusted":     trustedOut(a.o.Trusted),
 		"blocked":     blocked,
 		"contract":    contractOut(a.o.Contract),
 		"teardowns":   tds,
@@ -1244,6 +1248,17 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 
 // editCommand is shown only as it is: a command the page had to change
 // to show safely would not be the command.
+func trustedOut(t *uiview.Trusted) any {
+	if t == nil {
+		return nil
+	}
+	facts := []string{}
+	for _, f := range t.Facts {
+		facts = append(facts, textsafe.Line(f, 300))
+	}
+	return map[string]any{"path": textsafe.Line(t.Path, 500), "facts": facts}
+}
+
 func editCommand(c string) string {
 	if c == "" || len(c) > 2000 || textsafe.Line(c, 0) != c {
 		return ""

@@ -13,6 +13,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/activity"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"github.com/nishant-dd-24/gitbox/internal/tui/theme"
+	"github.com/nishant-dd-24/gitbox/internal/uiview"
 )
 
 // Options are what the command line hands the TUI.
@@ -66,10 +67,7 @@ type Options struct {
 }
 
 // Trusted is what the TUI shows of a Trusted Mode session.
-type Trusted struct {
-	Path  string   // the user's own repository
-	Facts []string // addendum §6's three statements
-}
+type Trusted = uiview.Trusted
 
 // Run shows the TUI until the user quits.
 func Run(ctx context.Context, o Options) error {

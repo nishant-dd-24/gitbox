@@ -10,6 +10,13 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 )
 
+// Trusted is what an interface shows of a Trusted Mode session (D-071):
+// the user's own repository and the addendum's §6 statements.
+type Trusted struct {
+	Path  string
+	Facts []string
+}
+
 // Contract is what the chosen backend and profile promise on this host,
 // as the host check found it when Gitbox started.
 type Contract struct {

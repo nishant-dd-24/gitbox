@@ -54,6 +54,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent-primary
 /* Its own shadow would hide the focus ring; keep both. */
 .ledger nav a[aria-current="page"]:focus-visible { box-shadow: var(--focus-ring), inset 0 calc(-1 * var(--border-width)) 0 var(--accent-primary); }
 .ledger .isolation { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--ink-secondary); }
+/* Trusted Mode works on the user's own folder: the bar marks it on every view. */
+.ledger .isolation.trusted { color: var(--ink-primary); font-weight: var(--weight-semibold);
+  border: var(--border-width) solid var(--border-strong); border-radius: var(--radius-control); padding: 0 var(--space-2); }
 .ledger .busy { font-size: var(--text-sm); }
 .ledger .spacer { flex: 1; }
 .ledger label { font-size: var(--text-xs); color: var(--ink-secondary); display: flex; gap: var(--space-1); align-items: center; }
