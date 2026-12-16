@@ -1,0 +1,82 @@
+:root {
+  /* Surfaces (tinted toward warm archival paper; no pure #000/#fff) */
+  --bg-base: #F5F4EF;
+  --bg-recessed: #ECEAE3;
+  --bg-elevated: #FAF9F6;
+  --bg-hover: #E9E7DF;
+  --bg-warn-subtle: #FAF3E6;
+  --bg-danger-subtle: #FBECEB;
+  --bg-ok-subtle: #EAF4EE;
+
+  /* Borders */
+  --border-hairline: #D6D3C9;
+  --border-strong: #B8B4A7;
+
+  /* Ink */
+  --ink-primary: #18191B;
+  --ink-secondary: #55585C;
+  --ink-inverse: #FAF9F6;
+
+  /* Brand Accent (sole interactive hue) */
+  --accent-primary: #1B4D7E;
+  --accent-hover: #143B61;
+  --accent-subtle: #E8EFF6;
+
+  /* Semantic (state only) */
+  --state-ok: #1F6E43;
+  --state-warn: #9A5B13;
+  --state-danger: #B42318;
+
+  /* Diff */
+  --diff-add-bg: #E9F5EE;
+  --diff-add-ink: #165232;
+  --diff-del-bg: #FCECEB;
+  --diff-del-ink: #8E1B13;
+
+  /* Typography */
+  --font-sans: "IBM Plex Sans", sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+
+  --text-xs: 0.75rem;    /* 12px - tabular metadata */
+  --text-sm: 0.8125rem;  /* 13px - dense UI controls */
+  --text-base: 0.875rem; /* 14px - body & prose */
+  --text-lg: 1.125rem;   /* 18px - section headings */
+  --text-xl: 1.5rem;     /* 24px - page titles & device auth code */
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  --measure-prose: 65ch;
+
+  /* Spacing (4px base scale) */
+  --space-1: 0.25rem;  /* 4px */
+  --space-2: 0.5rem;   /* 8px */
+  --space-3: 0.75rem;  /* 12px */
+  --space-4: 1rem;     /* 16px */
+  --space-6: 1.5rem;   /* 24px */
+  --space-8: 2rem;     /* 32px */
+
+  /* Geometry */
+  --radius-control: 2px;
+  --radius-container: 4px;
+  --border-width: 1px;
+
+  /* Layout */
+  --topbar-height: 3rem;       /* 48px */
+  --rail-width: 18.75rem;      /* 300px */
+  --gate-max-width: 40rem;     /* 640px */
+
+  /* Motion */
+  --duration-view: 180ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Focus */
+  --focus-ring: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--accent-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-view: 0ms;
+  }
+}

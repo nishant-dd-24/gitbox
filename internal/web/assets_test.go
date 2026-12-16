@@ -1,0 +1,116 @@
+package web
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io/fs"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// tokens.css is the spec's section 2 block, byte for byte (D-031, D-067).
+func TestTokensAreTheSpecs(t *testing.T) {
+	spec, err := os.ReadFile("../../docs/ui/DESIGN.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(spec)
+	i := strings.Index(s, "```css\n")
+	if i < 0 {
+		t.Fatal("the spec has no css block")
+	}
+	s = s[i+len("```css\n"):]
+	block := s[:strings.Index(s, "```")]
+	got, err := fs.ReadFile(Assets(), "tokens.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != block {
+		t.Error("tokens.css differs from docs/ui/DESIGN.md section 2; change the spec first")
+	}
+}
+
+// The fonts are the files reviewed in D-067; a changed font is a change
+// to review, so its hash is pinned here.
+func TestFontsArePinned(t *testing.T) {
+	want := map[string]string{
+		"fonts/IBMPlexSans-Regular.woff2":  "78efbe80177406a1b80d5925e706e3366290bf0d5309d7b0bd2d7f0d607f3c4c",
+		"fonts/IBMPlexSans-Medium.woff2":   "0497fab52b9c10f9efbec00be509b16d449a1e277098f03af929ef1e7cbddb54",
+		"fonts/IBMPlexSans-SemiBold.woff2": "0fe2655c3c88b0b4c578b0046333fde7fb60d18419b9d07b4a1e115ac893e7f6",
+		"fonts/IBMPlexMono-Regular.woff2":  "ba204497f16b6d334cee9d1e963a831b73e3a56e1d6300a8489d18df7214b350",
+		"fonts/IBMPlexMono-SemiBold.woff2": "6a825b4824c01cbb401e829e5a066a1818411bcb3538b5a5792c5ca9b82343c3",
+	}
+	a := Assets()
+	ents, _ := fs.ReadDir(a, "fonts")
+	for _, e := range ents {
+		n := "fonts/" + e.Name()
+		if strings.HasSuffix(n, ".woff2") {
+			if _, ok := want[n]; !ok {
+				t.Errorf("%s is not a reviewed font", n)
+			}
+		}
+	}
+	for n, h := range want {
+		b, err := fs.ReadFile(a, n)
+		if err != nil {
+			t.Errorf("%s: %v", n, err)
+			continue
+		}
+		sum := sha256.Sum256(b)
+		if hex.EncodeToString(sum[:]) != h {
+			t.Errorf("%s changed", n)
+		}
+		if !strings.HasPrefix(string(b), "wOF2") {
+			t.Errorf("%s is not WOFF2", n)
+		}
+	}
+	lic, err := fs.ReadFile(a, "fonts/LICENSE.txt")
+	if err != nil || !strings.Contains(string(lic), "SIL OPEN FONT LICENSE Version 1.1") {
+		t.Errorf("the fonts' licence is missing: %v", err)
+	}
+	css, _ := fs.ReadFile(a, "fonts.css")
+	for n := range want {
+		if !strings.Contains(string(css), `url("`+n+`")`) {
+			t.Errorf("fonts.css does not load %s", n)
+		}
+	}
+}
+
+var (
+	rawColour = regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(`)
+	rawPixels = regexp.MustCompile(`\b\d+(\.\d+)?px\b`)
+	fontName  = regexp.MustCompile(`(?i)font-family|IBM Plex|\bsans-serif\b|\bmonospace\b`)
+	external  = regexp.MustCompile(`(?i)\bhttps?://|//[a-z0-9.-]+\.[a-z]{2,}/|@import`)
+)
+
+// Only tokens.css and fonts.css name colours, sizes and fonts; nothing
+// reaches another origin (spec §6.3, D-067).
+func TestNoRawStyleOutsideTokens(t *testing.T) {
+	err := fs.WalkDir(Assets(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasPrefix(p, "fonts/") {
+			return err
+		}
+		b, err := fs.ReadFile(Assets(), p)
+		if err != nil {
+			return err
+		}
+		s := string(b)
+		if m := external.FindString(s); m != "" {
+			t.Errorf("%s reaches another origin: %q", p, m)
+		}
+		if p == "tokens.css" || p == "fonts.css" {
+			return nil
+		}
+		for _, re := range []*regexp.Regexp{rawColour, rawPixels, fontName} {
+			if m := re.FindString(s); m != "" {
+				t.Errorf("%s has %q; use a token from tokens.css", p, m)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
