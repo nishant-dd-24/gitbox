@@ -124,15 +124,17 @@ func Args(s Spec) ([]string, error) {
 			args = append(args, "--ro-bind", filepath.Join(s.HostRoot, p), p)
 		}
 	}
-	for _, p := range s.ExtraRO {
-		args = append(args, "--ro-bind", p, p)
-	}
 	// bwrap's /dev is an unbounded tmpfs; make it read-only. The device
 	// nodes and /dev/pts are separate mounts and stay usable.
 	args = append(args, "--proc", "/proc", "--dev", "/dev", "--remount-ro", "/dev")
 	size := strconv.FormatInt(s.TmpfsBytes, 10)
 	for _, t := range writableTmpfs {
 		args = append(args, "--size", size, "--perms", "0700", "--tmpfs", t)
+	}
+	// After the tmpfs mounts, so a path under /tmp or the home directory
+	// (a native repository's objects, D-073) is not hidden by one.
+	for _, p := range s.ExtraRO {
+		args = append(args, "--ro-bind", p, p)
 	}
 	args = append(args, "--ro-bind", s.Self, InsideBinary)
 	sockets := make([]string, 0, len(s.Sockets))
