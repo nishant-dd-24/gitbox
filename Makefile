@@ -25,3 +25,5 @@ check: fmt-check vet test build
 # and must run as an unprivileged user.
 integration: build
 	GITBOX_BIN=$(CURDIR)/bin/gitbox $(GO) test -tags integration -count=1 ./test/...
+	# The Git journeys again, with Trusted Mode's local steps (PLAN 18.6).
+	GITBOX_BIN=$(CURDIR)/bin/gitbox $(GO) test -count=1 ./internal/app/ ./internal/trusted/

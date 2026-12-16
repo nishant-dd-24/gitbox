@@ -12,6 +12,7 @@ import (
 
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/session"
+	"github.com/nishant-dd-24/gitbox/internal/trusted"
 )
 
 // local runs the helper in process against dir, as the sandbox would
@@ -22,6 +23,11 @@ type local struct {
 	writes []string
 	err    error
 	answer []byte
+	// native, when set, carries out every local step as Trusted Mode
+	// does (PLAN 18.6): the gitbox binary's __gitop --native against
+	// dir, as the user's Git. Network steps still use the helper in
+	// process against remote until the transfer path is wired (18.7).
+	native *trusted.Native
 }
 
 func (l *local) RunGit(ctx context.Context, c Call) ([]byte, error) {
@@ -33,6 +39,9 @@ func (l *local) RunGit(ctx context.Context, c Call) ([]byte, error) {
 	}
 	if c.Write {
 		l.writes = append(l.writes, c.Name)
+	}
+	if l.native != nil && !c.Network {
+		return l.native.Run(ctx, c.Name, c.Request, c.Write, false)
 	}
 	remote := ""
 	if c.Network {
@@ -60,7 +69,26 @@ func project(t *testing.T) (*App, *local) {
 	git(t, dir, "add", ".")
 	git(t, dir, "commit", "-q", "-m", "Start notes")
 	l := &local{dir: dir}
+	if bin := os.Getenv("GITBOX_BIN"); bin != "" {
+		r, err := trusted.Open(dir, trusted.Places{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { r.Close() })
+		l.native = &trusted.Native{Repo: r, Self: bin, BeforeWrite: func(context.Context, string) error { return nil }}
+	}
 	return &App{Repo: "octo/notes", Runner: l}, l
+}
+
+// TestRunsInMode says which runner the journeys used, so that a run with
+// GITBOX_BIN shows it covered Trusted Mode's local steps.
+func TestRunsInMode(t *testing.T) {
+	_, l := project(t)
+	if l.native != nil {
+		t.Log("journeys run in Trusted Mode: local steps through gitbox __gitop --native")
+	} else {
+		t.Log("journeys run with the helper in process, as the Isolated sandbox runs it")
+	}
 }
 
 // Journey "See what changed" (addendum §5): the user edits a file and
