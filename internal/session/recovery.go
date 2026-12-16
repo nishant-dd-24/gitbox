@@ -223,6 +223,9 @@ func readCapped(r io.Reader, n int) capped {
 
 // bootID identifies this boot of the host, so a later start can tell an
 // interrupted session from one that ended with a power loss (D-046).
+// BootID identifies this boot of the host (D-046), "" when unknown.
+func BootID() string { return bootID() }
+
 func bootID() string {
 	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {

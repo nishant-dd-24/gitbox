@@ -49,7 +49,28 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 		a.Activity, a.RecordFailed = l, activityFailed(env)
 	}
 	env.quiet = !cfg.UI.Explanations
-	g := opts.Git
+	return gitActions(ctx, a, opts.Repo, opts.Git, env)
+}
+
+// runTrustedGit is `gitbox git --mode trusted PATH OP` (D-071): one
+// operation in its own Trusted session.
+func runTrustedGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int {
+	s, code := openTrusted(ctx, opts, cfg, env)
+	if s == nil {
+		return code
+	}
+	env.quiet = !cfg.UI.Explanations
+	code = gitActions(ctx, s.app(), s.target(), opts.Git, env)
+	if c := s.close(ctx, true); c >= 0 && code == ExitOK {
+		code = c
+	}
+	return code
+}
+
+// gitActions carries out one `gitbox git` operation with a. repo names
+// the workspace, or for Trusted Mode the mode and path, in the commands
+// it suggests.
+func gitActions(ctx context.Context, a *app.App, repo string, g GitArgs, env Env) int {
 	var err error
 	switch g.Action {
 	case "status":
@@ -74,14 +95,14 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 	case "save":
 		return runSave(ctx, a, g, env)
 	case "amend":
-		return runAmend(ctx, a, g, opts.Repo, env)
+		return runAmend(ctx, a, g, repo, env)
 	case "copy":
-		return runCopy(ctx, a, opts.Repo, g, env)
+		return runCopy(ctx, a, repo, g, env)
 	case "rearrange":
-		return runRearrange(ctx, a, opts.Repo, g, env)
+		return runRearrange(ctx, a, repo, g, env)
 	case "upload":
 		if g.Replace {
-			return runReplace(ctx, a, opts.Repo, env)
+			return runReplace(ctx, a, repo, env)
 		}
 		return runUpload(ctx, a, env)
 	case "get":
@@ -95,27 +116,27 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 	case "switch":
 		return runSwitch(ctx, a, g.Branch, env)
 	case "delete-branch":
-		return runDeleteBranch(ctx, a, opts.Repo, g.Branch, env)
+		return runDeleteBranch(ctx, a, repo, g.Branch, env)
 	case "combine":
-		return runCombine(ctx, a, opts.Repo, g.Rev, env)
+		return runCombine(ctx, a, repo, g.Rev, env)
 	case "conflicts":
-		return runConflicts(ctx, a, opts.Repo, g.Paths, env)
+		return runConflicts(ctx, a, repo, g.Paths, env)
 	case "resolve":
-		return runResolve(ctx, a, opts.Repo, g, env)
+		return runResolve(ctx, a, repo, g, env)
 	case "finish":
-		return runFinish(ctx, a, opts.Repo, env)
+		return runFinish(ctx, a, repo, env)
 	case "abort":
 		return runAbort(ctx, a, env)
 	case "discard":
 		return runDiscard(ctx, a, g.Paths, env)
 	case "revert":
-		return runRevert(ctx, a, opts.Repo, g, env)
+		return runRevert(ctx, a, repo, g, env)
 	case "reset":
-		return runReset(ctx, a, opts.Repo, g, env)
+		return runReset(ctx, a, repo, g, env)
 	case "kept":
-		return runKept(ctx, a, opts.Repo, env)
+		return runKept(ctx, a, repo, env)
 	case "forget-kept":
-		return runForgetKept(ctx, a, opts.Repo, g, env)
+		return runForgetKept(ctx, a, repo, g, env)
 	case "diff":
 		var d *gitop.Diff
 		if d, err = a.Changes(ctx, g.Staged, g.Paths); err == nil {

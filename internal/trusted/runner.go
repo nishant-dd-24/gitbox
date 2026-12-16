@@ -36,7 +36,7 @@ type Native struct {
 // ErrNetworkStep: uploads and fetches reach GitHub only through the
 // transfer repository and the sandboxed network step (D-073), never from
 // the native repository; without a Network they are refused.
-var ErrNetworkStep = errors.New("uploads and fetches go through Gitbox's network step, not the native repository")
+var ErrNetworkStep = errors.New("this repository has no GitHub repository for Gitbox's network step, so nothing was uploaded or fetched")
 
 // ErrNoSnapshot: an operation that may write was refused because no
 // recovery snapshot could be taken first.

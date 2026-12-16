@@ -74,8 +74,13 @@ func Main(args []string, env Env) int {
 		return ExitUsage
 	}
 	if opts.ModeName() == ModeTrusted {
-		// Parsed and checked (D-071), but the Trusted runner is not built
-		// yet (PLAN 18.6): stop rather than fall back to Isolated Mode.
+		switch opts.Command {
+		case CmdGit:
+			return runTrustedGit(context.Background(), opts, cfg, env)
+		}
+		// Parsed and checked (D-071); the rest of Trusted Mode is not built
+		// yet (PLAN 18.10, 18.11): stop rather than fall back to Isolated
+		// Mode.
 		sayf(env.Stderr, "gitbox: Trusted Mode (%s, sign-in %s) is not built in this version yet; nothing was started\n", opts.Command, signInPolicy(opts, cfg))
 		return ExitNotBuiltYet
 	}
