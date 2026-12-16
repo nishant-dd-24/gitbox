@@ -1,0 +1,1071 @@
+"use strict";
+// Gitbox's page (PLAN 16.3; D-067, D-069). The API composes every
+// sentence; this file only draws it. Text is always set as text, never
+// as markup, and nothing here reaches another origin.
+(function () {
+  const S = {
+    csrf: "", state: null, view: "", status: null, recovery: null,
+    selected: new Set(), known: null, shown: "", message: "",
+    busy: "", lastNote: "", signIn: null, tick: 0,
+    pane: "files", paneMode: "diff", review: null, filter: "all",
+    diffSeq: 0, ending: false, events: null, diagnosis: null,
+  };
+
+  // el builds an element. Strings among the children become text nodes.
+  function el(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") e.className = v;
+      else if (k === "text") e.textContent = v;
+      else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+      else e.setAttribute(k, v === true ? "" : String(v));
+    }
+    for (const c of kids.flat(Infinity)) {
+      if (c === null || c === undefined || c === false) continue;
+      e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return e;
+  }
+  const byId = (id) => document.getElementById(id);
+  // fill replaces a node's children; empty parts are left out (the DOM
+  // itself would show null as text).
+  const fill = (node, ...kids) => node.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
+  const button = (text, onclick, cls) => el("button", { type: "button", class: cls, onclick }, text);
+
+  // api calls /api/<path>; a body makes it a POST with the CSRF header.
+  // A refusal is thrown as the API's {what, safe, next, details}.
+  async function api(path, body) {
+    const opt = { credentials: "same-origin", headers: {} };
+    if (body !== undefined) {
+      opt.method = "POST";
+      opt.headers["Content-Type"] = "application/json";
+      opt.headers["X-Gitbox-CSRF"] = S.csrf;
+      opt.body = JSON.stringify(body);
+    }
+    let res;
+    try {
+      res = await fetch("/api/" + path, opt);
+    } catch (e) {
+      throw { what: "Gitbox did not answer.", next: "It may have stopped; the terminal where it runs says why.", gone: true };
+    }
+    if (res.status === 401) {
+      location.assign("/login");
+      throw { what: "This session has ended.", next: "Sign in again with a new code from the terminal." };
+    }
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (e) {
+      data = null;
+    }
+    if (!res.ok) {
+      const p = data && data.what ? data : { what: "Gitbox refused that (" + res.status + ")." };
+      p.status = res.status;
+      throw p;
+    }
+    return data;
+  }
+
+  // Words and numbers.
+  const plural = (n, w) => (n === 1 ? "1 " + w : n + " " + w + (/(s|x|sh|ch)$/.test(w) ? "es" : "s"));
+  function when(t) {
+    const d = typeof t === "number" ? new Date(t * 1000) : new Date(t);
+    return isNaN(d) || d.getFullYear() < 2000 ? "" : d.toLocaleString();
+  }
+  function mmss(s) {
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return m + ":" + (r < 10 ? "0" : "") + r;
+  }
+  function middle(s, n) {
+    if (s.length <= n) return s;
+    const k = Math.floor((n - 1) / 2);
+    return s.slice(0, k) + "…" + s.slice(s.length - (n - 1 - k));
+  }
+  const lab = (op) => (S.state.labels[op] || { label: op }).label;
+  const beginner = () => S.state.level === "beginner";
+
+  function problem(p) {
+    return el("div", { class: "problem", role: "alert" },
+      el("p", { class: "what", text: p.what || "Gitbox could not do that." }),
+      p.safe ? el("p", { text: p.safe }) : null,
+      p.next ? el("p", { text: p.next }) : null,
+      p.details ? el("pre", { class: "details", text: p.details }) : null);
+  }
+
+  // Lines the API wrote for a review or a result (D-069).
+  function lines(ls) {
+    return el("div", { class: "lines" }, (ls || []).map((l) => {
+      switch (l.kind) {
+        case "item":
+          return el("p", { class: "item" }, el("span", { class: "state", text: l.state }), l.text);
+        case "commit":
+          return el("p", { class: "commit" }, el("span", { class: "id", text: l.id }), l.text);
+        case "path":
+          return el("p", { class: "path", text: l.text });
+        case "strong": case "ok": case "warn": case "danger": case "second":
+          return el("p", { class: l.kind, text: l.text });
+        default:
+          return el("p", { text: l.text });
+      }
+    }));
+  }
+
+  function setMain(...kids) {
+    const m = el("main", { id: "main", class: "view" }, kids);
+    byId("main").replaceWith(m);
+    return m;
+  }
+
+  // Focus moves to a new heading so a screen reader hears where it is.
+  function focusHeading(node) {
+    const h = node && node.querySelector("h1, h2");
+    if (h) {
+      h.setAttribute("tabindex", "-1");
+      h.focus({ preventScroll: false });
+    }
+  }
+
+  // ---- The ledger bar (spec C; disclosure matrix, top ledger). ----
+
+  function isolation() {
+    const st = S.state;
+    const c = st.contract;
+    if (!c) return "No sandbox yet";
+    const on = c.rows.filter((r) => r.enforced).length;
+    switch (st.level) {
+      case "beginner":
+        return "Isolated · " + c.backend;
+      case "advanced":
+        return c.backend + " · " + c.profile + " profile · " + on + "/" + c.rows.length + " protections";
+      default:
+        return c.backend + " · " + c.profile + " · " + on + "/" + c.rows.length + " enforced · one sandbox per operation";
+    }
+  }
+
+  function drawLedger() {
+    const st = S.state;
+    byId("ledger").hidden = false;
+    byId("repo").textContent = st.repo;
+    for (const v of ["workbench", "activity", "inspector"]) {
+      const a = byId("nav-" + v);
+      if (S.view === v) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    }
+    byId("isolation").textContent = isolation();
+    const sel = byId("level");
+    if (!sel.options.length) {
+      for (const l of st.levels) sel.append(el("option", { value: l.id, text: l.name }));
+      sel.addEventListener("change", () => chooseLevel(sel.value));
+    }
+    sel.value = st.level;
+    byId("end").onclick = askEnd;
+    drawBusy();
+  }
+
+  function drawBusy() {
+    const b = byId("busy");
+    fill(b);
+    if (S.busy) {
+      b.append(el("span", { text: "Running: " + S.busy + "." }));
+      if (S.lastNote) b.append(" ", el("span", { class: "second", text: S.lastNote }));
+    } else if (S.state && S.state.broken > 0) {
+      b.append(el("span", { class: "danger", text: plural(S.state.broken, "sandbox") + " not fully taken apart. " }),
+        el("a", { href: "#inspector", text: "See the Inspector" }));
+    } else if (S.lost) {
+      b.append(el("span", { class: "warn", text: "Lost contact with Gitbox; reload the page to reconnect." }));
+    }
+  }
+
+  async function chooseLevel(level) {
+    try {
+      const r = await api("level", { level });
+      await refreshState();
+      if (r.note) S.levelNote = r.note;
+      route();
+    } catch (e) {
+      fill(byId("busy"), el("span", { class: "danger", text: e.what }));
+    }
+  }
+
+  // ---- Routing. ----
+
+  async function refreshState() {
+    S.state = await api("state");
+    S.busy = S.state.busy || "";
+    S.signIn = S.state.signIn || null;
+  }
+
+  function route() {
+    if (S.ending) return;
+    const st = S.state;
+    if (st.blocked.length || !st.levelChosen) {
+      S.view = "preflight";
+      return drawPreflight();
+    }
+    const v = location.hash.slice(1);
+    S.view = v === "activity" || v === "inspector" ? v : "workbench";
+    drawLedger();
+    drawSignIn();
+    loadRecovery();
+    if (S.view === "workbench") drawWorkbench();
+    else if (S.view === "activity") drawActivity();
+    else drawInspector();
+  }
+
+  // ---- A. Preflight (spec A): fail closed, level as presentation. ----
+
+  function drawPreflight() {
+    byId("ledger").hidden = true;
+    byId("strip").hidden = true;
+    const st = S.state;
+    const blocked = st.blocked.length > 0;
+    let choice = st.level;
+    const levels = el("fieldset", {},
+      el("legend", { text: "How much should Gitbox show?" }),
+      st.levels.map((l) => el("label", { class: "choice" },
+        el("input", { type: "radio", name: "level", value: l.id, checked: l.id === st.level, onchange: () => { choice = l.id; } }),
+        el("span", { class: "strong", text: l.name }),
+        el("span", { class: "second", text: l.summary }))),
+      el("p", { class: "second small", text: "This changes the words and how much is shown, never what the sandbox allows. The Experience menu at the top changes it later." }));
+    const rows = st.contract
+      ? el("ul", { class: "checklist" }, st.contract.rows.map((r) => el("li", {},
+        el("span", { class: "mark " + (r.enforced ? "ok" : "warn"), text: r.enforced ? "PASS" : "NOT ENFORCED" }),
+        el("span", { text: r.what }))))
+      : null;
+    const out = el("div", { class: "lines", role: "status" });
+    const cont = button(blocked ? "Keep this level" : "Continue to the workbench", async () => {
+      cont.disabled = true;
+      try {
+        await api("level", { level: choice });
+        await refreshState();
+        if (blocked) {
+          cont.disabled = false;
+          fill(out, el("p", { class: "ok", text: "Gitbox will use the " + choice + " level." }));
+        } else {
+          location.hash = "#workbench";
+          route();
+        }
+      } catch (e) {
+        cont.disabled = false;
+        fill(out, problem(e));
+      }
+    }, blocked ? "" : "primary");
+    const again = st.canDiagnose ? button("Check this computer again", async () => {
+      again.disabled = true;
+      fill(out, el("p", { class: "second", text: "Checking." }));
+      try {
+        const r = await api("diagnose", {});
+        fill(out, el("pre", { class: "log", text: r.lines.join("\n") }),
+          r.problem ? el("p", { class: "danger", text: r.problem }) : null,
+          el("p", { class: "second", text: "After a fix, end this session and run 'gitbox ui --web' again; the sandbox is chosen when Gitbox starts." }));
+      } catch (e) {
+        fill(out, problem(e));
+      }
+      again.disabled = false;
+    }) : null;
+    const gate = el("div", { class: "gate" },
+      el("header", {},
+        el("h1", { class: "mono", text: "gitbox " + st.version + " · PREFLIGHT" }),
+        el("p", { text: blocked ? "No sandbox can start for " + st.repo + " on this computer as it is set up now. Gitbox does not fall back to running Git without one." : "A sandbox can start for " + st.repo + " on this computer." })),
+      st.sandbox ? el("p", {}, el("span", { class: "second", text: "Sandbox: " }), st.sandbox) : null,
+      rows,
+      blocked ? el("div", { class: "problem", role: "alert" },
+        el("p", { class: "what", text: "FAIL" }),
+        st.blocked.map((b) => el("p", { text: b }))) : null,
+      levels,
+      el("div", { class: "actions" }, cont, again, blocked ? button("End session", askEnd) : null),
+      out);
+    setMain(gate);
+    focusHeading(gate);
+  }
+
+  // ---- B. Device sign-in to GitHub (spec B; no QR, P-ADR-12 waits). ----
+
+  function drawSignIn() {
+    const box = byId("signin");
+    clearInterval(S.tick);
+    const c = S.signIn;
+    if (!c || S.ending) {
+      box.hidden = true;
+      fill(box);
+      return;
+    }
+    const code = el("p", { class: "code", text: c.code });
+    const left = el("p", { class: "when", role: "timer", "aria-live": "off" });
+    const copy = button("Copy code", async () => {
+      try {
+        await navigator.clipboard.writeText(c.code);
+        copy.textContent = "Code copied";
+      } catch (e) {
+        copy.textContent = "The browser refused; select the code to copy it";
+      }
+    });
+    fill(box, el("section", { class: "gate", "aria-labelledby": "signin-h" },
+      el("h2", { id: "signin-h", text: "Sign in to GitHub on your phone, not on this computer" }),
+      el("p", { text: "The operation that is running needs GitHub. On your phone, open this address and type the code:" }),
+      el("p", { class: "uri", text: c.uri }),
+      code,
+      el("div", { class: "actions" }, copy, left),
+      el("p", { class: "second small", text: "Gitbox goes on by itself once GitHub accepts the code. Your GitHub password is typed only on GitHub." })));
+    const tick = () => {
+      const s = Math.round((new Date(c.expires) - Date.now()) / 1000);
+      if (s > 0) {
+        left.textContent = "Expires in " + mmss(s);
+        return;
+      }
+      left.textContent = "This code has expired. If the operation does not show a new one, start it again.";
+      code.classList.add("expired");
+      clearInterval(S.tick);
+    };
+    tick();
+    S.tick = setInterval(tick, 1000);
+    box.hidden = false;
+  }
+
+  // ---- The recovery strip (spec C) and a snapshot's page. ----
+
+  async function loadRecovery() {
+    try {
+      S.recovery = await api("recovery");
+    } catch (e) {
+      S.recovery = null;
+    }
+    drawStrip();
+  }
+
+  function newestSnapshot() {
+    const r = S.recovery;
+    if (!r) return null;
+    return r.snapshots.find((s) => s.usable && s.why === "kept from an interrupted session") || r.snapshots.find((s) => s.usable) || null;
+  }
+
+  function drawStrip() {
+    const box = byId("strip");
+    const r = S.recovery;
+    if (!r || S.ending || S.view === "preflight" || r.outstanding === 0) {
+      box.hidden = true;
+      return;
+    }
+    const s = newestSnapshot();
+    let text = "Nothing has been lost. ";
+    if (r.snapshots.length) {
+      text += "Gitbox kept " + plural(r.snapshots.length, "recovery snapshot") + " of your files on this computer";
+      text += s && when(s.when) ? "; the newest usable one is from " + when(s.when) + "." : ".";
+    }
+    fill(box, 
+      el("p", {}, text, r.interrupted.map((l) => el("span", { class: "second", text: " " + l }))),
+      s ? el("div", { class: "actions" },
+        button("Review changes", () => showSnapshot(s.id)),
+        button("Restore work", () => showSnapshot(s.id, "restore")),
+        beginner() ? null : button("Discard snapshot", () => showSnapshot(s.id, "discard"))) : null);
+    box.hidden = false;
+  }
+
+  async function showSnapshot(id, intent) {
+    if (S.view !== "workbench" && S.view !== "activity") {
+      location.hash = "#workbench";
+      return;
+    }
+    const s = S.recovery && S.recovery.snapshots.find((x) => x.id === id);
+    const pane = byId("pane");
+    if (!s || !pane) return;
+    S.paneMode = "snapshot";
+    S.pane = "diff";
+    syncPaneTabs();
+    const out = el("div", { role: "status" });
+    const sec = el("section", { class: "review", "aria-labelledby": "snap-h" },
+      el("h2", { id: "snap-h", text: "Recovery snapshot " + s.id }),
+      el("p", { class: "second", text: when(s.when) + " · " + s.why }),
+      el("p", { text: s.summary }),
+      s.usable ? null : problem({ what: "This snapshot cannot be used.", details: s.problem }));
+    const details = el("div", {}, el("p", { class: "second", text: "Reading what it holds." }));
+    sec.append(details);
+    const restore = s.usable ? button("Restore into a new folder", async () => {
+      restore.disabled = true;
+      try {
+        const r = await api("recovery/restore", { id: s.id });
+        fill(out, lines(r.lines));
+      } catch (e) {
+        fill(out, problem(e));
+      }
+      restore.disabled = false;
+    }, intent === "restore" ? "primary" : "") : null;
+    sec.append(el("p", { class: "second small", text: "Restoring writes the snapshot's files into a new folder; nothing in the workspace is overwritten." }),
+      el("div", { class: "actions" }, restore, button("Back to changes", backToChanges)), out);
+    if (!beginner()) {
+      const typed = el("input", { type: "text", id: "snap-typed", autocomplete: "off", spellcheck: "false", class: "mono" });
+      const del = button("Delete this snapshot for good", async () => {
+        del.disabled = true;
+        try {
+          const r = await api("recovery/discard", { id: s.id, typed: typed.value });
+          fill(out, lines(r.lines));
+          await loadRecovery();
+        } catch (e) {
+          fill(out, problem(e));
+          del.disabled = false;
+        }
+      }, "danger");
+      sec.append(el("div", { class: "review danger-review" },
+        el("label", { for: "snap-typed", text: "To delete it, type its id, " + s.id + ":" }), typed,
+        el("div", { class: "actions" }, del)));
+      if (intent === "discard") setTimeout(() => typed.focus(), 0);
+    }
+    fill(pane, sec);
+    if (intent !== "discard") focusHeading(pane);
+    try {
+      const d = await api("recovery/details?id=" + encodeURIComponent(s.id));
+      fill(details, el("pre", { class: "log", text: d.lines.join("\n") }));
+    } catch (e) {
+      fill(details, problem(e));
+    }
+  }
+
+  // ---- C. The workbench (spec C). ----
+
+  function syncPaneTabs() {
+    const split = byId("split");
+    if (!split) return;
+    split.dataset.pane = S.pane;
+    for (const b of split.querySelectorAll(".panes-tabs button")) b.setAttribute("aria-pressed", String(b.dataset.pane === S.pane));
+  }
+
+  function drawWorkbench() {
+    S.paneMode = S.review ? "review" : "diff";
+    const tabs = el("div", { class: "panes-tabs", role: "group", "aria-label": "Show" },
+      el("button", { type: "button", "data-pane": "files", id: "tab-files", onclick: () => { S.pane = "files"; syncPaneTabs(); } }, "Files"),
+      el("button", { type: "button", "data-pane": "diff", onclick: () => { S.pane = "diff"; syncPaneTabs(); } }, "Diff"));
+    const rail = el("aside", { class: "rail", "aria-label": "Changed files" },
+      el("div", { class: "rail-head", id: "rail-head" }, el("p", { class: "second", text: "Reading the workspace." })),
+      el("div", { class: "files", id: "files" }),
+      el("div", { class: "composer", id: "composer" }));
+    const pane = el("section", { class: "pane", id: "pane", "aria-label": "Changes" });
+    setMain(el("div", { class: "split", id: "split" }, tabs, rail, pane));
+    syncPaneTabs();
+    if (S.review) drawReview();
+    loadStatus();
+  }
+
+  async function loadStatus() {
+    let st;
+    try {
+      st = await api("status");
+    } catch (e) {
+      if (byId("rail-head")) fill(byId("rail-head"), problem(e));
+      return;
+    }
+    S.status = st;
+    const paths = new Set(st.files.map((f) => f.path));
+    if (!S.known) S.selected = new Set(paths);
+    else {
+      for (const p of [...S.selected]) if (!paths.has(p)) S.selected.delete(p);
+      for (const p of paths) if (!S.known.has(p)) S.selected.add(p);
+    }
+    S.known = paths;
+    if (S.view !== "workbench") return;
+    drawRail();
+    drawActions();
+    if (S.paneMode === "diff") loadDiff();
+  }
+
+  function drawRail() {
+    const st = S.status;
+    const head = byId("rail-head");
+    if (!head) return;
+    fill(head, 
+      el("p", { class: "branch", text: st.branch || "Not on a branch" }),
+      el("p", { class: "second small", text: st.sync }),
+      st.middle ? el("p", { class: "warn small", text: st.middle }) : null);
+    const tab = byId("tab-files");
+    if (tab) tab.textContent = "Files (" + st.files.length + ")";
+    const box = byId("files");
+    if (!st.files.length) {
+      fill(box, el("p", { class: "second small rail-section", text: "No changes since the last checkpoint." }));
+      return;
+    }
+    const all = el("input", { type: "checkbox", id: "pick-all", checked: S.selected.size === st.files.length });
+    all.indeterminate = S.selected.size > 0 && S.selected.size < st.files.length;
+    const count = el("label", { for: "pick-all" });
+    const counted = () => {
+      count.textContent = S.selected.size + " of " + plural(st.files.length, "file") + " chosen";
+      all.checked = S.selected.size === st.files.length;
+      all.indeterminate = S.selected.size > 0 && !all.checked;
+    };
+    counted();
+    all.addEventListener("change", () => {
+      S.selected = all.checked ? new Set(st.files.map((f) => f.path)) : new Set();
+      for (const c of box.querySelectorAll("input[data-path]")) c.checked = all.checked;
+      counted();
+      drawActions();
+    });
+    const list = el("ul", { "aria-label": "Changed files" }, st.files.map((f) => {
+      const i = f.path.lastIndexOf("/");
+      const name = f.path.slice(i + 1);
+      const dir = f.orig ? "from " + f.orig : i >= 0 ? f.path.slice(0, i) : "";
+      const pick = el("input", { type: "checkbox", "data-path": f.path, checked: S.selected.has(f.path), "aria-label": "Include " + f.path });
+      pick.addEventListener("change", () => {
+        if (pick.checked) S.selected.add(f.path);
+        else S.selected.delete(f.path);
+        counted();
+        drawActions();
+      });
+      const code = f.code === "?" ? "Q" : f.code;
+      return el("li", { class: "file" + (S.shown === f.path ? " shown" : ""), "data-file": f.path },
+        pick,
+        el("button", { type: "button", class: "open", title: f.path, "aria-label": "Show changes to " + f.path + ", " + f.state,
+          onclick: () => { S.shown = f.path; S.pane = "diff"; syncPaneTabs(); markShown(); backToChanges(); } },
+          el("span", { class: "name", text: name }),
+          dir ? el("span", { class: "dir", text: middle(dir, 44) }) : null),
+        el("span", { class: "st st-" + code, title: f.state, "aria-hidden": "true", text: f.code }));
+    }));
+    fill(box, 
+      el("div", { class: "all" }, all, count),
+      list);
+  }
+
+  function markShown() {
+    for (const li of document.querySelectorAll("li.file")) li.classList.toggle("shown", li.dataset.file === S.shown);
+  }
+
+  // The single primary action rule (spec C; D-069 for the clean case).
+  function drawActions() {
+    const box = byId("composer");
+    const st = S.status;
+    if (!box || !st) return;
+    const n = st.files.length;
+    const sel = S.selected.size;
+    const off = !!S.busy || S.ending;
+    const kids = [];
+    let primary = "";
+    if (n > 0) primary = "save";
+    else if (st.ahead > 0) primary = "upload";
+    if (n > 0) {
+      const msg = el("textarea", { id: "msg", rows: 3, maxlength: 2000, placeholder: "Optional here; the review suggests one" });
+      msg.value = S.message;
+      msg.addEventListener("input", () => { S.message = msg.value; });
+      kids.push(el("label", { for: "msg", text: beginner() ? "Checkpoint message" : "Commit message" }), msg);
+    }
+    const acts = el("div", { class: "actions" });
+    if (primary === "save") {
+      acts.append(el("button", { type: "button", class: "primary", disabled: off || sel === 0, onclick: () => startOp("save") }, lab("save")));
+    } else if (primary === "upload") {
+      acts.append(el("button", { type: "button", class: "primary", disabled: off, onclick: () => startOp("upload") }, lab("upload") + " " + plural(st.ahead, "checkpoint")));
+    }
+    if (n > 0 && st.ahead > 0) acts.append(el("button", { type: "button", disabled: off, onclick: () => startOp("upload") }, lab("upload") + " " + plural(st.ahead, "checkpoint")));
+    acts.append(el("button", { type: "button", disabled: off, onclick: () => startOp("get") }, lab("get")));
+    if (n > 0) acts.append(el("button", { type: "button", class: "danger", disabled: off || sel === 0, onclick: () => startOp("discard") }, lab("discard")));
+    kids.push(acts);
+    if (n > 0 && sel === 0) kids.push(el("p", { class: "second small", text: "Choose at least one file to save or undo." }));
+    if (S.state.explain && primary) kids.push(el("p", { class: "second small", text: S.state.labels[primary].explain }));
+    fill(box, ...kids);
+  }
+
+  async function startOp(op) {
+    const pane = byId("pane");
+    if (!pane) return;
+    let paths = [];
+    if (op === "save" || op === "discard") {
+      paths = [...S.selected];
+      if (op === "save" && paths.length === S.status.files.length && paths.length > 10000) paths = [];
+    }
+    S.paneMode = "review";
+    S.pane = "diff";
+    syncPaneTabs();
+    fill(pane, el("p", { class: "second", role: "status", text: "Reading what this would do." }));
+    try {
+      S.review = await api("plan", { op, paths });
+      drawReview();
+    } catch (e) {
+      S.review = null;
+      fill(pane, problem(e), el("div", { class: "actions" }, button("Back to changes", backToChanges)));
+    }
+  }
+
+  function drawReview() {
+    const rv = S.review;
+    const pane = byId("pane");
+    if (!rv || !pane) return;
+    S.paneMode = "review";
+    let msg = null;
+    if (rv.input !== undefined) {
+      msg = el("textarea", { id: "review-msg", rows: 3, maxlength: 2000 });
+      msg.value = S.message.trim() || rv.input;
+    }
+    const slot = el("div", { role: "status" });
+    const yes = button(rv.yes, null, rv.danger ? "danger" : "primary");
+    const back = button("Go back", backToChanges);
+    yes.addEventListener("click", async () => {
+      yes.disabled = back.disabled = true;
+      fill(slot, el("p", { class: "second", text: "Running. Each operation gets its own sandbox, taken apart when it ends." }));
+      try {
+        const r = await api("run", { id: rv.id, text: msg ? msg.value : "" });
+        S.review = null;
+        S.message = "";
+        showResult(rv.title, r.lines);
+      } catch (e) {
+        fill(slot, problem(e));
+        back.disabled = false;
+        if (e.status === 400) {
+          yes.disabled = false; // only the message is missing; the review stands
+          if (msg) msg.focus();
+        } else {
+          S.review = null; // a review is used once
+          yes.hidden = true;
+          back.textContent = "Back to changes";
+          loadStatus();
+        }
+      }
+    });
+    const sec = el("section", { class: "review" + (rv.danger ? " danger-review" : ""), "aria-labelledby": "rv-h" },
+      el("h2", { id: "rv-h", text: rv.title }),
+      rv.explain ? el("p", { class: "second", text: rv.explain }) : null,
+      lines(rv.lines),
+      msg ? el("div", {}, el("label", { for: "review-msg", text: beginner() ? "Checkpoint message" : "Commit message" }), msg) : null,
+      rv.network ? el("p", { class: "second small", text: "This reaches GitHub. If Gitbox has no sign-in for it yet, a code to type on your phone appears at the top of this page." }) : null,
+      rv.command ? el("p", {}, el("span", { class: "second small", text: "Git command: " }), el("code", { class: "command", text: rv.command })) : null,
+      el("div", { class: "actions" }, yes, back),
+      slot);
+    fill(pane, sec);
+    focusHeading(pane);
+  }
+
+  function showResult(title, ls) {
+    const pane = byId("pane");
+    S.paneMode = "result";
+    if (!pane) return;
+    const sec = el("section", { class: "review", "aria-labelledby": "res-h" },
+      el("h2", { id: "res-h", text: title + ": done" }),
+      lines(ls),
+      el("div", { class: "actions" }, button("Back to changes", backToChanges)));
+    fill(pane, sec);
+    focusHeading(pane);
+    loadStatus();
+    loadRecovery();
+  }
+
+  function backToChanges() {
+    S.review = null;
+    if (S.view !== "workbench") {
+      location.hash = "#workbench";
+      return;
+    }
+    S.paneMode = "diff";
+    loadStatus();
+  }
+
+  async function loadDiff() {
+    const pane = byId("pane");
+    const st = S.status;
+    if (!pane || !st) return;
+    if (!st.files.length) {
+      S.shown = "";
+      fill(pane, el("section", { "aria-labelledby": "clean-h", class: "lines" },
+        el("h2", { id: "clean-h", text: "No changes since the last checkpoint" }),
+        el("p", { text: st.sync }),
+        st.ahead > 0 ? el("p", { class: "second", text: plural(st.ahead, "checkpoint") + " on " + st.branch + " are on this computer only until you upload them." }) : null));
+      return;
+    }
+    if (S.shown && !st.files.some((f) => f.path === S.shown)) S.shown = "";
+    markShown();
+    const seq = ++S.diffSeq;
+    if (!pane.querySelector(".diff")) fill(pane, el("p", { class: "second", text: "Reading the changes." }));
+    let d;
+    try {
+      d = await api(S.shown ? "diff?path=" + encodeURIComponent(S.shown) : "diff");
+    } catch (e) {
+      if (seq === S.diffSeq && S.paneMode === "diff") fill(pane, problem(e));
+      return;
+    }
+    if (seq !== S.diffSeq || S.paneMode !== "diff") return;
+    const f = st.files.find((x) => x.path === S.shown);
+    const kids = [el("h2", { class: S.shown ? "mono" : "", text: S.shown || "All changes since the last checkpoint" })];
+    if (S.shown) kids.push(el("div", { class: "actions" }, button("Show all changes", () => { S.shown = ""; markShown(); loadDiff(); })));
+    if (d.files.length) {
+      kids.push(el("ul", { class: "diff-files" }, d.files.map((x) => el("li", {},
+        el("span", { class: "mono", text: x.path }),
+        x.binary ? el("span", { class: "second", text: "binary file" }) : [
+          el("span", { class: "mono add", text: "+" + x.added }), el("span", { class: "mono del", text: "−" + x.deleted })]))));
+    }
+    if (!d.lines.length) {
+      kids.push(el("p", { class: "second", text: f && f.code === "?" ? "This file is new and Git does not track it yet; saving a checkpoint adds it." : "There are no changed lines to show here." }));
+    } else {
+      const box = el("div", { class: "diff", role: "region", "aria-label": "Changed lines", tabindex: "0" });
+      const frag = document.createDocumentFragment();
+      for (const l of d.lines) {
+        frag.append(el("div", { class: "dl " + l.kind },
+          el("span", { class: "n", text: l.old || "" }),
+          el("span", { class: "n", text: l.new || "" }),
+          el("span", { class: "t", text: l.text })));
+      }
+      box.append(frag);
+      kids.push(box);
+    }
+    if (d.more > 0 || d.truncated) {
+      kids.push(el("p", { class: "second small", text: (d.more > 0 ? "And " + plural(d.more, "more line") + ". " : "Gitbox stopped reading this diff early. ") + "'gitbox git diff' in the terminal shows all of it." }));
+    }
+    fill(pane, ...kids);
+  }
+
+  // ---- D. Activity and work areas (spec D). ----
+
+  const isRecovery = (op) => op.startsWith("recover") || op === "kept" || op === "forget-kept";
+
+  function reach(e) {
+    if (e.remote) return { text: "REMOTE · PUBLISHED", cls: "warn" };
+    if (e.reversible === "yes") return { text: "LOCAL · REVERSIBLE", cls: "ok" };
+    if (e.reversible === "partly") return { text: "LOCAL · PARTLY REVERSIBLE", cls: "warn" };
+    return { text: "LOCAL · NOT REVERSIBLE", cls: "danger" };
+  }
+
+  async function drawActivity() {
+    const rail = el("aside", { class: "rail", "aria-label": beginner() ? "Work areas and recovery snapshots" : "Branches and recovery snapshots" });
+    const pane = el("section", { class: "pane", id: "pane", "aria-labelledby": "act-h" });
+    setMain(el("div", { class: "split", id: "split" }, rail, pane));
+    const [b, a, h] = await Promise.allSettled([api("branches"), api("activity?limit=200"), api("history?limit=50")]);
+    if (S.view !== "activity") return;
+    // The rail: work areas, then recovery snapshots.
+    const areas = el("section", { class: "rail-section", "aria-labelledby": "areas-h" },
+      el("h2", { id: "areas-h", class: "small", text: beginner() ? "Work areas" : "Branches" }));
+    if (b.status === "rejected") areas.append(problem(b.reason));
+    else {
+      const local = b.value.branches.filter((x) => !x.remote);
+      const remote = b.value.branches.filter((x) => x.remote);
+      const row = (x) => el("li", {},
+        el("span", { class: "b" + (x.current ? " current" : ""), title: x.name, text: x.name + (x.current ? " (current)" : "") }),
+        el("span", { class: "mono second" + (x.gone ? " warn" : ""), text: x.gone ? "gone from GitHub" : "↑" + x.ahead + " ↓" + x.behind }));
+      areas.append(el("ul", { class: "branches" }, local.map(row)));
+      if (remote.length) areas.append(el("p", { class: "second small", text: "On GitHub, as last checked:" }), el("ul", { class: "branches" }, remote.map(row)));
+      areas.append(el("p", { class: "second small", text: "Starting, switching and deleting " + (beginner() ? "work areas" : "branches") + " is in the terminal interface ('gitbox ui') for now." }));
+    }
+    const snaps = el("section", { class: "rail-section", "aria-labelledby": "snaps-h" },
+      el("h2", { id: "snaps-h", class: "small", text: "Recovery snapshots" }));
+    const rec = S.recovery;
+    if (!rec || !rec.snapshots.length) snaps.append(el("p", { class: "second small", text: "None kept." }));
+    else {
+      snaps.append(el("ul", { class: "snaps" }, rec.snapshots.map((s) => el("li", {},
+        el("button", { type: "button", class: "link", onclick: () => showSnapshot(s.id) }, when(s.when) || s.id),
+        el("span", { class: "second xs", text: s.why + (s.usable ? "" : " · cannot be used") })))));
+    }
+    rail.append(areas, snaps);
+    drawLedgerEntries(pane, a, h);
+  }
+
+  function drawLedgerEntries(pane, a, h) {
+    const list = el("ul", { class: "rows" });
+    const refill = () => {
+      fill(list);
+      if (a.status === "rejected") return list.append(el("li", {}, problem(a.reason)));
+      const es = a.value.entries.filter((e) => S.filter === "all" || (S.filter === "remote" ? e.remote : S.filter === "local" ? !e.remote : isRecovery(e.op)));
+      if (!es.length) list.append(el("li", { class: "second", text: "Nothing recorded here yet." }));
+      for (const e of es) {
+        const r = reach(e);
+        list.append(el("li", {},
+          el("div", { class: "row-head" },
+            el("span", { class: "tag " + r.cls, text: r.text }),
+            el("span", { class: "when", text: when(e.time) }),
+            e.branch ? el("span", { class: "mono small", text: e.branch }) : null,
+            e.stopped ? el("span", { class: "warn small", text: "Stopped part-way" }) : null),
+          el("p", { text: e.summary }),
+          e.files.length ? el("p", { class: "mono xs second", text: e.files.join("  ") + (e.moreFiles ? "  and " + e.moreFiles + " more" : "") }) : null,
+          e.undo ? el("p", { class: "small second", text: (e.remote ? "Published, so undoing means a new checkpoint that reverses it: " : "To undo: ") + e.undo }) : null));
+      }
+    };
+    const filters = el("div", { class: "filters", role: "group", "aria-label": "Show" },
+      [["all", "All"], ["local", "Local"], ["remote", "Remote"], ["recovery", "Recovery"]].map(([id, name]) => {
+        const f = el("button", { type: "button", "aria-pressed": String(S.filter === id) }, name);
+        f.addEventListener("click", () => {
+          S.filter = id;
+          for (const x of filters.children) x.setAttribute("aria-pressed", String(x === f));
+          refill();
+        });
+        return f;
+      }));
+    refill();
+    const hist = el("section", { "aria-labelledby": "hist-h", class: "lines" },
+      el("h2", { id: "hist-h", text: beginner() ? "Checkpoints on this work area" : "Commits on this branch" }));
+    if (h.status === "rejected") hist.append(problem(h.reason));
+    else {
+      hist.append(el("ul", { class: "rows" }, h.value.commits.map((c) => el("li", {},
+        el("div", { class: "row-head" }, el("span", { class: "mono small", text: c.short }), el("span", { class: "when", text: when(c.when) }), el("span", { class: "second small", text: c.author })),
+        el("p", { text: c.subject })))));
+      if (h.value.more) hist.append(el("p", { class: "second small", text: "Older ones: 'gitbox git log' in the terminal." }));
+    }
+    fill(pane, el("h2", { id: "act-h", text: "Activity" }), filters,
+      a.status === "fulfilled" && a.value.unreadable ? el("p", { class: "warn small", text: a.value.unreadable === 1 ? "1 line of the activity log could not be read and is left out." : a.value.unreadable + " lines of the activity log could not be read and are left out." }) : null,
+      list, hist);
+  }
+
+  // ---- E. The inspector (spec E). ----
+
+  function contractRows(c) {
+    return el("ul", { class: "checklist" }, c.rows.map((r) => el("li", {},
+      el("span", { class: "mark " + (r.enforced ? "ok" : "warn"), text: r.enforced ? "ENFORCED" : "NOT ENFORCED" }),
+      el("span", { text: r.what }))));
+  }
+
+  function teardownList(tds) {
+    if (!tds.length) return el("p", { class: "second small", text: "No operation has run yet in this session." });
+    return el("ul", { class: "rows" }, tds.slice().reverse().map((t) => el("li", {},
+      el("div", { class: "row-head" },
+        el("span", { class: "tag " + (t.destroyed ? "ok" : "danger"), text: t.destroyed ? "TAKEN APART" : "NOT FULLY TAKEN APART" }),
+        el("span", { class: "when", text: when(t.ended) }),
+        el("span", { class: "small", text: t.what })),
+      el("ul", {}, (t.steps || []).map((s) => {
+        const st = s.state.toUpperCase();
+        return el("li", { class: "small" },
+          el("span", { class: "tag " + (st === "DONE" ? "ok" : st === "SKIPPED" ? "warn" : "danger"), text: st }), " ", s.name,
+          s.err ? el("span", { class: "second", text: ": " + s.err }) : null,
+          s.tries > 1 ? el("span", { class: "second", text: " (" + s.tries + " tries)" }) : null);
+      })))));
+  }
+
+  function report() {
+    const st = S.state;
+    const out = ["Gitbox " + st.version + " · " + st.repo, "Sandbox: " + (st.sandbox || "none")];
+    if (st.contract) {
+      out.push("Isolation contract, checked " + when(st.contract.checked) + ":");
+      for (const r of st.contract.rows) out.push((r.enforced ? "  ENFORCED      " : "  NOT ENFORCED  ") + r.what);
+      for (const l of st.contract.limits) out.push("  limit: " + l);
+    }
+    out.push("Sandboxes taken apart:");
+    for (const t of st.teardowns) {
+      out.push("  " + (t.destroyed ? "taken apart" : "NOT fully taken apart") + " · " + t.what + " · " + when(t.ended));
+      for (const s of t.steps || []) out.push("    " + s.state + " " + s.name + (s.err ? ": " + s.err : ""));
+    }
+    out.push("Session log:");
+    for (const n of S.state.notes) out.push("  " + n);
+    return out.join("\n");
+  }
+
+  function drawInspector() {
+    const st = S.state;
+    const c = st.contract;
+    const diag = el("div", { role: "status" });
+    if (S.diagnosis) diag.append(el("pre", { class: "log", text: S.diagnosis.lines.join("\n") }), el("p", { class: "when", text: "Checked " + when(S.diagnosis.at) }));
+    const rerun = st.canDiagnose ? button("Re-run security check", async () => {
+      rerun.disabled = true;
+      fill(diag, el("p", { class: "second", text: "Checking this computer." }));
+      try {
+        S.diagnosis = await api("diagnose", {});
+        fill(diag, el("pre", { class: "log", text: S.diagnosis.lines.join("\n") }),
+          S.diagnosis.problem ? el("p", { class: "danger", text: S.diagnosis.problem }) : null,
+          el("p", { class: "when", text: "Checked " + when(S.diagnosis.at) }));
+      } catch (e) {
+        fill(diag, problem(e));
+      }
+      rerun.disabled = false;
+    }) : null;
+    const tables = el("div", { class: "grid2" },
+      el("section", { "aria-labelledby": "prot-h" }, el("h2", { id: "prot-h", text: "Protections" }),
+        c ? contractRows(c) : el("p", { class: "second", text: "No sandbox has been set up; the preflight check says why." })),
+      el("section", { "aria-labelledby": "lim-h" }, el("h2", { id: "lim-h", text: "Limits and network" }),
+        c && c.limits.length ? el("ul", {}, c.limits.map((l) => el("li", { class: "small", text: l }))) : el("p", { class: "second small", text: "None listed." }),
+        el("p", { class: "second small", text: "Each operation's sandbox lasts only as long as the operation, so there are no live meters here; these are what every sandbox gets." })),
+      el("section", { "aria-labelledby": "td-h" }, el("h2", { id: "td-h", text: "Sandboxes taken apart" }), teardownList(st.teardowns)),
+      el("section", { "aria-labelledby": "diag-h" }, el("h2", { id: "diag-h", text: "This computer, checked again" }),
+        diag.childNodes.length ? diag : (diag.append(el("p", { class: "second small", text: "Not checked again in this session." })), diag)));
+    let body = tables;
+    if (beginner()) {
+      const on = c ? c.rows.filter((r) => r.enforced).length : 0;
+      const done = st.teardowns.filter((t) => t.destroyed).length;
+      body = el("div", { class: "lines" },
+        el("p", { text: c ? "Each operation runs in its own sandbox (" + st.sandbox + "), which is taken apart when the operation ends." : "No sandbox can start on this computer yet." }),
+        c ? el("p", { text: on + " of " + plural(c.rows.length, "protection") + " are enforced on this computer." }) : null,
+        el("p", { class: st.broken ? "danger" : "", text: plural(done, "sandbox") + " taken apart so far in this session" + (st.broken ? "; " + st.broken + " not fully, which the details below show." : ".") }),
+        el("p", { text: "Network access from a sandbox goes only to the hosts its profile allows." }),
+        el("details", {}, el("summary", { text: "Inspect technical details" }), tables));
+    }
+    const log = el("pre", { class: "log", id: "log", text: st.notes.join("\n") || "Nothing logged yet." });
+    const copy = button("Copy report", async () => {
+      try {
+        await navigator.clipboard.writeText(report());
+        copy.textContent = "Report copied";
+      } catch (e) {
+        copy.textContent = "The browser refused; select the log to copy it";
+      }
+    });
+    const pane = el("div", { class: "pane" },
+      el("header", { class: "actions" },
+        el("h1", { class: "mono", text: "ISOLATION CONTRACT · VERIFIED AT " + (c ? when(c.checked) || "an unrecorded time" : "never") }), rerun),
+      body,
+      el("section", { "aria-labelledby": "log-h", class: "lines" },
+        el("h2", { id: "log-h", text: "Session log" }),
+        el("p", { class: "second small", text: "What each operation's session wrote. Gitbox never writes tokens or passwords here." }),
+        log, el("div", { class: "actions" }, copy)));
+    setMain(pane);
+  }
+
+  // ---- F. Ending (spec F; D-069). ----
+
+  async function askEnd() {
+    if (S.ending) return;
+    S.view = "end";
+    byId("strip").hidden = true;
+    if (!byId("ledger").hidden) drawLedger();
+    const gate = el("div", { class: "gate" }, el("h1", { text: "End this session" }), el("p", { class: "second", role: "status", text: "Reading what is not saved." }));
+    setMain(gate);
+    focusHeading(gate);
+    let r;
+    try {
+      r = await api("end", { confirm: false });
+    } catch (e) {
+      fill(gate, el("h1", { text: "End this session" }), problem(e), el("div", { class: "actions" }, button("Keep working", keepWorking)));
+      return;
+    }
+    if (S.view !== "end") return;
+    const go = button("End session", confirmEnd, "primary");
+    fill(gate, el("h1", { text: "End this session" }), lines(r.lines),
+      el("p", { class: "second", text: "Ending stops this web interface and removes its sign-in file. The workspace and its files stay on this computer." }),
+      el("div", { class: "actions" }, go, button("Keep working", keepWorking)));
+    focusHeading(gate);
+  }
+
+  function keepWorking() {
+    location.hash = "#workbench";
+    S.view = "";
+    route();
+  }
+
+  async function confirmEnd() {
+    let r;
+    try {
+      r = await api("end", { confirm: true });
+    } catch (e) {
+      byId("main").append(problem(e));
+      return;
+    }
+    drawEnding(r.steps || null);
+  }
+
+  // drawEnding shows the last steps as PENDING and marks one done only
+  // when the page sees it: when Gitbox stops answering.
+  function drawEnding(steps) {
+    if (S.endingShown) return;
+    S.ending = S.endingShown = true;
+    clearInterval(S.tick);
+    if (S.events) S.events.close();
+    byId("ledger").hidden = true;
+    byId("strip").hidden = true;
+    byId("signin").hidden = true;
+    const marks = [];
+    const list = steps ? el("ol", { class: "checklist" }, steps.map((s) => {
+      const m = el("span", { class: "mark second", text: s.state });
+      marks.push({ name: s.name, m });
+      return el("li", {}, m, el("span", { text: s.name }));
+    })) : null;
+    const said = el("p", { role: "status", class: "second", text: "Waiting for Gitbox to stop answering." });
+    const gate = el("div", { class: "gate" }, el("h1", { text: "Ending the session" }),
+      steps ? null : el("p", { text: "This session is ending; it was ended from another tab or the terminal." }),
+      list, said);
+    setMain(gate);
+    focusHeading(gate);
+    const began = Date.now();
+    let warned = false;
+    const poll = async () => {
+      try {
+        await fetch("/api/state", { credentials: "same-origin", cache: "no-store" });
+      } catch (e) {
+        for (const x of marks) {
+          if (x.name === "Stop answering on this address") {
+            x.m.textContent = "DONE";
+            x.m.className = "mark ok";
+          }
+        }
+        said.textContent = "Gitbox has stopped answering. This page cannot see the rest; the terminal where Gitbox ran says when its sign-in file and private directory are removed. This tab can be closed.";
+        return;
+      }
+      if (!warned && Date.now() - began > 30000) {
+        warned = true;
+        said.className = "warn";
+        said.textContent = "Gitbox is still answering after 30 seconds. The terminal where it runs says what it is waiting for; Ctrl-C there stops it.";
+      }
+      setTimeout(poll, 500);
+    };
+    setTimeout(poll, 300);
+  }
+
+  // ---- Events (SSE): sign-in codes, notes, teardowns, the level,
+  // what is running, and the end. ----
+
+  function openEvents() {
+    const es = new EventSource("/api/events");
+    S.events = es;
+    const on = (kind, f) => es.addEventListener(kind, (e) => {
+      let d = null;
+      try {
+        d = JSON.parse(e.data);
+      } catch (x) {
+        return;
+      }
+      f(d);
+    });
+    on("note", (line) => {
+      S.state.notes.push(line);
+      S.lastNote = line;
+      drawBusy();
+      const log = byId("log");
+      if (log) log.textContent = S.state.notes.join("\n");
+    });
+    on("signin", (c) => {
+      S.signIn = c;
+      drawSignIn();
+    });
+    on("teardown", (t) => {
+      S.state.teardowns.push(t);
+      if (!t.destroyed) S.state.broken++;
+      drawBusy();
+      if (S.view === "inspector") drawInspector();
+    });
+    on("level", async (level) => {
+      if (level === S.state.level) return;
+      await refreshState();
+      if (S.view !== "end" && S.view !== "preflight") route();
+    });
+    on("busy", (what) => {
+      const was = S.busy;
+      S.busy = what || "";
+      if (!S.busy) S.lastNote = "";
+      drawBusy();
+      if (S.view === "workbench") drawActions();
+      if (was && !S.busy && !S.ending) {
+        loadRecovery();
+        if (S.view === "workbench") loadStatus();
+      }
+    });
+    on("ending", () => drawEnding(null));
+    es.onopen = () => {
+      if (S.lost) {
+        S.lost = false;
+        drawBusy();
+      }
+    };
+    es.onerror = () => {
+      if (S.ending) return;
+      if (es.readyState === EventSource.CLOSED) {
+        S.lost = true;
+        drawBusy();
+      }
+    };
+  }
+
+  async function start() {
+    try {
+      const s = await api("session");
+      S.csrf = s.csrf;
+      await refreshState();
+    } catch (e) {
+      const gate = el("div", { class: "gate" }, el("h1", { text: "Gitbox" }), problem(e));
+      setMain(gate);
+      return;
+    }
+    if (S.state.ending) return drawEnding(null);
+    openEvents();
+    window.addEventListener("hashchange", () => {
+      if (!S.ending && S.view !== "preflight") route();
+    });
+    route();
+  }
+
+  start();
+})();

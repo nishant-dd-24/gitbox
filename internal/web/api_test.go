@@ -27,6 +27,7 @@ type fakeWS struct {
 	gets    int
 	discard [][]string
 	block   chan struct{} // when set, Checkpoint waits on it
+	hist    *gitop.Log    // when set, History returns it
 	ctxs    []context.Context
 }
 
@@ -83,6 +84,9 @@ func (f *fakeWS) Branches(ctx context.Context) (*gitop.Branches, error) {
 }
 
 func (f *fakeWS) History(ctx context.Context, rev string, limit int) (*gitop.Log, error) {
+	if f.hist != nil {
+		return f.hist, nil
+	}
 	return &gitop.Log{Commits: []gitop.Commit{{ID: "dddddddddddd", Subject: "Old work", Author: "A"}}, More: true}, nil
 }
 

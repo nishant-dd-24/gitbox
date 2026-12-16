@@ -114,3 +114,22 @@ func TestNoRawStyleOutsideTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The page sets text, never markup, and runs no code it builds (D-069);
+// styles come from app.css, since the CSP allows no inline style.
+func TestPageSetsTextNotMarkup(t *testing.T) {
+	b, err := fs.ReadFile(Assets(), "app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", ".style", "setAttribute(\"style\"", "javascript:"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("app.js uses %s", bad)
+		}
+	}
+	html, _ := fs.ReadFile(Assets(), "index.html")
+	if regexp.MustCompile(`<script>|<style|\sstyle=|\son[a-z]+=`).Match(html) {
+		t.Error("index.html has inline script, style or a handler; the CSP refuses them")
+	}
+}

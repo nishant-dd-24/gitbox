@@ -7,8 +7,33 @@
 <title>Gitbox</title>
 <link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
 </head>
 <body>
-<main><h1>Gitbox</h1></main>
+<header class="ledger" id="ledger" hidden>
+  <span class="repo" id="repo"></span>
+  <nav aria-label="Views">
+    <ul>
+      <li><a href="#workbench" id="nav-workbench">Workbench</a></li>
+      <li><a href="#activity" id="nav-activity">Activity</a></li>
+      <li><a href="#inspector" id="nav-inspector">Inspector</a></li>
+    </ul>
+  </nav>
+  <span class="isolation" id="isolation"></span>
+  <span class="busy" id="busy" role="status" aria-live="polite"></span>
+  <span class="spacer"></span>
+  <label for="level">Experience <select id="level"></select></label>
+  <button type="button" id="end">End session</button>
+</header>
+<div id="signin" class="signin" hidden></div>
+<div id="strip" class="strip" hidden></div>
+<main id="main" class="view">
+  <div class="gate">
+    <h1>Gitbox</h1>
+    <p id="loading">Loading the workspace.</p>
+    <noscript><p>This page needs JavaScript, which Gitbox serves from this computer only. The terminal interface, 'gitbox ui', works without it.</p></noscript>
+  </div>
+</main>
 </body>
 </html>
