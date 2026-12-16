@@ -16,9 +16,10 @@ except the repository checkout is destroyed.
 gitbox octocat/Hello-World     # sandboxed shell in a persistent workspace for that repo
 gitbox                         # sandboxed shell in the "default" workspace
 gitbox --check                 # what this host can enforce; starts nothing
+gitbox --mode trusted ~/src/app  # Trusted Mode: a repository you already have, with your own editor
 ```
 
-> **Pre-release.** Phases 0 to 10 are built and tested; there is no
+> **Pre-release.** Phases 0 to 18 are built and tested; there is no
 > tagged release yet. Read [Status](#status) before relying on it.
 
 ## How it works
@@ -43,6 +44,15 @@ gitbox --check                 # what this host can enforce; starts nothing
 - **Lifecycle.** Closing the terminal, exiting the shell, a timeout or a
   signal ends the session. Cleanup kills every sandbox process, checks
   that none remains, wipes the token and removes all temporary state.
+- **Trusted Mode.** For a repository you already have on this computer and
+  trust, `--mode trusted PATH` leaves your editor and tools working on it
+  where it is and gives you Gitbox's reviewed Git operations, recovery
+  copies and sign-in. Local steps run as your own Git; only the network
+  part of an upload or fetch runs in a sandbox, on a separate copy, so the
+  repository's hooks and helpers never meet the credential. It is never
+  chosen for you and nothing falls back to it. See the
+  [user guide](docs/USER-GUIDE.md#trusted-mode) for what it does not
+  protect against.
 - **Fail closed.** If the host cannot enforce what the selected profile
   requires, Gitbox refuses to start and says why. It never silently uses a
   weaker backend or skips a control.
@@ -74,6 +84,7 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
 | Recovery snapshots and `gitbox recover` | Verified: snapshots at session end and every 5 minutes, kept through a closed terminal, a crashed sandbox, a killed supervisor and a refused push; restore writes a verified copy into a new directory. **Unverified**: power loss |
 | `gitbox recover upload` | Verified against a test GitHub server: after review, creates a new `gitbox/recovery/...` branch holding exactly the planned commit, without sensitive files, and never moves an existing branch. **Unverified** against real GitHub |
 | `--panic` | Verified: stops every running session at once, keeps workspaces and recovery data |
+| Trusted Mode | Verified as an unprivileged user on Bubblewrap, and in CI on Bubblewrap and rootless Podman: a hostile repository's hooks, helpers and transports never run where the credential is, the credential is in no process's arguments or environment, outside changes refuse a reviewed plan, crashes and signals leave the repository as it was. One sign-in per session on Bubblewrap; one per operation on Podman. **Unverified**: real GitHub, Docker, real desktop editors |
 | `--list`, `--destroy` | Unit-tested: `--destroy` asks for the repository name, refuses a workspace in use and keeps its recovery snapshots |
 
 ## Requirements
@@ -262,10 +273,15 @@ it, can reach. It does not make an untrusted machine trustworthy. Read the
   in the sandbox can unset them, and pip, cargo build scripts and make are
   not covered. When a package's error shows it needed its script (an
   unbuilt native addon, say), Gitbox says so after the session.
-- The token cannot be revoked remotely; it is wiped locally, and a GitHub
-  App's token expires after 8 hours. An OAuth App's token reaches every
-  repository your account can reach and does not expire on its own;
-  Gitbox says so when you sign in that way.
+- At the end of a session Gitbox asks GitHub to revoke the credential and
+  says whether GitHub confirmed it. If Gitbox is killed first, the token is
+  gone from memory but GitHub still accepts it until it expires: 8 hours
+  for a GitHub App's token. An OAuth App's token reaches every repository
+  your account can reach and does not expire on its own; Gitbox says so
+  when you sign in that way, and where to withdraw it.
+- Trusted Mode runs your editor and tools outside any sandbox. It keeps
+  Gitbox's credential away from the repository's own hooks and helpers,
+  not from a hostile program running as you.
 
 ## Roadmap
 
@@ -287,6 +303,7 @@ owner.
 | 15 | Terminal UI (Bubbletea) | Done |
 | 16 | Local web UI | Done (unchecked in a real browser) |
 | 17 | Terminal editors inside the sandbox | Done; graphical editors not planned |
+| 18 | Trusted Mode: a native repository with your own tools, Gitbox for Git, recovery and sign-in | Done (unverified against real GitHub and on Docker) |
 
 ## Contributing
 
