@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -246,8 +247,19 @@ func (m *Model) takeNotes() {
 	}
 }
 
+// keyName names a key press as the key handlers match it: a printable
+// character by what it types, so a capital R is "R" and not "shift+r"
+// (terminals send capitals as shift with the letter), anything else by
+// its keystroke ("enter", "ctrl+c", "space").
+func keyName(k tea.KeyPressMsg) string {
+	if r := []rune(k.Text); len(r) == 1 && r[0] != ' ' && unicode.IsPrint(r[0]) && k.Mod&^tea.ModShift == 0 {
+		return k.Text
+	}
+	return k.Keystroke()
+}
+
 func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
-	key := k.Keystroke()
+	key := keyName(k)
 	if key == "ctrl+c" {
 		return tea.Quit
 	}

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -188,6 +189,10 @@ func key(k string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: 'w', Mod: tea.ModCtrl}
 	}
 	r := []rune(k)[0]
+	if unicode.IsUpper(r) {
+		// As a terminal sends it: shift with the letter.
+		return tea.KeyPressMsg{Code: unicode.ToLower(r), Mod: tea.ModShift, Text: k}
+	}
 	return tea.KeyPressMsg{Code: r, Text: k}
 }
 
