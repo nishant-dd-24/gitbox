@@ -32,8 +32,11 @@ type flow struct {
 	review []fline
 	input  *field // the checkpoint's description; nil for other operations
 	text   string // the input as approved, for run
-	yes    string // what approving does, for the hint: "upload", "switch"
-	run    func() flowMsg
+	// must, when set, is what the input has to read before enter runs
+	// it: a name typed to confirm what cannot easily be undone.
+	must string
+	yes  string // what approving does, for the hint: "upload", "switch"
+	run  func() flowMsg
 
 	done []fline
 	err  error
@@ -76,6 +79,7 @@ type flowMsg struct {
 	f      *flow
 	review []fline
 	input  *field
+	must   string
 	yes    string
 	run    func() flowMsg
 	done   []fline
@@ -84,7 +88,7 @@ type flowMsg struct {
 
 // start opens a flow and runs its first step off the screen.
 func (m *Model) start(f *flow, first func() flowMsg) tea.Cmd {
-	m.flow, m.diff = f, nil
+	m.flow, m.diff, m.notice = f, nil, ""
 	f.stage = flowWorking
 	return m.background(func() tea.Msg {
 		msg := first()
@@ -103,7 +107,7 @@ func (m *Model) gotFlow(msg flowMsg) tea.Cmd {
 	case msg.err != nil:
 		f.stage, f.err = flowDone, msg.err
 	case msg.run != nil:
-		f.stage, f.review, f.input, f.yes, f.run = flowReview, msg.review, msg.input, msg.yes, msg.run
+		f.stage, f.review, f.input, f.must, f.yes, f.run = flowReview, msg.review, msg.input, msg.must, msg.yes, msg.run
 		return nil
 	default:
 		f.stage, f.done = flowDone, msg.done
@@ -145,6 +149,9 @@ func (m *Model) flowKey(k tea.KeyPressMsg, key string) tea.Cmd {
 			m.flow = nil
 			m.say(false, notDone(f.id))
 		case f.input != nil && key == "enter":
+			if f.must != "" && f.input.String() != f.must {
+				return nil
+			}
 			return m.approve()
 		case f.input != nil:
 			f.input.key(k)
@@ -172,6 +179,10 @@ func notDone(id string) string {
 		return "Not uploaded; nothing was changed."
 	case "switch":
 		return "Not switched; nothing was changed."
+	case "discard":
+		return "Not discarded; nothing was changed."
+	case "delete-branch":
+		return "Not deleted; nothing was changed."
 	}
 	return "Nothing was changed."
 }
@@ -185,6 +196,9 @@ func (m *Model) flowHints() []string {
 		}
 		return []string{"esc back", "q quit"}
 	case flowReview:
+		if f.must != "" {
+			return []string{"type the name", "enter " + f.yes, "esc cancel"}
+		}
 		if f.input != nil {
 			return []string{"type to describe", "enter save", "esc cancel"}
 		}
@@ -230,9 +244,12 @@ func (m *Model) flowBody() []string {
 	}
 	b = append(b, lines...)
 	b = append(b, m.pt.line(m.base()))
-	if f.input != nil {
+	switch {
+	case f.must != "":
+		b = append(b, m.text(s(stStrong, "Type "+f.must+" to "+f.yes+": "), s(stPlain, f.input.tail(20)), s(stAccent, "_")))
+	case f.input != nil:
 		b = append(b, m.text(s(stStrong, "Description: "), s(stPlain, f.input.tail(m.pt.w-20)), s(stAccent, "_")))
-	} else {
+	default:
 		b = append(b, m.text(s(stStrong, "Press y to "+f.yes+", or esc to leave it.")))
 	}
 	return b

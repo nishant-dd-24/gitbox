@@ -55,6 +55,9 @@ type Workspace interface {
 	Switch(ctx context.Context, p *app.SwitchPlan) (*gitop.Moved, error)
 	NewBranch(ctx context.Context, branch, from string) (*gitop.Moved, error)
 	History(ctx context.Context, rev string, limit int) (*gitop.Log, error)
+	PlanDiscard(ctx context.Context, paths []string) (*app.DiscardPlan, error)
+	Discard(ctx context.Context, p *app.DiscardPlan) (*gitop.Status, error)
+	DeleteBranch(ctx context.Context, branch string, force bool) (*gitop.Moved, error)
 }
 
 // Model is the TUI's state. It changes only in Update.
@@ -298,11 +301,11 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		if m.tab == tabWork {
 			m.toggleMark()
 		}
-	case "c", "u", "g", "b":
+	case "c", "u", "g", "b", "x":
 		if m.tab != tabWork || m.o.App == nil || len(m.o.Blocked) > 0 {
 			return nil
 		}
-		return m.runAction(map[string]string{"c": "save", "u": "upload", "g": "get", "b": "switch"}[key])
+		return m.runAction(map[string]string{"c": "save", "u": "upload", "g": "get", "b": "switch", "x": "discard"}[key])
 	case "1", "2", "3":
 		return m.showTab(int(key[0] - '1'))
 	case "tab":
@@ -518,7 +521,7 @@ func (m *Model) hintBar() string {
 	case overPalette:
 		keys = []string{"type to find", "↑↓ choose", "enter open", "esc close"}
 	case overBranches:
-		keys = []string{"↑↓ choose", "enter switch", "n new branch", "esc close"}
+		keys = []string{"↑↓ choose", "enter switch", "n new branch", "d delete", "esc close"}
 		if m.naming != nil {
 			keys = []string{"type the name", "enter create", "esc cancel"}
 		}
@@ -624,7 +627,8 @@ func (m *Model) helpBody() []string {
 		{"c", "save a checkpoint of the marked files, or of every change"},
 		{"u", "upload this branch's checkpoints to GitHub"},
 		{"g", "get the latest of this branch from GitHub"},
-		{"b", "branches: switch, or n for a new one (or page up in changes)"},
+		{"b", "branches: switch, n for a new one, d to delete (or page up in changes)"},
+		{"x", "discard the changes to the marked files, or to every file, after a review"},
 		{"R", "recovery snapshots: look, restore into a new folder, discard"},
 		{"esc", "go back"},
 		{"r", "read the workspace again"},
@@ -689,7 +693,7 @@ func (m *Model) actionBody() []string {
 
 // runKey is the workbench key of each operation the screen runs.
 var runKey = map[string]string{"save": "c", "upload": "u", "get": "g", "switch": "b", "new-branch": "b, then n",
-	"recover-list": "R", "recover-show": "R", "recover-restore": "R", "recover-discard": "R"}
+	"discard": "x", "delete-branch": "b, then d", "recover-list": "R", "recover-show": "R", "recover-restore": "R", "recover-discard": "R"}
 
 func (m *Model) runAction(id string) tea.Cmd {
 	switch id {
@@ -699,6 +703,8 @@ func (m *Model) runAction(id string) tea.Cmd {
 		return m.upload()
 	case "get":
 		return m.getLatest()
+	case "discard":
+		return m.discard()
 	case "recover-list", "recover-show", "recover-restore", "recover-discard":
 		if m.o.Recovery == nil {
 			return nil

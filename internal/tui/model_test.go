@@ -41,6 +41,29 @@ type fakeWorkspace struct {
 	signInMid func() // runs in the middle of a network change
 	log       *gitop.Log
 	logErr    error
+	disPlan   *app.DiscardPlan
+	delErr    error // fails DeleteBranch without force
+}
+
+func (f *fakeWorkspace) PlanDiscard(_ context.Context, paths []string) (*app.DiscardPlan, error) {
+	f.did = append(f.did, "plan-discard "+strings.Join(paths, ","))
+	return f.disPlan, f.opErr
+}
+
+func (f *fakeWorkspace) Discard(_ context.Context, p *app.DiscardPlan) (*gitop.Status, error) {
+	f.did = append(f.did, fmt.Sprintf("discard %d", len(p.Files)))
+	return f.st, f.runErr
+}
+
+func (f *fakeWorkspace) DeleteBranch(_ context.Context, b string, force bool) (*gitop.Moved, error) {
+	f.did = append(f.did, fmt.Sprintf("delete-branch %s force=%v", b, force))
+	if !force && f.delErr != nil {
+		return nil, f.delErr
+	}
+	if f.runErr != nil {
+		return nil, f.runErr
+	}
+	return &gitop.Moved{Branch: b, Old: strings.Repeat("9a", 20)}, nil
 }
 
 func (f *fakeWorkspace) History(_ context.Context, rev string, limit int) (*gitop.Log, error) {

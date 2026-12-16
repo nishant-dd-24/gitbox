@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -295,4 +296,64 @@ func TestActionFinderStartsWhatTheScreenRuns(t *testing.T) {
 	ws.branches = &gitop.Branches{}
 	hn.press("enter", "enter")
 	hn.has("New branch name: ")
+}
+
+func TestDiscardAsksFirst(t *testing.T) {
+	ws := &fakeWorkspace{st: status(), disPlan: &app.DiscardPlan{Files: []gitop.File{
+		{Path: "README.md", Index: ".", Worktree: "M", Kind: gitop.KindChanged},
+		{Path: "b.go", Orig: "a.go", Kind: gitop.KindRenamed},
+	}, Untouched: 1}}
+	hn := opsHarness(t, ws, config.Beginner)
+	hn.press("x")
+	hn.has("Discard changes", "2 files would go back to the last checkpoint:", "put back", "README.md",
+		"renamed back", "b.go → a.go", "1 new file that Git does not track yet stay", "R brings the changes back",
+		"Press y to discard these changes")
+	hn.press("enter", "esc")
+	hn.has("Not discarded; nothing was changed.")
+	if got := strings.Join(ws.did, "|"); got != "plan-discard " {
+		t.Fatalf("did %q", got)
+	}
+	// The marked files only.
+	ws.did = nil
+	hn.press("down", "space", "x", "y")
+	if got := strings.Join(ws.did, "|"); got != "plan-discard new.txt|discard 2" {
+		t.Fatalf("did %q", got)
+	}
+	hn.has("Discarded the changes to 2 files.", "The recovery snapshot taken first still has them")
+	hn.press("enter")
+	ws.did, ws.runErr = nil, errors.New("helper failed")
+	hn.press("x", "y")
+	hn.has("helper failed")
+}
+
+func TestDeleteBranchConfirms(t *testing.T) {
+	ws := &fakeWorkspace{st: status(), branches: &gitop.Branches{Branches: []gitop.Branch{
+		{Name: "main", Current: true}, {Name: "draft"}, {Name: "origin/review", Remote: true},
+	}}}
+	hn := opsHarness(t, ws, config.Beginner)
+	// Not the branch you are on, and not one only on GitHub.
+	hn.press("b", "d", "down", "down", "d")
+	hn.has("Branches")
+	hn.press("up", "d")
+	hn.has("Delete the branch draft", "Delete draft on this computer? GitHub's copy is not touched.", "y delete it")
+	hn.press("esc")
+	hn.has("Not deleted; nothing was changed.")
+	hn.press("b", "down", "d", "y")
+	hn.has("Deleted draft. Its last checkpoint 9a9a9a9a9a9a is kept.", "gitbox git octo/hello new-branch draft --from 9a9a9a9a9a9a")
+
+	// Unmerged: the name is typed before it is deleted anyway.
+	ws.did = nil
+	ws.delErr = &app.Problem{Kind: app.ProblemUnmerged, What: "draft has 3 checkpoints that no other branch has."}
+	hn.press("enter", "b", "down", "d", "y")
+	hn.has("draft has 3 checkpoints that no other branch has.", "Type draft to delete it anyway: ", "enter delete it anyway")
+	hn.press("d", "r", "enter")
+	if got := strings.Join(ws.did, "|"); got != "branches|delete-branch draft force=false" {
+		t.Fatalf("did %q", got)
+	}
+	hn.send(tea.PasteMsg{Content: "aft"})
+	hn.press("enter")
+	if got := ws.did[len(ws.did)-1]; got != "delete-branch draft force=true" {
+		t.Fatalf("did %q", got)
+	}
+	hn.has("Deleted draft.")
 }

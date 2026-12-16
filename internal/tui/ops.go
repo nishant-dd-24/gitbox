@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 
@@ -184,6 +185,84 @@ func (m *Model) newBranch(name string) tea.Cmd {
 	})
 }
 
+// discard reviews putting the marked files, or every file Git tracks,
+// back as they were at the last checkpoint. A recovery snapshot is taken
+// first, so it can be undone from the recovery screen.
+func (m *Model) discard() tea.Cmd {
+	ctx, a := m.ctx, m.o.App
+	paths := m.markedPaths()
+	f := &flow{id: "discard", title: "Discard changes", busy: "Reading what would be discarded…"}
+	return m.start(f, func() flowMsg {
+		p, err := a.PlanDiscard(ctx, paths)
+		if err != nil {
+			return flowMsg{err: err}
+		}
+		r := []fline{say(stWarn, plural(len(p.Files), "file")+" would go back to the last checkpoint:")}
+		for _, fl := range p.Files {
+			switch {
+			case fl.Kind == gitop.KindRenamed:
+				r = append(r, item("renamed back", fl.Path+" → "+fl.Orig))
+			case fl.Kind == gitop.KindUntracked || fl.Index == "A":
+				r = append(r, item("deleted (new)", fl.Path))
+			default:
+				r = append(r, item("put back", fl.Path))
+			}
+		}
+		if p.Untouched > 0 {
+			r = append(r, blank(), sayP(stSecond, plural(p.Untouched, "new file")+" that Git does not track yet stay as they are; mark them to delete them."))
+		}
+		r = append(r, blank(), sayP(stSecond, "A recovery snapshot is taken first; R brings the changes back from it."))
+		run := func() flowMsg {
+			if _, err := a.Discard(ctx, p); err != nil {
+				return flowMsg{err: err}
+			}
+			return flowMsg{done: []fline{
+				say(stOk, "Discarded the changes to "+plural(len(p.Files), "file")+"."),
+				sayP(stSecond, "The recovery snapshot taken first still has them: R shows it."),
+			}}
+		}
+		return flowMsg{review: r, yes: "discard these changes", run: run}
+	})
+}
+
+// deleteBranch deletes a branch on this computer after a yes; when its
+// checkpoints are on no other branch, the user types its name as well
+// (as the command line asks). Its last checkpoint is always kept.
+func (m *Model) deleteBranch(name string) tea.Cmd {
+	ctx, a, repo := m.ctx, m.o.App, m.o.Repo
+	f := &flow{id: "delete-branch", title: "Delete the branch " + name, busy: "Deleting " + name + "…"}
+	done := func(mv *gitop.Moved) flowMsg {
+		return flowMsg{done: []fline{
+			say(stOk, "Deleted "+mv.Branch+". Its last checkpoint "+short(mv.Old)+" is kept."),
+			blank(),
+			say(stSecond, "To bring it back:"),
+			say(stStrong, "  gitbox git "+repo+" new-branch "+mv.Branch+" --from "+short(mv.Old)),
+		}}
+	}
+	forced := func() flowMsg {
+		mv, err := a.DeleteBranch(ctx, name, true)
+		if err != nil {
+			return flowMsg{err: err}
+		}
+		return done(mv)
+	}
+	first := func() flowMsg {
+		mv, err := a.DeleteBranch(ctx, name, false)
+		var p *app.Problem
+		if errors.As(err, &p) && p.Kind == app.ProblemUnmerged {
+			r := []fline{sayP(stWarn, p.What), blank(), sayP(stSecond, "Its last checkpoint is kept, so it can be brought back, but nothing else has its work.")}
+			return flowMsg{review: r, input: newField(""), must: name, yes: "delete it anyway", run: forced}
+		}
+		if err != nil {
+			return flowMsg{err: err}
+		}
+		return done(mv)
+	}
+	return m.start(f, func() flowMsg {
+		return flowMsg{review: []fline{sayP(stStrong, "Delete "+name+" on this computer? GitHub's copy is not touched.")}, yes: "delete it", run: first}
+	})
+}
+
 // The branch list (b): branches here, then those only on GitHub.
 
 type branchesMsg struct {
@@ -196,6 +275,7 @@ type branchRow struct {
 	label  string
 	detail string
 	here   bool
+	local  bool
 }
 
 func (m *Model) openBranches() tea.Cmd {
@@ -226,7 +306,7 @@ func branchRows(b *gitop.Branches) []branchRow {
 		if br.Current {
 			label += " (you are here)"
 		}
-		rows = append(rows, branchRow{name: br.Name, label: label, detail: d, here: br.Current})
+		rows = append(rows, branchRow{name: br.Name, label: label, detail: d, here: br.Current, local: true})
 	}
 	var remote []branchRow
 	for _, br := range b.Branches {
@@ -281,6 +361,11 @@ func (m *Model) branchKey(k tea.KeyPressMsg, key string) tea.Cmd {
 	case "n":
 		if m.branches != nil {
 			m.naming = newField("")
+		}
+	case "d":
+		if m.branchSel < len(rows) && !rows[m.branchSel].here && rows[m.branchSel].local {
+			m.overlay = overNone
+			return m.deleteBranch(rows[m.branchSel].name)
 		}
 	case "enter":
 		if m.branchSel < len(rows) && !rows[m.branchSel].here {
