@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 
@@ -53,8 +54,12 @@ type Options struct {
 	Contract *Contract
 	Ledger   *Ledger
 	Diagnose func() ([]string, error)
-	In, Out  *os.File
-	Env      []string
+	// Edit makes the command that opens path, or the workspace when path
+	// is empty, in a terminal editor inside its own sandboxed session
+	// (D-070); the TUI hands it the terminal until it ends.
+	Edit    func(path string) *exec.Cmd
+	In, Out *os.File
+	Env     []string
 }
 
 // Run shows the TUI until the user quits.

@@ -145,6 +145,9 @@ func (m *Model) diffKey(key string) tea.Cmd {
 	switch key {
 	case "esc", "left", "h", "backspace":
 		m.diff = nil
+	case "e":
+		f := d.file
+		return m.edit(&f)
 	case "down", "j":
 		d.top = min(d.top+1, last)
 	case "up", "k":

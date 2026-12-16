@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -178,6 +179,15 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 	// Each sandbox's teardown reaches the Inspector as it happens.
 	o.Ledger = &tui.Ledger{}
 	p.Teardown = func(r session.TeardownReport) { o.Ledger.Add(uiTeardown(r)) }
+	// e hands the terminal to an editor in its own sandboxed session; what
+	// that session reports joins the notes (D-070).
+	if self, err := os.Executable(); err == nil {
+		o.Edit = func(path string) *exec.Cmd {
+			cmd := exec.Command(self, editCommand(opts, name, path)...)
+			cmd.Stderr = notes
+			return cmd
+		}
+	}
 	if err := tui.Run(ctx, o); err != nil {
 		sayf(notes, "gitbox: the terminal interface stopped: %v\n", err)
 		return ExitFailure

@@ -86,3 +86,33 @@ func TestFindEditorScript(t *testing.T) {
 		t.Errorf("no editor: %v %q", err, b)
 	}
 }
+
+// TestEditCommand: the TUI's editor session gets the TUI's own
+// configuration, backend, profile and repository, and parses back to
+// the same edit.
+func TestEditCommand(t *testing.T) {
+	tui := &Options{ConfigPath: "/c/g.json", Backend: "podman", Profile: "strict"}
+	for _, c := range []struct{ repo, path string }{
+		{"octo/hello", "README.md"},
+		{"default", ""},
+		{"octo/hello", "-dash.txt"},
+		{"octo/hello", "dir/with space.go"},
+	} {
+		args := editCommand(tui, c.repo, c.path)
+		o, err := Parse(args)
+		if err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		repo := c.repo
+		if repo == "default" {
+			repo = ""
+		}
+		if !o.Edit || o.Command != CmdRun || o.Repo != repo || o.EditPath != c.path ||
+			o.ConfigPath != tui.ConfigPath || o.Backend != tui.Backend || o.Profile != tui.Profile {
+			t.Errorf("%q parsed to %+v", args, o)
+		}
+	}
+	if got := strings.Join(editCommand(&Options{}, "octo/hello", ""), " "); got != "edit octo/hello" {
+		t.Errorf("no flags: %q", got)
+	}
+}

@@ -67,3 +67,25 @@ func editorArgs(cfg *config.Config, p string, getenv func(string) string) ([]str
 	names = append(names, editors...)
 	return append([]string{"sh", "-c", findEditor, "gitbox-edit", f}, names...), nil
 }
+
+// editCommand is how the TUI asks for an editor's session: this same
+// program, run as 'gitbox edit' with the TUI's own configuration, backend,
+// profile and repository, so the editor runs in its own sandbox under
+// the same rules (D-070). An empty path opens the workspace.
+func editCommand(opts *Options, repo, path string) []string {
+	args := []string{"edit"}
+	if opts.ConfigPath != "" {
+		args = append(args, "--config", opts.ConfigPath)
+	}
+	if opts.Backend != "" {
+		args = append(args, "--backend", opts.Backend)
+	}
+	if opts.Profile != "" {
+		args = append(args, "--profile", opts.Profile)
+	}
+	args = append(args, repo)
+	if path != "" {
+		args = append(args, "--", path)
+	}
+	return args
+}

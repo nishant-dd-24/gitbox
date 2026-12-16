@@ -217,6 +217,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.rec.details = []string{"It holds no files."}
 			}
 		}
+	case editedMsg:
+		return m, m.edited(msg)
 	case recoveryDoneMsg:
 		cmd := m.gotRecoveryDone(msg)
 		m.takeNotes()
@@ -327,6 +329,15 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		if m.tab == tabWork {
 			m.toggleMark()
 		}
+	case "e":
+		if m.tab != tabWork {
+			return nil
+		}
+		if m.status != nil && len(m.status.Files) > 0 {
+			f := m.status.Files[m.fileSel]
+			return m.edit(&f)
+		}
+		return m.edit(nil)
 	case "c", "u", "g", "b", "x":
 		if m.tab != tabWork || m.o.App == nil || len(m.o.Blocked) > 0 {
 			return nil
@@ -660,11 +671,12 @@ func (m *Model) helpBody() []string {
 		{"↑ ↓, j k", "move through a list, or scroll"},
 		{"enter", "see a file's changes; n and p for the next and previous"},
 		{"space", "mark a file for the next checkpoint (or page down in changes)"},
+		{"e", "open the file in your editor, inside a sandbox"},
 		{"c", "save a checkpoint of the marked files, or of every change"},
 		{"u", "upload this branch's checkpoints to GitHub"},
 		{"g", "get the latest of this branch from GitHub"},
-		{"b", "branches: switch, n for a new one, d to delete (or page up in changes)"},
-		{"x", "discard the changes to the marked files, or to every file, after a review"},
+		{"b", "branches: switch, n new, d to delete (or page up in changes)"},
+		{"x", "discard changes to the marked files, or all, after a review"},
 		{"R", "recovery snapshots: look, restore into a new folder, discard"},
 		{"esc", "go back"},
 		{"r", "read the workspace again"},
