@@ -5,6 +5,7 @@ package test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,8 +54,8 @@ func TestTrustedNetworkSteps(t *testing.T) {
 // native repository itself would run.
 var networkOnly = []string{"uploadpack", "receivepack", "sshCommand", "askPass", "credentialHelper", "insteadOf", "alternateRefsCommand"}
 
-// watchedCourier checks each network step of a hostile run as it ends,
-// before its transfer repository is removed.
+// watchedCourier checks each network step as it ends, before its
+// transfer repository is removed and while its sandbox is still up.
 type watchedCourier struct {
 	t           *testing.T
 	inner       trusted.Courier
@@ -71,6 +72,16 @@ func (w watchedCourier) Do(dir string, request []byte) ([]byte, error) {
 		w.t.Errorf("a network step ran repository programs on this computer: %v, before %v", after, before)
 	}
 	grepTree(w.t, filepath.Join(w.area, dir), fakeToken)
+	// The sandbox is still up: none of the session's processes, this one
+	// (the supervisor) included, carries the credential in its arguments
+	// or environment.
+	for _, pid := range append([]int{os.Getpid()}, pidsOf(descendants(w.t, os.Getpid()))...) {
+		for _, f := range []string{"cmdline", "environ"} {
+			if b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/%s", pid, f)); strings.Contains(string(b), fakeToken) {
+				w.t.Errorf("the credential is in /proc/%d/%s", pid, f)
+			}
+		}
+	}
 	return out, err
 }
 
@@ -119,10 +130,7 @@ func trustedSteps(t *testing.T, every, hostile bool) {
 				if err != nil {
 					return nil, nil, err
 				}
-				if hostile {
-					return watchedCourier{t, c, area, marks}, release, nil
-				}
-				return c, release, nil
+				return watchedCourier{t, c, area, marks}, release, nil
 			}}}
 	run := func(req gitop.Request) *gitop.Result {
 		t.Helper()
@@ -236,4 +244,12 @@ func trustedSteps(t *testing.T, every, hostile bool) {
 		}
 		t.Logf("ran on this computer in the user's own local steps: %v", ran)
 	}
+}
+
+func pidsOf(ps []proc) []int {
+	var out []int
+	for _, p := range ps {
+		out = append(out, p.pid)
+	}
+	return out
 }

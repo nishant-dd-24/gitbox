@@ -594,3 +594,36 @@ func TestTrustedSignals(t *testing.T) {
 	}
 	clean(t)
 }
+
+// TestTrustedOutsideRebase (addendum §10, compatibility): a rebase the
+// user's own Git left stopped at a conflict is shown as one, and Gitbox
+// can abort it, back to the branch as it was.
+func TestTrustedOutsideRebase(t *testing.T) {
+	dir, cfg, _ := trustedSetup(t)
+	trustedGit(t, dir, "checkout", "-q", "-b", "side")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("side\n"), 0o644)
+	trustedGit(t, dir, "commit", "-q", "-am", "side")
+	side := trustedGit(t, dir, "rev-parse", "HEAD")
+	trustedGit(t, dir, "checkout", "-q", "main")
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("main\n"), 0o644)
+	trustedGit(t, dir, "commit", "-q", "-am", "main")
+	trustedGit(t, dir, "checkout", "-q", "side")
+	c := exec.Command("git", "-C", dir, "rebase", "main")
+	if out, err := c.CombinedOutput(); err == nil {
+		t.Fatalf("the rebase did not stop at a conflict:\n%s", out)
+	}
+	code, out, errb := runTrusted(t, "y\n", cfg, dir, "conflicts")
+	if code != ExitOK || !strings.Contains(out, "a.txt") || !strings.Contains(out, "abort") {
+		t.Fatalf("conflicts: %d\n%s\n%s", code, out, errb)
+	}
+	code, out, errb = runTrusted(t, "y\n", cfg, dir, "abort")
+	if code != ExitOK || !strings.Contains(out, "Aborted") {
+		t.Fatalf("abort: %d\n%s\n%s", code, out, errb)
+	}
+	if got := trustedGit(t, dir, "rev-parse", "--abbrev-ref", "HEAD") + " " + trustedGit(t, dir, "rev-parse", "HEAD"); got != "side "+side {
+		t.Fatalf("after abort: %s", got)
+	}
+	if ops, _ := trusted.InProgress(filepath.Join(dir, ".git")); len(ops) != 0 {
+		t.Fatalf("still in progress: %v", ops)
+	}
+}
