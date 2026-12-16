@@ -1,0 +1,170 @@
+package cli
+
+import (
+	"bytes"
+	"fmt"
+	"strings"
+
+	"github.com/nishant-dd-24/gitbox/internal/recovery"
+	"github.com/nishant-dd-24/gitbox/internal/textsafe"
+	"github.com/nishant-dd-24/gitbox/internal/tui"
+	"github.com/nishant-dd-24/gitbox/internal/workspace"
+)
+
+// uiRecovery gives the terminal interface one workspace's recovery
+// snapshots (PLAN 15.4) through the same functions as 'gitbox recover':
+// what it restores, discards and records is what the command does.
+type uiRecovery struct {
+	mgr *workspace.Manager
+	key string
+	env Env // Stderr is the TUI's notes
+}
+
+func (u *uiRecovery) store() (*recovery.Store, error) {
+	stores, err := recovery.Stores(u.mgr.StateDir)
+	if err != nil {
+		return nil, err
+	}
+	return stores[u.key], nil
+}
+
+// whyWords says why a snapshot was taken.
+var whyWords = map[string]string{
+	recovery.ReasonSessionEnd:  "taken when a session ended",
+	recovery.ReasonPeriodic:    "taken during a session",
+	recovery.ReasonInterrupted: tui.WhyInterrupted,
+	recovery.ReasonBeforeGitOp: "taken before a Git operation",
+}
+
+func (u *uiRecovery) State() (*tui.RecoveryState, error) {
+	st, err := u.store()
+	if err != nil {
+		return nil, err
+	}
+	out := &tui.RecoveryState{}
+	if st != nil {
+		all, err := st.List()
+		if err != nil {
+			return nil, err
+		}
+		for i := len(all) - 1; i >= 0; i-- { // newest first
+			out.Snapshots = append(out.Snapshots, uiSnapshot(all[i]))
+		}
+	}
+	interrupted, err := recovery.ScanJournals(u.mgr.StateDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, i := range interrupted {
+		if k, err := repoKey(i.Repo); err != nil || k != u.key {
+			continue
+		}
+		line := fmt.Sprintf("A session that started %s ended without finishing; it recorded %d snapshots.",
+			i.Started.Local().Format("2006-01-02 15:04"), len(i.Snapshots))
+		if i.Torn || i.Dirty {
+			line += " Its cleanup did not finish."
+		}
+		out.Interrupted = append(out.Interrupted, line+" Gitbox reviews it the next time a full session of this workspace starts, and keeps its work.")
+	}
+	return out, nil
+}
+
+func uiSnapshot(in recovery.Info) tui.Snapshot {
+	if in.Status != recovery.StatusOK {
+		return tui.Snapshot{ID: in.ID, Problem: in.Status + ": " + textsafe.Line(in.Problem, 0)}
+	}
+	m := in.Manifest
+	var size int64
+	sensitive := 0
+	for _, e := range m.Files {
+		size += e.Size
+		if e.Sensitive {
+			sensitive++
+		}
+	}
+	files := "files"
+	if len(m.Files) == 1 {
+		files = "file"
+	}
+	sum := fmt.Sprintf("%d %s, %s", len(m.Files), files, humanBytes(size))
+	if b := textsafe.Line(m.Branch, 0); b != "" {
+		sum += ", " + b
+	}
+	var notes []string
+	if sensitive > 0 {
+		notes = append(notes, fmt.Sprintf("%d look like secrets", sensitive))
+	}
+	if len(m.Skipped) > 0 {
+		notes = append(notes, fmt.Sprintf("%d left out", len(m.Skipped)))
+	}
+	if len(notes) > 0 {
+		sum += " (" + strings.Join(notes, ", ") + ")"
+	}
+	why := whyWords[m.Reason]
+	if why == "" {
+		why = textsafe.Line(m.Reason, 0)
+	}
+	return tui.Snapshot{ID: m.ID, When: m.Created, Why: why, Summary: sum, Usable: true}
+}
+
+// find looks only in this workspace's store: the screen never reaches
+// another workspace's snapshots.
+func (u *uiRecovery) find(id string) (*recovery.Store, *recovery.Info, error) {
+	st, err := u.store()
+	if err != nil {
+		return nil, nil, err
+	}
+	if st == nil {
+		return nil, nil, fmt.Errorf("no recovery snapshot %s in this workspace", id)
+	}
+	in, err := st.Find(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if in == nil {
+		return nil, nil, fmt.Errorf("no recovery snapshot %s in this workspace", id)
+	}
+	return st, in, nil
+}
+
+func (u *uiRecovery) Details(id string) ([]string, error) {
+	_, in, err := u.find(id)
+	if err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	if err := recoverShow(u.key, in, &b); err != nil {
+		return nil, err
+	}
+	return strings.Split(strings.TrimRight(b.String(), "\n"), "\n"), nil
+}
+
+func (u *uiRecovery) Restore(id string) (string, error) {
+	st, in, err := u.find(id)
+	if err != nil {
+		return "", err
+	}
+	return restoreSnapshot(u.mgr, u.key, in, st, "", u.env)
+}
+
+// Discard discards a snapshot the screen confirmed: the user typed the
+// end of its id there.
+func (u *uiRecovery) Discard(id string) error {
+	st, in, err := u.find(id)
+	if err != nil {
+		return err
+	}
+	var out bytes.Buffer
+	env := u.env
+	env.Stdout = &out
+	if err := recoverDiscard(RecoverArgs{Yes: true}, u.key, in, st, u.mgr, env); err != nil {
+		return err
+	}
+	// What it says beyond "discarded" (contents removed later) is a note.
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if l != "" && !strings.HasPrefix(l, "discarded snapshot ") {
+			sayf(u.env.Stderr, "%s\n", l)
+		}
+	}
+	return nil
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/tui"
 	"github.com/nishant-dd-24/gitbox/internal/tui/theme"
 	"github.com/nishant-dd-24/gitbox/internal/version"
+	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
 // parseUI parses `gitbox ui OWNER/REPO|default [--config P] [--profile P]
@@ -143,6 +144,11 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 			return nil, 0, err
 		}
 		return readActivity(cfg, key, limit)
+	}
+	if key, err := repoKey(name); err == nil {
+		if mgr, err := workspace.NewManager(cfg.WorkspaceRoot); err == nil {
+			o.Recovery = &uiRecovery{mgr: mgr, key: key, env: senv}
+		}
 	}
 	o.Sandbox = p.Backend.Name() + ", " + cfg.Profile + " profile"
 	if err := tui.Run(ctx, o); err != nil {
