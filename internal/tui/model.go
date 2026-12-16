@@ -73,7 +73,8 @@ type Model struct {
 
 	// calls counts the app calls still running, so Run can wait for
 	// their sandboxes to be cleaned up before Gitbox exits.
-	calls sync.WaitGroup
+	calls      sync.WaitGroup
+	oneAtATime sync.Mutex
 }
 
 type statusMsg struct {
@@ -116,11 +117,15 @@ func (m *Model) loadStatus() tea.Cmd {
 
 // background runs an app call off the screen's goroutine. It is counted
 // only once it starts: a command Bubbletea drops at quitting never runs,
-// and one that starts after quitting finds its context ended.
+// and one that starts after quitting finds its context ended. Calls run
+// one at a time: each is a sandbox that holds the workspace, and a
+// second would find it in use (D-053).
 func (m *Model) background(f func() tea.Msg) tea.Cmd {
 	return func() tea.Msg {
 		m.calls.Add(1)
 		defer m.calls.Done()
+		m.oneAtATime.Lock()
+		defer m.oneAtATime.Unlock()
 		return f()
 	}
 }

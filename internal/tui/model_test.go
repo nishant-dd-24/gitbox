@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -425,5 +427,32 @@ func TestPainter(t *testing.T) {
 		if ansi.StringWidth(w) > theme.Prose {
 			t.Errorf("prose wider than %d: %q", theme.Prose, w)
 		}
+	}
+}
+
+// Two calls never run at once: each sandbox holds the workspace.
+func TestCallsRunOneAtATime(t *testing.T) {
+	m := New(context.Background(), Options{App: &fakeWorkspace{st: status()}, LevelChosen: true})
+	var running, most int32
+	var mu sync.Mutex
+	f := func() tea.Msg {
+		mu.Lock()
+		running++
+		most = max(most, running)
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		mu.Lock()
+		running--
+		mu.Unlock()
+		return nil
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); m.background(f)() }()
+	}
+	wg.Wait()
+	if most != 1 {
+		t.Fatalf("%d calls ran at once", most)
 	}
 }
