@@ -122,6 +122,12 @@ func TestUIInATerminal(t *testing.T) {
 	h.waitFor(t, "Started the work area topic.")
 	h.waitFor(t, "Discarded changes since the last checkpoint.")
 	h.waitFor(t, "Deleted the work area topic on this computer.")
+	// The Inspector: how the last sandbox was taken apart, as the session
+	// reported it, and what the profile enforces here.
+	h.master.Write([]byte("3"))
+	h.waitFor(t, "Each Git operation runs in its own sandbox")
+	h.waitFor(t, "was taken apart and each step")
+	h.waitFor(t, "Protections")
 	h.master.Write([]byte("q"))
 	select {
 	case err := <-done:

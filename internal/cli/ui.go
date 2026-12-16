@@ -4,12 +4,14 @@ import (
 	"context"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/activity"
 	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/pty"
+	"github.com/nishant-dd-24/gitbox/internal/session"
 	"github.com/nishant-dd-24/gitbox/internal/tui"
 	"github.com/nishant-dd-24/gitbox/internal/tui/theme"
 	"github.com/nishant-dd-24/gitbox/internal/version"
@@ -113,7 +115,8 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 		Notes:     notes,
 		In:        in, Out: out, Env: envv,
 	}
-	p, done, code := prepareSession(ctx, opts, cfg, senv)
+	o.Diagnose = uiDiagnose(ctx, opts, cfg, env)
+	p, sel, done, code := prepareSessionSel(ctx, opts, cfg, senv)
 	if p == nil {
 		// The preflight gate: the TUI shows why, and starts nothing.
 		o.Blocked = notes.All()
@@ -151,6 +154,10 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 		}
 	}
 	o.Sandbox = p.Backend.Name() + ", " + cfg.Profile + " profile"
+	o.Contract = uiContract(sel, cfg, time.Now())
+	// Each sandbox's teardown reaches the Inspector as it happens.
+	o.Ledger = &tui.Ledger{}
+	p.Teardown = func(r session.TeardownReport) { o.Ledger.Add(uiTeardown(r)) }
 	if err := tui.Run(ctx, o); err != nil {
 		sayf(notes, "gitbox: the terminal interface stopped: %v\n", err)
 		return ExitFailure

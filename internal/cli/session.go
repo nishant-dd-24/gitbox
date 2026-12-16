@@ -35,7 +35,14 @@ func runSession(ctx context.Context, opts *Options, cfg *config.Config, env Env)
 // in a scope) and the log. A nil Params means it refused, with code;
 // done closes the log file.
 func prepareSession(ctx context.Context, opts *Options, cfg *config.Config, env Env) (p *session.Params, done func(), code int) {
-	fail := func(code int) (*session.Params, func(), int) { return nil, nil, code }
+	p, _, done, code = prepareSessionSel(ctx, opts, cfg, env)
+	return p, done, code
+}
+
+// prepareSessionSel is prepareSession that also says which backend was
+// chosen and what it enforces here, for the Inspector (PLAN 15.5).
+func prepareSessionSel(ctx context.Context, opts *Options, cfg *config.Config, env Env) (p *session.Params, sel *backend.Selected, done func(), code int) {
+	fail := func(code int) (*session.Params, *backend.Selected, func(), int) { return nil, nil, nil, code }
 	done = func() {}
 	f := hostcheck.Gather()
 	if f.IsRoot {
@@ -56,7 +63,7 @@ func prepareSession(ctx context.Context, opts *Options, cfg *config.Config, env 
 		sayf(env.Stderr, "gitbox: %v\n", err)
 		return fail(ExitUsage)
 	}
-	sel, err := backend.Select(ctx, registryFunc(f, cfg), cfg.Backend, prof)
+	sel, err = backend.Select(ctx, registryFunc(f, cfg), cfg.Backend, prof)
 	if err != nil {
 		sayf(env.Stderr, "gitbox: cannot start a %s session:\n  %s\nRun 'gitbox --check' for details.\n",
 			cfg.Profile, strings.ReplaceAll(err.Error(), "\n", "\n  "))
@@ -116,7 +123,7 @@ func prepareSession(ctx context.Context, opts *Options, cfg *config.Config, env 
 		Config: cfg, Repo: opts.Repo,
 		RuntimeBase: f.RuntimeBase, StaleRemovers: StaleRemovers(), Stdin: stdin, Stdout: stdout, Stderr: env.Stderr,
 		Log: log, Cgroups: plan == cgroupUse, AllowDebugging: opts.AllowDebugging,
-	}, done, -1
+	}, sel, done, -1
 }
 
 // sessionResult turns session.Run's result into Gitbox's exit status,
