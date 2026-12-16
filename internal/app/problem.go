@@ -168,6 +168,9 @@ func (a *App) translate(req gitop.Request, err error) error {
 			p.Kind, p.What = ProblemInput, fmt.Sprintf("%s is a file Git ignores, so no recovery snapshot holds it, and Gitbox does not delete it.", ge.Detail)
 			p.Safe = "Nothing was changed."
 			p.Next = "Delete it yourself if you are sure, in a session."
+			if a.Trusted {
+				p.Next = "Delete it yourself if you are sure."
+			}
 		case gitop.ErrNoUpstream:
 			p.Kind, p.What = ProblemInput, "This branch is only on this computer, so there is nothing to get."
 			p.Next = "Upload it to share it."
@@ -176,7 +179,7 @@ func (a *App) translate(req gitop.Request, err error) error {
 			p.Next = "Narrow it down, for example to a few files."
 		default:
 			p.Kind, p.What = ProblemGit, "Git could not "+describe(op)+"."
-			p.Safe = "Nothing in your workspace was changed by Gitbox."
+			p.Safe = "Gitbox changed none of your files."
 			if gitop.Writes(op) {
 				p.Safe = "Your files are as they were, and a recovery snapshot was taken before Git ran."
 			}
@@ -189,13 +192,17 @@ func (a *App) translate(req gitop.Request, err error) error {
 			Safe: "Nothing was uploaded or changed.",
 			Next: "Try again, and approve the sign-in on GitHub when asked."}
 	case errors.Is(err, gitop.ErrMalformed):
-		return &Problem{Kind: ProblemUntrusted, Err: err, Details: err.Error(),
+		p := &Problem{Kind: ProblemUntrusted, Err: err, Details: err.Error(),
 			What: "Gitbox could not trust Git's answer, so it shows nothing.",
 			Next: "The project may contain something unusual; open a session to look at it directly."}
+		if a.Trusted {
+			p.Next = "The project may contain something unusual; look at it with your own Git."
+		}
+		return p
 	default:
 		return &Problem{Kind: ProblemSandbox, Err: err, Details: err.Error(),
 			What: "Gitbox could not run Git safely for " + describe(op) + ".",
-			Safe: "Nothing in your workspace was changed by Gitbox."}
+			Safe: "Gitbox changed none of your files."}
 	}
 }
 

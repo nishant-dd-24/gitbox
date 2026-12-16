@@ -198,10 +198,22 @@ func TestProblems(t *testing.T) {
 	if _, err := a.Status(ctx); kind(err) != ProblemSandbox {
 		t.Errorf("sandbox: %v", err)
 	}
+	var sp *Problem
+	if _, err := a.Status(ctx); !errors.As(err, &sp) || sp.Safe != "Gitbox changed none of your files." {
+		t.Errorf("sandbox problem says %+v", sp)
+	}
 	l.err, l.answer = nil, []byte(`{"version":1,"status":{"files":[{"path":"/etc/shadow","kind":"changed","index":".","worktree":"M"}]}}`)
 	if _, err := a.Status(ctx); kind(err) != ProblemUntrusted {
 		t.Errorf("hostile answer: %v", err)
 	}
+	// In Trusted Mode the advice names the user's own Git, never a
+	// Gitbox session (D-071).
+	a.Trusted = true
+	var tp *Problem
+	if _, err := a.Status(ctx); !errors.As(err, &tp) || strings.Contains(tp.Next, "session") || !strings.Contains(tp.Next, "your own Git") {
+		t.Errorf("Trusted advice: %+v", tp)
+	}
+	a.Trusted = false
 	l.answer = nil
 	os.RemoveAll(filepath.Join(l.dir, ".git"))
 	if _, err := a.Status(ctx); kind(err) != ProblemNotRepository {

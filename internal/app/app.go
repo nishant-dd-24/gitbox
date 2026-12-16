@@ -50,6 +50,9 @@ type App struct {
 	// Watch, in Trusted Mode, reads the repository's state so a plan is
 	// refused when another program changed it after the review (D-074).
 	Watch Watch
+	// Trusted: the repository is the user's own folder (D-071), so the
+	// advice names their own tools, not a Gitbox session or workspace.
+	Trusted bool
 }
 
 // call runs req and returns the checked result.
