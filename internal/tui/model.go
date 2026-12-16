@@ -53,6 +53,7 @@ type Workspace interface {
 	PlanSwitch(ctx context.Context, branch string) (*app.SwitchPlan, error)
 	Switch(ctx context.Context, p *app.SwitchPlan) (*gitop.Moved, error)
 	NewBranch(ctx context.Context, branch, from string) (*gitop.Moved, error)
+	History(ctx context.Context, rev string, limit int) (*gitop.Log, error)
 }
 
 // Model is the TUI's state. It changes only in Update.
@@ -85,6 +86,8 @@ type Model struct {
 	branchErr error
 	branchSel int
 	naming    *field // a new branch's name, while it is typed
+
+	act activityView
 
 	notice     string
 	noticeWarn bool
@@ -182,6 +185,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case notesMsg:
 		m.takeNotes()
+	case activityMsg:
+		m.gotActivity(msg)
+		m.takeNotes()
 	case tea.PasteMsg:
 		switch {
 		case m.overlay == overBranches && m.naming != nil:
@@ -250,6 +256,12 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 	if m.diff != nil && m.tab == tabWork {
 		return m.diffKey(key)
 	}
+	if m.tab == tabActivity {
+		switch key {
+		case "up", "k", "down", "j", "space", "pgdown", "pgup", "r":
+			return m.activityKey(key)
+		}
+	}
 	switch key {
 	case "q":
 		return tea.Quit
@@ -267,11 +279,11 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		}
 		return m.runAction(map[string]string{"c": "save", "u": "upload", "g": "get", "b": "switch"}[key])
 	case "1", "2", "3":
-		m.tab = int(key[0] - '1')
+		return m.showTab(int(key[0] - '1'))
 	case "tab":
-		m.tab = (m.tab + 1) % tabCount
+		return m.showTab((m.tab + 1) % tabCount)
 	case "shift+tab":
-		m.tab = (m.tab + tabCount - 1) % tabCount
+		return m.showTab((m.tab + tabCount - 1) % tabCount)
 	case "?":
 		m.overlay = overHelp
 	case ":", "ctrl+k":
@@ -488,6 +500,10 @@ func (m *Model) hintBar() string {
 		}
 		if m.diff != nil && m.tab == tabWork {
 			keys = []string{"↑↓ scroll", "space page", "n p next file", "esc back", "q quit"}
+			break
+		}
+		if m.tab == tabActivity && len(m.o.Blocked) == 0 {
+			keys = []string{"↑↓ scroll", "r reread", "1 workbench", "? keys", "q quit"}
 			break
 		}
 		fallthrough
@@ -736,12 +752,6 @@ func (m *Model) problem(err error) []string {
 		b = append(b, m.prose(stSecond, "Details: "+p.Details)...)
 	}
 	return b
-}
-
-func (m *Model) activityBody() []string {
-	b := []string{m.text(s(stStrong, "Activity"))}
-	b = append(b, m.prose(stSecond, "The history of changes, work areas, recovery snapshots and kept checkpoints are shown here in a later build. Until then, from the command line:")...)
-	return append(b, m.text(s(stStrong, "  "+CommandFor("activity", m.o.Repo))))
 }
 
 func (m *Model) inspectorBody() []string {

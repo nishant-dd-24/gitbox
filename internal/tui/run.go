@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 
+	"github.com/nishant-dd-24/gitbox/internal/activity"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"github.com/nishant-dd-24/gitbox/internal/tui/theme"
 )
@@ -40,9 +41,12 @@ type Options struct {
 	// SignIn brings a session's GitHub sign-in code to the screen while
 	// the session waits for it; the command line hands it to the
 	// sessions it starts.
-	SignIn  *SignIn
-	In, Out *os.File
-	Env     []string
+	SignIn *SignIn
+	// Activity reads the newest entries of what Gitbox changed in this
+	// workspace (PLAN 14.4), with how many could not be read.
+	Activity func(limit int) ([]activity.Entry, int, error)
+	In, Out  *os.File
+	Env      []string
 }
 
 // Run shows the TUI until the user quits.

@@ -39,6 +39,13 @@ type fakeWorkspace struct {
 	runErr    error // fails the change
 	did       []string
 	signInMid func() // runs in the middle of a network change
+	log       *gitop.Log
+	logErr    error
+}
+
+func (f *fakeWorkspace) History(_ context.Context, rev string, limit int) (*gitop.Log, error) {
+	f.did = append(f.did, fmt.Sprintf("history %s %d", rev, limit))
+	return f.log, f.logErr
 }
 
 func (f *fakeWorkspace) PlanCheckpoint(_ context.Context, paths []string) (*app.CheckpointPlan, error) {
@@ -335,7 +342,7 @@ func TestTabs(t *testing.T) {
 	hn.press("shift+tab")
 	hn.has("Explanations")
 	hn.press("2")
-	hn.has("gitbox activity octo/hello")
+	hn.has("Checkpoints on main", "What Gitbox changed")
 	hn.press("1")
 	hn.has("Changed files")
 }

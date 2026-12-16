@@ -108,7 +108,9 @@ func (m *Model) gotFlow(msg flowMsg) tea.Cmd {
 	default:
 		f.stage, f.done = flowDone, msg.done
 	}
-	// Whatever happened, the workspace is read again.
+	// Whatever happened, the workspace is read again, and the activity
+	// when it is next shown.
+	m.act.stale = true
 	return m.loadStatus()
 }
 
