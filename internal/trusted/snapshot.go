@@ -95,6 +95,7 @@ func (s *Snapshotter) list(ctx context.Context) ([]byte, error) {
 	if t == 0 {
 		t = 2 * time.Minute
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, t)
 	defer cancel()
 	c := exec.CommandContext(ctx, s.Self, "__snaplist", "--native", s.Repo.Path)
@@ -106,6 +107,8 @@ func (s *Snapshotter) list(ctx context.Context) ([]byte, error) {
 	c.Stdout, c.Stderr = lim, &capped{w: &errb, n: 4096}
 	err := c.Run()
 	switch {
+	case parent.Err() != nil:
+		return nil, fmt.Errorf("the file list was stopped: %w", parent.Err())
 	case ctx.Err() != nil:
 		return nil, fmt.Errorf("the file list took longer than %s", t)
 	case err != nil:
