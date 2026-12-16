@@ -24,9 +24,16 @@ With no repository, `gitbox` opens an empty default workspace.
 
 `gitbox ui OWNER/REPO` (or `default`) opens the terminal interface: the
 changed files, a key list (`?`) and a finder (`:`) that reaches every
-operation. It needs a terminal of at least 80 by 24. It is still being
-built; until it can run an operation, it shows the command that does.
-Set `ui.interface` to `cli` if you prefer the commands alone.
+operation. It needs a terminal of at least 80 by 24. On the workbench,
+enter shows a file's changes, space marks files, `c` saves a checkpoint
+(of the marked files, or of every change), `u` uploads, `g` gets the
+latest and `b` lists the branches to switch to or start (`n`). Each shows
+what it would do and waits for your yes before it changes anything; when
+GitHub needs you to sign in, the code and where to enter it are on the
+screen. The Activity tab (`2`) lists the branch's checkpoints and what
+Gitbox changed. Operations the interface does not run yet show the
+command that does. Set `ui.interface` to `cli` if you prefer the commands
+alone.
 
 Gitbox has three experience levels: beginner, advanced and expert. Run
 `gitbox level` to see what each shows and pick one; until you do,
