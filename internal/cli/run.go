@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"github.com/nishant-dd-24/gitbox/internal/apparmor"
+	"os"
 
 	"fmt"
 	"io"
@@ -76,6 +77,14 @@ func Main(args []string, env Env) int {
 	case CmdCheck:
 		return runCheck(context.Background(), opts, cfg, env)
 	case CmdRun:
+		if opts.Edit {
+			args, err := editorArgs(cfg, opts.EditPath, os.Getenv)
+			if err != nil {
+				sayf(env.Stderr, "gitbox: edit: %v\n", err)
+				return ExitUsage
+			}
+			opts.ExecArgs = args
+		}
 		return runSession(context.Background(), opts, cfg, env)
 	case CmdCleanup:
 		return runCleanup(env)

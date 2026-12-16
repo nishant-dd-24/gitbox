@@ -33,6 +33,10 @@ func TestParseValid(t *testing.T) {
 		{[]string{"octo/repo", "--", "make", "--test", "-v"}, Options{Command: CmdRun, Repo: "octo/repo", ExecArgs: []string{"make", "--test", "-v"}}},
 		{[]string{"--", "sh", "-c", "echo hi"}, Options{Command: CmdRun, ExecArgs: []string{"sh", "-c", "echo hi"}}},
 		{[]string{"--allow-debugging", "octo/repo"}, Options{Command: CmdRun, Repo: "octo/repo", AllowDebugging: true}},
+		{[]string{"edit", "octo/repo", "src/main.go"}, Options{Command: CmdRun, Repo: "octo/repo", Edit: true, EditPath: "src/main.go"}},
+		{[]string{"edit", "default"}, Options{Command: CmdRun, Edit: true}},
+		{[]string{"edit", "--podman", "octo/repo", "a.go", "--profile", "standard"}, Options{Command: CmdRun, Backend: "podman", Repo: "octo/repo", Edit: true, EditPath: "a.go", Profile: "standard"}},
+		{[]string{"edit", "octo/repo", "--", "-notes.md"}, Options{Command: CmdRun, Repo: "octo/repo", Edit: true, EditPath: "-notes.md"}},
 	}
 	for _, c := range cases {
 		got, err := Parse(c.args)
@@ -69,6 +73,13 @@ func TestParseInvalid(t *testing.T) {
 		{"--install-scripts", "--no-install-scripts"}, // conflict
 		{"--check", "--no-install-scripts"},           // per session
 		{"--install-scripts=yes"},                     // boolean with value
+		{"edit"},                                      // edit needs a workspace
+		{"edit", "a/b", "x", "y"},                     // one path
+		{"edit", "a/b", "../etc/passwd"},              // outside the workspace
+		{"edit", "a/b", "/etc/passwd"},                // absolute
+		{"edit", "a/b", "--", "make", "x"},            // edit runs no command
+		{"edit", "--", "x"},                           // the workspace comes first
+		{"edit", "--check", "a/b"},                    // not with another command
 	}
 	for _, args := range cases {
 		_, err := Parse(args)

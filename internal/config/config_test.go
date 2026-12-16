@@ -79,6 +79,10 @@ func TestLoadRejects(t *testing.T) {
 		"relative workspace": `{"workspace_root":"gitbox"}`,
 		"trailing data":      `{} {}`,
 		"bad client id":      `{"auth":{"client_id":"a b"}}`,
+		"empty editor":       `{"editor":[]}`,
+		"blank editor":       `{"editor":[""]}`,
+		"editor escape":      `{"editor":["nvim","\u001b[2J"]}`,
+		"editor as text":     `{"editor":"nvim"}`,
 	}
 	for name, body := range cases {
 		p := write(t, body, 0o600)

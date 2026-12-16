@@ -67,6 +67,10 @@ type Config struct {
 	UI       UI       `json:"ui"`
 	Git      Git      `json:"git"`
 	Recovery Recovery `json:"recovery"`
+	// Editor is the terminal editor `gitbox edit` runs in the sandbox,
+	// as words, never through a shell; empty is the first one found
+	// (D-070).
+	Editor []string `json:"editor"`
 }
 
 // Default returns the built-in defaults.
@@ -190,6 +194,17 @@ func (c *Config) Validate() error {
 	var errs []error
 	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
+	if c.Editor != nil {
+		if len(c.Editor) == 0 || c.Editor[0] == "" || len(c.Editor) > 32 {
+			add("editor: want the editor's words, such as [\"nvim\"], or no editor key")
+		}
+		for _, w := range c.Editor {
+			if strings.ContainsFunc(w, func(r rune) bool { return r < 0x20 || r == 0x7f }) || len(w) > 4096 {
+				add("editor: %q has a control character or is too long", w)
+				break
+			}
+		}
+	}
 	switch c.Backend {
 	case "bwrap", "docker", "podman", "auto":
 	default:

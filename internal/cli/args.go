@@ -103,6 +103,11 @@ type Options struct {
 	Web    bool
 	UIPort int
 	NoOpen bool
+	// Edit is `gitbox edit OWNER/REPO|default [PATH]`: a session that
+	// runs the terminal editor on PATH (D-070); EditPath is "" for the
+	// workspace itself.
+	Edit     bool
+	EditPath string
 }
 
 // GitArgs are the arguments of `gitbox git` (PLAN 13.2): read-only Git
@@ -205,7 +210,12 @@ func Parse(args []string) (*Options, error) {
 		}
 		return &Options{Command: CmdExplain, Explain: w}, nil
 	}
-	o := &Options{Command: CmdRun}
+	edit := len(args) > 0 && args[0] == "edit"
+	if edit {
+		args = args[1:]
+	}
+	o := &Options{Command: CmdRun, Edit: edit}
+	pathSet := false
 	cmdSet := ""
 	setCmd := func(flag string, c Command) error {
 		if cmdSet != "" && cmdSet != flag {
@@ -224,6 +234,14 @@ func Parse(args []string) (*Options, error) {
 
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" && edit {
+			// Only a path can follow: one that starts with "-".
+			if len(args) != i+2 || pathSet || o.Repo == "" {
+				return nil, usageErr("edit: -- must come after OWNER/REPO and be followed by one path")
+			}
+			o.EditPath, pathSet = args[i+1], true
+			break
+		}
 		if a == "--" {
 			o.ExecArgs = append([]string(nil), args[i+1:]...)
 			if len(o.ExecArgs) == 0 {
@@ -232,6 +250,10 @@ func Parse(args []string) (*Options, error) {
 			break
 		}
 		if !strings.HasPrefix(a, "-") || a == "-" {
+			if edit && o.Repo != "" && !pathSet {
+				o.EditPath, pathSet = a, true
+				continue
+			}
 			if o.Repo != "" {
 				return nil, usageErr("unexpected argument %q (repository already given as %q)", a, o.Repo)
 			}
@@ -347,6 +369,22 @@ func Parse(args []string) (*Options, error) {
 		}
 	}
 
+	if edit {
+		if o.Command != CmdRun {
+			return nil, usageErr("edit cannot be combined with %s", cmdSet)
+		}
+		if o.Repo == "" {
+			return nil, usageErr("edit needs a workspace: OWNER/REPO or default, then the file")
+		}
+		if o.Repo == "default" {
+			o.Repo = ""
+		}
+		if pathSet {
+			if _, err := editPath(o.EditPath); err != nil {
+				return nil, usageErr("edit: %v", err)
+			}
+		}
+	}
 	switch o.Command {
 	case CmdDestroy:
 		if o.Repo == "" {
@@ -575,6 +613,11 @@ Commands:
                         --web opens the web interface on 127.0.0.1 instead,
                         on port N if given (and nowhere else if it is taken),
                         and --no-open only prints how to sign in
+  edit OWNER/REPO|default [PATH]
+                        open a terminal editor on PATH inside a sandboxed
+                        session: the editor key in the configuration, or
+                        the first of $VISUAL, $EDITOR, nvim, vim, vi and
+                        nano the sandbox has
   level [beginner|advanced|expert]
                         show the experience level, or change it; it decides
                         what Gitbox shows and explains, never what is allowed
