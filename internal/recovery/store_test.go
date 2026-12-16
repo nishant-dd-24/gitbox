@@ -238,3 +238,18 @@ func TestDiscardAndGC(t *testing.T) {
 		t.Fatal("empty session directory kept")
 	}
 }
+
+func TestManifestChangingMustBeInFiles(t *testing.T) {
+	m := &Manifest{Version: ManifestVersion, Session: "0123456789abcdef", ID: "20261216T120000Z-0123abcd",
+		Reason: ReasonSessionStart, Consistency: BestEffort,
+		Files:    []Entry{{Path: "a", Type: "file", Blob: strings.Repeat("0", 64)}},
+		Changing: []string{"a"}}
+	m.TreeDigest = TreeDigest(m.Files)
+	if err := m.validate(); err != nil {
+		t.Fatal(err)
+	}
+	m.Changing = []string{"b"}
+	if err := m.validate(); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("%v", err)
+	}
+}

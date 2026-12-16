@@ -56,6 +56,8 @@ const (
 	// ReasonBeforeGitOp: taken before a Git operation that changes the
 	// workspace (addendum §10.1, D-053).
 	ReasonBeforeGitOp = "before-git-op"
+	// ReasonSessionStart: taken when a Trusted session starts (D-075).
+	ReasonSessionStart = "session-start"
 )
 
 // Consistency of a snapshot's contents.
@@ -101,6 +103,10 @@ type Manifest struct {
 	Files       []Entry   `json:"files"`
 	Skipped     []Skipped `json:"skipped,omitempty"`
 	TreeDigest  string    `json:"tree_digest"`
+	// Changing lists files that kept changing while they were copied
+	// (D-075, TR-REC-005): each was copied up to three times and the
+	// last copy is kept.
+	Changing []string `json:"changed_while_copying,omitempty"`
 }
 
 var (
@@ -130,6 +136,32 @@ func Open(stateDir, key string) (*Store, error) {
 	}
 	dir := filepath.Join(stateDir, "recovery", key)
 	for _, d := range []string{stateDir, filepath.Join(stateDir, "recovery"), dir,
+		filepath.Join(dir, "blobs"), filepath.Join(dir, "blobs", "sha256")} {
+		if err := ensurePrivateDir(d); err != nil {
+			return nil, err
+		}
+	}
+	return &Store{dir: dir}, nil
+}
+
+var trustedKeyRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// TrustedKey is the store key of a native repository in Trusted Mode:
+// the first 16 hex digits of SHA-256 over its device, inode and path.
+func TrustedKey(dev, ino uint64, path string) string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%s", dev, ino, path)))
+	return hex.EncodeToString(h[:8])
+}
+
+// OpenTrusted opens, creating if needed, a native repository's store,
+// under recovery-trusted/: never in the same place as a workspace's,
+// whatever the workspace is called (D-075).
+func OpenTrusted(stateDir, key string) (*Store, error) {
+	if !trustedKeyRe.MatchString(key) {
+		return nil, fmt.Errorf("recovery: bad repository key %q", key)
+	}
+	dir := filepath.Join(stateDir, "recovery-trusted", key)
+	for _, d := range []string{stateDir, filepath.Join(stateDir, "recovery-trusted"), dir,
 		filepath.Join(dir, "blobs"), filepath.Join(dir, "blobs", "sha256")} {
 		if err := ensurePrivateDir(d); err != nil {
 			return nil, err
@@ -365,7 +397,7 @@ func (m *Manifest) validate() error {
 		return bad("bad base commit")
 	}
 	switch m.Reason {
-	case ReasonSessionEnd, ReasonPeriodic, ReasonInterrupted, ReasonBeforeGitOp:
+	case ReasonSessionEnd, ReasonPeriodic, ReasonInterrupted, ReasonBeforeGitOp, ReasonSessionStart:
 	default:
 		return bad("unknown reason %q", m.Reason)
 	}
@@ -404,6 +436,14 @@ func (m *Manifest) validate() error {
 			if seen[d] {
 				return bad("%q is inside %q", p, d)
 			}
+		}
+	}
+	if len(m.Changing) > len(m.Files) {
+		return bad("too many changed files")
+	}
+	for _, p := range m.Changing {
+		if !seen[p] {
+			return bad("%q changed while copying but is not in the snapshot", p)
 		}
 	}
 	if m.TreeDigest != TreeDigest(m.Files) {

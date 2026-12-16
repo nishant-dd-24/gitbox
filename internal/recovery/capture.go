@@ -26,7 +26,18 @@ const oPath = 0o10000000 // O_PATH; not in package syscall
 type CaptureOptions struct {
 	MaxFileBytes     int64
 	MaxSnapshotBytes int64
+	// Recheck copies a file again, up to three times in all, when its
+	// size, modification time or inode changed while it was copied, and
+	// lists the files that never held still in Manifest.Changing (D-075:
+	// in Trusted Mode the user's own tools may write at any moment).
+	Recheck bool
 }
+
+// afterCopy, in tests, runs after each file's contents were copied.
+var afterCopy func(p string)
+
+// copyAttempts is how many times Recheck copies a changing file.
+const copyAttempts = 3
 
 // Capture copies the listed files from the workspace directory into the
 // store and returns a manifest for them, not yet committed. The list comes
@@ -65,9 +76,21 @@ func Capture(s *Store, workspace string, list []string, o CaptureOptions) (*Mani
 			m.Skipped = append(m.Skipped, Skipped{Path: printable(p), Reason: "not a path inside the workspace"})
 			continue
 		}
-		e, why, err := captureOne(s, root, p, o.MaxFileBytes, o.MaxSnapshotBytes-total)
-		if err != nil {
-			return nil, err // the store failed; the snapshot cannot be trusted
+		var e *Entry
+		var why string
+		for try := 1; ; try++ {
+			var changed bool
+			e, why, changed, err = captureOne(s, root, p, o.MaxFileBytes, o.MaxSnapshotBytes-total)
+			if err != nil {
+				return nil, err // the store failed; the snapshot cannot be trusted
+			}
+			if !o.Recheck || !changed || why != "" {
+				break
+			}
+			if try == copyAttempts {
+				m.Changing = append(m.Changing, p)
+				break
+			}
 		}
 		if why != "" {
 			if why != "gone" {
@@ -88,11 +111,11 @@ func Capture(s *Store, workspace string, list []string, o CaptureOptions) (*Mani
 // captureOne returns the entry for p, or why it was skipped ("gone" for a
 // file that no longer exists, which is not worth reporting). err is a
 // failure of the store.
-func captureOne(s *Store, root int, p string, maxFile, budget int64) (*Entry, string, error) {
+func captureOne(s *Store, root int, p string, maxFile, budget int64) (*Entry, string, bool, error) {
 	dir, name := path.Split(p)
 	dfd, why := openDir(root, strings.TrimSuffix(dir, "/"))
 	if why != "" {
-		return nil, why, nil
+		return nil, why, false, nil
 	}
 	if dfd != root {
 		defer syscall.Close(dfd)
@@ -100,28 +123,29 @@ func captureOne(s *Store, root int, p string, maxFile, budget int64) (*Entry, st
 	fd, err := syscall.Openat(dfd, name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC|syscall.O_NOCTTY, 0)
 	switch {
 	case errors.Is(err, syscall.ELOOP):
-		return readLink(dfd, p, name)
+		e, why, err := readLink(dfd, p, name)
+		return e, why, false, err
 	case errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOTDIR):
-		return nil, "gone", nil
+		return nil, "gone", false, nil
 	case errors.Is(err, syscall.ENXIO):
-		return nil, "not a regular file", nil // a socket
+		return nil, "not a regular file", false, nil // a socket
 	case err != nil:
-		return nil, "cannot be opened: " + errnoText(err), nil
+		return nil, "cannot be opened: " + errnoText(err), false, nil
 	}
 	f := os.NewFile(uintptr(fd), p)
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, "cannot be read: " + errnoText(err), nil
+		return nil, "cannot be read: " + errnoText(err), false, nil
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, "not a regular file", nil
+		return nil, "not a regular file", false, nil
 	}
 	switch {
 	case fi.Size() > maxFile:
-		return nil, fmt.Sprintf("larger than %d MiB", maxFile>>20), nil
+		return nil, fmt.Sprintf("larger than %d MiB", maxFile>>20), false, nil
 	case fi.Size() > budget:
-		return nil, "the snapshot size limit was reached", nil
+		return nil, "the snapshot size limit was reached", false, nil
 	}
 	// The file can grow while it is read; never past the smaller limit.
 	limit := maxFile
@@ -132,14 +156,38 @@ func captureOne(s *Store, root int, p string, maxFile, budget int64) (*Entry, st
 	if err != nil {
 		var pe *os.PathError
 		if errors.As(err, &pe) && pe.Op == "read" {
-			return nil, "cannot be read: " + errnoText(pe.Err), nil
+			return nil, "cannot be read: " + errnoText(pe.Err), false, nil
 		}
 		if errors.Is(err, ErrTooLarge) {
-			return nil, "grew past the size limit while it was copied", nil
+			return nil, "grew past the size limit while it was copied", false, nil
 		}
-		return nil, "", fmt.Errorf("recovery: storing %s: %w", p, err)
+		return nil, "", false, fmt.Errorf("recovery: storing %s: %w", p, err)
 	}
-	return &Entry{Path: p, Type: "file", Mode: uint32(fi.Mode().Perm()), Size: n, Blob: h}, "", nil
+	if afterCopy != nil {
+		afterCopy(p)
+	}
+	return &Entry{Path: p, Type: "file", Mode: uint32(fi.Mode().Perm()), Size: n, Blob: h}, "", changedSince(f, dfd, name, fi, n), nil
+}
+
+// changedSince reports whether the file changed while it was copied: its
+// size or modification time now differ from before, fewer or more bytes
+// were read than it had, or the name now leads to another file.
+func changedSince(f *os.File, dfd int, name string, before os.FileInfo, read int64) bool {
+	after, err := f.Stat()
+	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) || read != before.Size() {
+		return true
+	}
+	nfd, err := syscall.Openat(dfd, name, oPath|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return true
+	}
+	defer syscall.Close(nfd)
+	var st syscall.Stat_t
+	if err := syscall.Fstat(nfd, &st); err != nil {
+		return true
+	}
+	b, ok := before.Sys().(*syscall.Stat_t)
+	return !ok || st.Ino != b.Ino || st.Dev != b.Dev
 }
 
 // openDir walks dir (slash-separated, "" for the root) from root, one

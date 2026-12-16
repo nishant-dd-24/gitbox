@@ -151,3 +151,97 @@ func TestSensitive(t *testing.T) {
 		}
 	}
 }
+
+// D-075, TR-REC-005: a file that changes while it is copied is copied
+// again; one that never holds still is kept as last copied and listed.
+func TestCaptureRecheck(t *testing.T) {
+	s := newStore(t)
+	ws := t.TempDir()
+	write(t, filepath.Join(ws, "once.txt"), "v1", 0o644)
+	write(t, filepath.Join(ws, "busy.log"), "0", 0o644)
+	write(t, filepath.Join(ws, "still.txt"), "same", 0o644)
+	copies := map[string]int{}
+	afterCopy = func(p string) {
+		copies[p]++
+		switch {
+		case p == "once.txt" && copies[p] == 1:
+			os.WriteFile(filepath.Join(ws, p), []byte("v2-longer"), 0o644)
+		case p == "busy.log":
+			f, _ := os.OpenFile(filepath.Join(ws, p), os.O_APPEND|os.O_WRONLY, 0)
+			f.WriteString("+")
+			f.Close()
+		}
+	}
+	defer func() { afterCopy = nil }()
+	m, err := Capture(s, ws, []string{"once.txt", "busy.log", "still.txt"}, CaptureOptions{Recheck: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if copies["once.txt"] != 2 || copies["busy.log"] != 3 || copies["still.txt"] != 1 {
+		t.Fatalf("copies %v", copies)
+	}
+	if len(m.Changing) != 1 || m.Changing[0] != "busy.log" {
+		t.Fatalf("changing %q", m.Changing)
+	}
+	for _, e := range m.Files {
+		if e.Path == "once.txt" {
+			r, _ := s.OpenBlob(e.Blob)
+			b, _ := io.ReadAll(r)
+			r.Close()
+			if string(b) != "v2-longer" {
+				t.Fatalf("kept %q, want the copy made after the change", b)
+			}
+		}
+	}
+
+	// Without Recheck (Isolated Mode, where nothing else writes during a
+	// complete snapshot) each file is copied once.
+	copies = map[string]int{}
+	if m, err = Capture(s, ws, []string{"once.txt", "busy.log"}, CaptureOptions{}); err != nil || len(m.Changing) != 0 || copies["busy.log"] != 1 {
+		t.Fatalf("%v %v %v", copies, m.Changing, err)
+	}
+}
+
+// A file replaced by another under the same name while it is copied
+// counts as changed.
+func TestCaptureRecheckReplaced(t *testing.T) {
+	s := newStore(t)
+	ws := t.TempDir()
+	write(t, filepath.Join(ws, "a.txt"), "aa", 0o644)
+	n := 0
+	afterCopy = func(p string) {
+		n++
+		if n == 1 {
+			tmp := filepath.Join(ws, "a.new")
+			write(t, tmp, "bb", 0o644)
+			os.Rename(tmp, filepath.Join(ws, "a.txt"))
+		}
+	}
+	defer func() { afterCopy = nil }()
+	if _, err := Capture(s, ws, []string{"a.txt"}, CaptureOptions{Recheck: true}); err != nil || n != 2 {
+		t.Fatalf("copies %d %v", n, err)
+	}
+}
+
+func TestOpenTrusted(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	os.Mkdir(state, 0o700)
+	k := TrustedKey(1, 2, "/home/me/app")
+	if len(k) != 16 || k != TrustedKey(1, 2, "/home/me/app") || k == TrustedKey(1, 3, "/home/me/app") {
+		t.Fatalf("key %q", k)
+	}
+	s, err := OpenTrusted(state, k)
+	if err != nil || s.Dir() != filepath.Join(state, "recovery-trusted", k) {
+		t.Fatalf("%v %v", s, err)
+	}
+	// A workspace named "recovery-trusted" or "trusted" never shares it.
+	w, err := Open(state, "trusted")
+	if err != nil || strings.HasPrefix(w.Dir(), filepath.Join(state, "recovery-trusted")) {
+		t.Fatalf("%v %v", w, err)
+	}
+	for _, bad := range []string{"", "../x", "0123456789ABCDEF", "0123456789abcde", "0123456789abcdef0"} {
+		if _, err := OpenTrusted(state, bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nishant-dd-24/gitbox/internal/fdguard"
 )
 
 // The file list of a snapshot is made inside a sandbox that sees the
@@ -51,11 +53,26 @@ type Listing struct {
 // ListMain is `gitbox __snaplist`, run inside a sandbox at /workspace.
 // It takes no arguments.
 func ListMain(args []string) int {
-	if len(args) != 0 {
-		fmt.Fprintln(os.Stderr, "gitbox __snaplist: no arguments are taken")
+	dir := "/workspace"
+	switch {
+	case len(args) == 2 && args[0] == "--native":
+		// Trusted Mode (D-075): the list of the native repository, made
+		// by the user's own Git like any local step (D-072), with no
+		// inherited descriptor passed on to it.
+		if !filepath.IsAbs(args[1]) || filepath.Clean(args[1]) != args[1] {
+			fmt.Fprintln(os.Stderr, "gitbox __snaplist: --native takes a clean absolute path")
+			return 125
+		}
+		if err := fdguard.CloseOnExecAbove(2); err != nil {
+			fmt.Fprintln(os.Stderr, "gitbox __snaplist:", err)
+			return 125
+		}
+		dir = args[1]
+	case len(args) != 0:
+		fmt.Fprintln(os.Stderr, "gitbox __snaplist: the only arguments are --native and a path")
 		return 125
 	}
-	l, err := listWorkspace("/workspace")
+	l, err := listWorkspace(dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gitbox __snaplist:", err)
 		return 125
