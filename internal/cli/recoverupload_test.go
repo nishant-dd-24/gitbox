@@ -2,11 +2,14 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
+	"github.com/nishant-dd-24/gitbox/internal/trusted"
 )
 
 func TestParseRecoverUpload(t *testing.T) {
@@ -61,5 +64,59 @@ func TestUploadRefusedBeforeAsking(t *testing.T) {
 		if code == ExitOK || strings.Contains(out, "Type the snapshot id") {
 			t.Fatalf("%s: code %d\n%s\n%s", id, code, out, errs)
 		}
+	}
+}
+
+// A Trusted Mode snapshot goes to the GitHub repository the user
+// confirmed for its folder, and is refused, before anything is asked,
+// for a folder with no GitHub repository or one Gitbox no longer knows.
+func TestUploadTargetTrusted(t *testing.T) {
+	cfg, base, _ := recoverFixture(t)
+	state := filepath.Join(base, "state")
+	reg := fmt.Sprintf(`{"repos":[{"path":"/x/repo","dev":1,"ino":2,"uid":%d,"github":"octo/hello","opened":"2026-12-16T00:00:00Z"},`+
+		`{"path":"/x/local","dev":1,"ino":3,"uid":%[1]d,"github":"","opened":"2026-12-16T00:00:00Z"}]}`, os.Getuid())
+	if err := os.WriteFile(filepath.Join(state, trusted.RegistryFile), []byte(reg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key := func(ino uint64, path string) string {
+		return recovery.TrustedPrefix + recovery.TrustedKey(1, ino, path)
+	}
+	u := &recovery.Upload{Repo: "/x/repo", Snapshot: "S"}
+	if err := uploadTarget(state, key(2, "/x/repo"), u); err != nil || u.Repo != "octo/hello" {
+		t.Fatalf("registered: %q %v", u.Repo, err)
+	}
+	for _, c := range []struct{ key, want string }{
+		{key(3, "/x/local"), "has no GitHub repository"},
+		{key(9, "/x/gone"), "no longer knows"},
+	} {
+		u := &recovery.Upload{Repo: "/x/whatever", Snapshot: "S"}
+		if err := uploadTarget(state, c.key, u); err == nil || !strings.Contains(err.Error(), c.want) || u.Repo != "/x/whatever" {
+			t.Errorf("%s: %q %v", c.key, u.Repo, err)
+		}
+	}
+	if u := (&recovery.Upload{Repo: "octo/hello"}); uploadTarget(state, "hello", u) != nil || u.Repo != "octo/hello" {
+		t.Error("a workspace's snapshot was changed")
+	}
+
+	// Through the command: a copy of the local-only folder is refused
+	// before the review or the question.
+	native := filepath.Join(base, "native")
+	os.MkdirAll(native, 0o700)
+	os.WriteFile(filepath.Join(native, "notes.txt"), []byte("mine\n"), 0o644)
+	st, err := recovery.OpenTrusted(state, recovery.TrustedKey(1, 3, "/x/local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := recovery.Capture(st, native, []string{"notes.txt"}, recovery.CaptureOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Repo, m.Session, m.Reason, m.Consistency = "/x/local", "1a2b3c4d5e6f7089", recovery.ReasonSessionEnd, recovery.Complete
+	if err := st.Commit(m); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := runIn(t, m.ID+"\n", "recover", "upload", m.ID, "--config", cfg)
+	if code == ExitOK || strings.Contains(out, "Type the snapshot id") || !strings.Contains(errs, "has no GitHub repository") {
+		t.Fatalf("code %d\n%s\n%s", code, out, errs)
 	}
 }

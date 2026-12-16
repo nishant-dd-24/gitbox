@@ -169,7 +169,7 @@ func push(remote, dir, work string, out io.Writer) (int, error) {
 			}
 		}
 		if _, err := git(nil, "cat-file", "-e", p.Base+"^{commit}"); err != nil {
-			return PushFailed, fmt.Errorf("the base commit %s is not on GitHub any more", p.Base)
+			return PushFailed, fmt.Errorf("the base commit %s is not on GitHub (it was never uploaded, or it is gone)", p.Base)
 		}
 		args = append(args, "-p", p.Base)
 	}

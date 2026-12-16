@@ -171,7 +171,11 @@ func activityFailed(env Env) func(error) {
 // openActivity, it reports a failure and never undoes what was done.
 func noteActivity(stateDir, key string, e activity.Entry, env Env) {
 	e.Time = time.Now().UTC()
-	l, err := activity.Open(stateDir, key)
+	open := activity.Open
+	if isTrustedKey(key) {
+		open, key = activity.OpenTrusted, strings.TrimPrefix(key, recovery.TrustedPrefix)
+	}
+	l, err := open(stateDir, key)
 	if err == nil {
 		err = l.Add(e)
 	}

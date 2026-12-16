@@ -16,6 +16,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/session"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
+	"github.com/nishant-dd-24/gitbox/internal/trusted"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
@@ -32,7 +33,7 @@ func runRecoverUpload(ctx context.Context, opts *Options, cfg *config.Config, en
 	if err != nil {
 		return failf("%v", err)
 	}
-	stores, err := recovery.Stores(mgr.StateDir)
+	stores, err := recovery.AllStores(mgr.StateDir)
 	if err != nil {
 		return failf("%v", err)
 	}
@@ -45,6 +46,9 @@ func runRecoverUpload(ctx context.Context, opts *Options, cfg *config.Config, en
 	}
 	st := stores[key]
 	u, err := recovery.PlanUpload(st, in.Manifest)
+	if err == nil {
+		err = uploadTarget(mgr.StateDir, key, u)
+	}
 	if err != nil {
 		return failf("cannot upload snapshot %s: %v", in.ID, err)
 	}
@@ -137,4 +141,30 @@ func confirmUpload(u *recovery.Upload, env Env) bool {
 		return false
 	}
 	return strings.TrimSpace(line) == u.Snapshot
+}
+
+// uploadTarget sets where a snapshot of a Trusted Mode repository goes:
+// its manifest names the folder, and the GitHub repository is the one the
+// user confirmed when Gitbox first opened it (D-074, D-075). The upload
+// itself is the same sandboxed session as for a workspace's snapshot: it
+// rebuilds the commit from the snapshot alone and never reads the folder.
+func uploadTarget(stateDir, key string, u *recovery.Upload) error {
+	if !isTrustedKey(key) {
+		return nil
+	}
+	entries, err := trusted.Registry{StateDir: stateDir}.Entries()
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if recovery.TrustedPrefix+recovery.TrustedKey(e.Dev, e.Ino, e.Path) != key {
+			continue
+		}
+		if e.GitHub == "" {
+			return fmt.Errorf("it is a copy of %s, which has no GitHub repository (its origin is not on GitHub); restore it with 'gitbox recover restore %s' instead", textsafe.Line(e.Path, 300), u.Snapshot)
+		}
+		u.Repo = e.GitHub
+		return nil
+	}
+	return fmt.Errorf("it is a copy of a repository on this computer (Trusted Mode) that Gitbox no longer knows; open the folder once with 'gitbox --mode trusted PATH' and try again, or restore it with 'gitbox recover restore %s'", u.Snapshot)
 }

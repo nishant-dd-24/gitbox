@@ -102,6 +102,20 @@ func (g Registry) Record(r *Repo, github string, now time.Time) error {
 	})
 }
 
+// Entries returns the repositories Gitbox has opened in Trusted Mode,
+// as the user confirmed them.
+func (g Registry) Entries() ([]Entry, error) {
+	var rf *registryFile
+	err := g.withLock(syscall.LOCK_SH, func() (err error) {
+		rf, err = g.load()
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rf.Repos, nil
+}
+
 func (g Registry) withLock(how int, fn func() error) error {
 	if err := ensurePrivateDir(g.StateDir); err != nil {
 		return fmt.Errorf("state directory: %w", err)
