@@ -28,6 +28,10 @@ func emptyConfig(t *testing.T) string {
 }
 
 func TestHelpVersionUsage(t *testing.T) {
+	// Trusted Mode is built (Phase 18); the help must not say otherwise.
+	if _, out, _ := run(t, "--help"); strings.Contains(out, "Not built") || !strings.Contains(out, "outside any sandbox") {
+		t.Errorf("--help describes Trusted Mode wrongly:\n%s", out)
+	}
 	if c, out, _ := run(t, "--help"); c != ExitOK || !strings.Contains(out, "Usage:") {
 		t.Fatalf("help: %d %q", c, out)
 	}

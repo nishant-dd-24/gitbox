@@ -614,10 +614,10 @@ Modes (nothing guesses a mode from what you type):
                         sandbox on this computer
   --mode trusted        a repository on this computer, given as a path that
                         starts with /, ./, ../ or ~/; your own editor and
-                        tools work on it and Gitbox handles Git and sign-in.
-                        Takes the same place as OWNER/REPO in ui, git,
-                        activity and recover list; not in edit. Not built
-                        in this version yet: it is refused
+                        tools work on it, outside any sandbox, and Gitbox
+                        handles Git and sign-in. Takes the same place as
+                        OWNER/REPO in ui, git, activity and recover list;
+                        not in edit. See docs/USER-GUIDE.md, Trusted Mode
   --sign-in-every-time  with --mode trusted: sign in for each fetch and
                         upload instead of once for the session (also
                         trusted.sign_in: "every-operation" in the config)
