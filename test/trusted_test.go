@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -437,4 +438,185 @@ func TestTrustedCourier(t *testing.T) {
 	grepTree(t, marks, fakeToken)
 	grepTree(t, filepath.Join(nat, ".git"), fakeToken)
 	hostGitIn(t, nat, "fsck", "--strict", "--no-progress")
+}
+
+// TestTrustedCourierCrash kills a supervisor that holds a signed-in
+// courier and checks that nothing it started outlives it (D-080).
+// The supervisor is this test binary run again as a child.
+func TestTrustedCourierCrash(t *testing.T) {
+	if os.Getenv("GITBOX_CRASH_CHILD") != "" {
+		crashChild(t)
+		return
+	}
+	tmp := t.TempDir()
+	ready := filepath.Join(tmp, "ready")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTrustedCourierCrash$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "GITBOX_CRASH_CHILD="+ready, "TMPDIR="+tmp)
+	var out strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { cmd.Wait(); close(exited) }()
+	deadline := time.Now().Add(120 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		select {
+		case <-exited:
+			t.Fatalf("the supervisor ended before it was ready:\n%s", out.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			cmd.Process.Kill()
+			t.Fatalf("the supervisor was not ready:\n%s", out.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	kids := descendants(t, cmd.Process.Pid)
+	if len(kids) == 0 {
+		t.Fatal("the supervisor started no processes")
+	}
+	var sandbox bool
+	for _, k := range kids {
+		if k.comm == "bwrap" {
+			sandbox = true
+		}
+	}
+	if !sandbox {
+		t.Fatalf("no sandbox among the supervisor's processes: %+v", kids)
+	}
+	cmd.Process.Kill()
+	<-exited
+	var left []proc
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		left = left[:0]
+		for _, k := range kids {
+			if alive(k) {
+				s, _ := readStat(k.pid)
+				left = append(left, s.proc)
+			}
+		}
+		if len(left) == 0 {
+			return
+		}
+	}
+	t.Fatalf("processes outlived the killed supervisor: %+v", left)
+}
+
+// crashChild signs in a courier, proves it answers, says so through
+// the file named by GITBOX_CRASH_CHILD and waits to be killed.
+func crashChild(t *testing.T) {
+	ctx := context.Background()
+	p, msgs, _, gh := sessionParamsGH(t, "octo/crash")
+	p.SignIn = gh.flow(t)
+	root := t.TempDir()
+	nat := filepath.Join(root, "native")
+	hostGitIn(t, root, "clone", "-q", filepath.Join(gh.projects, "octo/crash.git"), nat)
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	objects, format, err := trusted.ObjectsOf(ctx, nat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	area := filepath.Join(root, "area")
+	if err := os.Mkdir(area, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c, err := session.NewCourier(area, objects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Courier = c
+	go session.Run(ctx, p)
+	tr, err := trusted.NewTransfer(filepath.Join(area, "t1"), objects, format)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := trusted.SeedRemotes(ctx, nat, tr); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(gitop.Request{Version: gitop.Version, Op: gitop.OpFetch})
+	if _, err := c.Do("t1", b); err != nil {
+		t.Fatalf("fetch: %v\n%s", err, msgs)
+	}
+	if err := os.WriteFile(os.Getenv("GITBOX_CRASH_CHILD"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {}
+}
+
+type proc struct {
+	pid   int
+	comm  string
+	start string
+	state string
+}
+
+// descendants lists every process below pid, read from /proc.
+func descendants(t *testing.T, pid int) []proc {
+	t.Helper()
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	children := map[int][]proc{}
+	for _, e := range ents {
+		n, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		pp, ok := readStat(n)
+		if !ok {
+			continue
+		}
+		children[pp.ppid] = append(children[pp.ppid], pp.proc)
+	}
+	var out []proc
+	queue := []int{pid}
+	for len(queue) > 0 {
+		for _, c := range children[queue[0]] {
+			out = append(out, c)
+			queue = append(queue, c.pid)
+		}
+		queue = queue[1:]
+	}
+	return out
+}
+
+type statLine struct {
+	proc
+	ppid int
+}
+
+// readStat reads a process's name, parent and start time; the start
+// time tells a reused pid from the process that was seen.
+func readStat(pid int) (statLine, bool) {
+	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return statLine{}, false
+	}
+	s := string(b)
+	open, close := strings.IndexByte(s, '('), strings.LastIndexByte(s, ')')
+	if open < 0 || close < open {
+		return statLine{}, false
+	}
+	f := strings.Fields(s[close+1:])
+	if len(f) < 20 {
+		return statLine{}, false
+	}
+	ppid, err := strconv.Atoi(f[1])
+	if err != nil {
+		return statLine{}, false
+	}
+	return statLine{proc{pid, s[open+1 : close], f[19], f[0]}, ppid}, true
+}
+
+// alive is true while p runs; a zombie has ended and waits only for
+// its new parent to collect it.
+func alive(p proc) bool {
+	s, ok := readStat(p.pid)
+	return ok && s.start == p.start && s.state != "Z" && s.state != "X"
 }

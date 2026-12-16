@@ -223,6 +223,6 @@ Research and design first (addendum §12). No build task starts before Nishant h
 | 18.12 | Test suite of addendum §10 (repository, credential, recovery, lifecycle, compatibility), as an unprivileged user on bwrap and in CI on Podman | todo |
 | 18.14 | Remote revocation (D-073 b): after each network-operation session in Isolated Mode, once at the end of a Trusted session (D-078); request, confirm, report honestly | todo |
 | 18.15 | Courier: one sign-in per Trusted session, a long-lived network sandbox, the broker reached only through a passed descriptor, death with the session, Docker per step (D-078) | doing: courier session works on bwrap; descriptor in place of the socket path next |
-| 18.17 | Crash: a test that kills the supervisor outright leaves no courier, sandbox process or transfer area behind; the crash report names the token kind and its expiry (D-080) | todo |
+| 18.17 | Crash: a test that kills the supervisor outright leaves no courier, sandbox process or transfer area behind; the crash report names the token kind and its expiry (D-080) | doing: kill test passes on bwrap and fails when die-with-parent and the parent-death signal are removed; crash report next |
 | 18.16 | Sign-in policy: `--sign-in-every-time`, `trusted.sign_in`, shown with the mode, both policies under the same hostile-repository tests (D-079) | todo |
 | 18.13 | Docs: THREAT_MODEL Trusted section, USER-GUIDE, README; acceptance §11 checked item by item | todo |
