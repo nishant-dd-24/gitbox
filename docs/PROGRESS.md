@@ -261,7 +261,7 @@ D-078 (16 Dec). Nishant asked to sign in once per session and keep the signed-in
 
 D-080 (16 Dec). Nishant asked that a crash also destroy the signed-in sandbox and revoke the token. The sandbox already dies with Gitbox. He declined any guard process outside Gitbox, sandboxed or not ("Drop the guard"), so after a crash the token is unrevoked until it expires (GitHub App, 8 h) or he removes it on GitHub (OAuth fallback). PLAN 18.17 adds the kill test.
 
-D-081 (16 Dec). Nishant asked to take five review points into account: real token lifetime, cleanup on the next start, every sandbox process ends, honest wording, no credential on disk, swap, dumps or logs. Each is recorded in D-081 with its test; the Authorization header copy outside locked memory is a stated limit, and the cgroup path on a crash is UNVERIFIED on this host.
+D-081 (16 Dec). Nishant asked to take five review points into account: real token lifetime, cleanup on the next start, every sandbox process ends, honest wording, no credential on disk, swap, dumps or logs. Each is recorded in D-081 with its test; the Authorization header copy outside locked memory is a stated limit, and the cgroup path on a crash is UNVERIFIED on this host. Removing the protection made the kill test and the non-dumpable check fail, as they should; the detached-process and sweep-advice tests were not tried that way. Under Podman and Docker the crash tests check that the sweep removes the session's container.
 
 ## v0.1 acceptance (SRS §13), as of Phase 5
 | # | Criterion | Status |
