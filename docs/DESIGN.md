@@ -126,7 +126,7 @@ Cleanup steps, each recorded with a result. A failed step is tried up to 3 times
 2. terminate sandbox: SIGKILL bwrap → kernel kills PID namespace; with cgroups also `cgroup.kill`;
 3. verify: bwrap reaped; cgroup `cgroup.procs` empty (or, without cgroups, no process whose `/proc/<pid>/ns/pid` equals the sandbox PID namespace inode remains);
 4. save a recovery snapshot (section 11a; a failure is reported and the step skipped, never a cleanup failure; bound 150 s);
-5. stop broker; revocation attempt (D-012); wipe token bytes;
+5. stop broker; revocation request and check (D-084); wipe token bytes;
 7–9. remove sockets, generated files, `session.json`, runtime dir; `rmdir` session cgroup;
 10. re-verify nothing remains.
 

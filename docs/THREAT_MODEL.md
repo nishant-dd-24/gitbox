@@ -93,7 +93,60 @@ Verification inspects actual state, never the requested configuration:
 - **Package install scripts** (D-044): in the strict profile the session sets `npm_config_ignore_scripts=true`, `YARN_IGNORE_SCRIPTS=true` and `YARN_ENABLE_SCRIPTS=false`, which npm 10, pnpm 10 and Yarn 1 obey even when the project's `.npmrc` or `.yarnrc` turns scripts on (unit test with real package managers). Yarn 2+ is UNVERIFIED. Code already running in the sandbox can unset the variables, and other installers (pip building a source package, cargo build scripts, `go generate`, `make`) run code regardless. This lowers the chance that installing a dependency runs its code; it does not stop code the user runs.
 - **Token breadth**: a GitHub App credential is limited to the session's repository only when GitHub shows that repository before sign-in (public repositories); otherwise it reaches every repository the user installed the App on, and an OAuth App credential reaches every repository the account can reach. The user is told which, from GitHub's own answer (D-040). The broker uses the credential for one repository only, but a copy taken from the supervisor's memory is not so limited.
 - **Token authority**: a pushed commit through the broker has the user's authority over the authorised repository. The push policy (D-039) refuses deletions, tag changes, other namespaces and stale updates, but it does **not** detect a non-fast-forward (force) push of a branch: checking ancestry needs the objects, and that is not designed yet. Branch protection on GitHub is the control for that.
-- **Revocation**: GitHub's token-revocation API requires the OAuth app's client secret, which a public device-flow client must not embed. Gitbox therefore cannot revoke remotely; it relies on short-lived tokens (GitHub App user tokens expire after 8 hours) and wipes its copy. See DECISIONS D-012.
+- **Revocation**: cleanup asks GitHub to revoke the credential through `POST /credentials/revoke`, which needs no client secret, and reports it as confirmed only when GitHub refuses the credential afterwards (D-084). GitHub may only queue the request, may refuse it (rate limit, 60 an hour per address) or be unreachable; Gitbox then says so and when the credential stops working. A killed supervisor sends nothing: the credential is wiped from memory with the process and stays valid at GitHub until it expires (8 hours for a GitHub App user token; never for an OAuth App token, which the user withdraws in GitHub's settings), and the next start says so. Tested against a fake GitHub only; real GitHub is UNVERIFIED.
 - **Bubblewrap installed setuid**: older distributions ship setuid bwrap. Gitbox refuses a setuid bwrap in every profile because its security model differs.
 - **Terminal escape sequences**: sandbox output reaches the user's terminal emulator through the pty relay unfiltered. A hostile program can change the window title, colours or clipboard (OSC 52, where the emulator allows it) or exploit emulator bugs. Input injection (TIOCSTI) is blocked. The relay is not filtered, nor is a non-interactive command's own output: that is the program's output, as with any terminal program. Everything Gitbox itself shows (its messages, logs, `--check` findings, verification details, errors that quote the sandbox, the engine or GitHub) goes through `internal/textsafe` (D-042): controls and bidirectional characters are shown as escapes, invalid UTF-8 is replaced, lengths are capped, and continuation lines in logs are indented so none can pose as an entry.
 - **Upstream proxy resolution**: with `network.upstream_proxy` set, the host vets the name's addresses but the upstream proxy resolves it again and may reach a different address (D-029). Only allowlisted names are ever sent upstream.
+
+## 7. Trusted Mode (D-071 to D-084)
+
+Trusted Mode (`--mode trusted PATH`) gives up the sandbox around the
+repository on purpose: the user's editor, terminal and tools work on a
+repository on the host, and Gitbox handles Git, recovery and sign-in. The
+design is in [TRUSTED-MODE.md](TRUSTED-MODE.md).
+
+**Changes to the actors.** T1 (repository code) now runs outside any
+sandbox whenever the user runs it, with the user's full authority. Gitbox
+does not and cannot contain it. A new actor matters:
+
+| ID | Actor | Trust |
+|---|---|---|
+| T4 | Programs the repository makes Git run: hooks, filters, `core.fsmonitor`, `credential.helper`, `core.sshCommand`, `ext::` and other transports, `include.path` | Untrusted for the credential. They run in Gitbox's local steps, as they would for the user's own Git |
+
+**What is claimed.**
+
+- The credential is never in a process that runs repository-controlled
+  configuration. Local steps hold no credential. The network step runs in
+  the same verified sandbox as Isolated Mode, on a transfer repository
+  whose configuration Gitbox writes, with the native object store bound
+  read-only and nothing else from the host: no `~/.gitconfig`, no home,
+  no inherited environment. This does not depend on a list of dangerous
+  configuration keys being complete. Tested with a hostile repository in
+  both sign-in policies (TRUSTED-MODE §9).
+- The credential is in no process's arguments or environment, is never
+  written to disk or logs, and lives in the supervisor's locked,
+  undumpable region, as in Isolated Mode.
+- The broker is reached only by the network sandbox: by a descriptor
+  passed into the long-lived courier (bwrap, one sign-in per session), or
+  by a socket that exists only while one step runs (every-operation, and
+  always on Podman and Docker).
+- A reviewed plan is refused if the repository's state changed after the
+  review. Git's own lock files are never removed or waited out.
+- Gitbox never signals a process it did not start, never changes the
+  user's Git configuration or credential stores, and never writes into the
+  repository except through a reviewed operation. Restore writes into a
+  new directory.
+
+**What is not claimed.**
+
+- Protection from a hostile process running as the same user. It cannot
+  read the supervisor's memory (non-dumpable, F8), but it can use the
+  user's own credentials, editor and terminal, and with the every-operation
+  policy it can find the broker's socket while a step runs and push within
+  the push policy (D-039). Same-user isolation needs Isolated Mode.
+- That a change made between Gitbox's check and Git's own work is seen:
+  the fingerprint narrows that window, it does not close it.
+- Confinement of anything the repository runs in a local step: hooks and
+  filters run as the user, as they would with `git` itself.
+- That the credential is withdrawn after a crash or power loss (see
+  Revocation above).
