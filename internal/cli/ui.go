@@ -88,8 +88,20 @@ func parseUI(args []string) (*Options, error) {
 // runUI implements `gitbox ui` (PLAN 15.1, D-066): it opens the interface
 // that ui.interface names.
 func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int {
+	path := opts.ConfigPath
+	if path == "" {
+		p, err := config.DefaultPath()
+		if err != nil {
+			sayf(env.Stderr, "gitbox: %v\n", err)
+			return ExitGitbox
+		}
+		path = p
+	}
 	if opts.Web || cfg.UI.Interface == "web" {
-		return runWeb(ctx, opts, cfg, env, nil)
+		return runWeb(ctx, opts, cfg, env, webSettings{
+			level: cfg.UI.Level(), chosen: cfg.UI.Experience != "", explain: cfg.UI.Explanations,
+			save: func(level string) error { return config.SetExperience(path, level) },
+		})
 	}
 	switch cfg.UI.Interface {
 	case "cli":
@@ -101,15 +113,6 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 	if in == nil || out == nil || !pty.IsTerminal(in.Fd()) || !pty.IsTerminal(out.Fd()) {
 		sayln(env.Stderr, "gitbox: the terminal interface needs a terminal; the commands in 'gitbox --help' work without one")
 		return ExitUsage
-	}
-	path := opts.ConfigPath
-	if path == "" {
-		p, err := config.DefaultPath()
-		if err != nil {
-			sayf(env.Stderr, "gitbox: %v\n", err)
-			return ExitGitbox
-		}
-		path = p
 	}
 	// While the TUI has the terminal, what the sessions report goes on
 	// its screen, and is printed again when it closes.

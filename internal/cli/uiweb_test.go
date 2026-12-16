@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -138,15 +140,34 @@ func TestWebSignInFromTheTerminal(t *testing.T) {
 			if res.StatusCode != 200 || len(res.Cookies()) != 1 {
 				t.Fatalf("sign-in: %d %v", res.StatusCode, res.Cookies())
 			}
+			cookie := res.Cookies()[0]
 			if _, err := os.Stat(launch); !os.IsNotExist(err) {
 				t.Errorf("the launch file outlived its token: %v", err)
 			}
 			req, _ = http.NewRequest("GET", addr+"/", nil)
-			req.AddCookie(res.Cookies()[0])
+			req.AddCookie(cookie)
 			if res, err = client.Do(req); err != nil || res.StatusCode != 200 {
 				t.Fatalf("signed-in page: %v %v", res, err)
 			}
 			res.Body.Close()
+			// The page's state names the workspace, and either the
+			// sandbox the operations run in or why none can start here.
+			req, _ = http.NewRequest("GET", addr+"/api/state", nil)
+			req.AddCookie(cookie)
+			stRes, err := client.Do(req)
+			if err != nil || stRes.StatusCode != 200 {
+				t.Fatalf("state: %v %v", stRes, err)
+			}
+			var st struct {
+				Repo    string   `json:"repo"`
+				Sandbox string   `json:"sandbox"`
+				Blocked []string `json:"blocked"`
+			}
+			json.NewDecoder(stRes.Body).Decode(&st)
+			stRes.Body.Close()
+			if st.Repo != "octo/hello" || (st.Sandbox == "") == (len(st.Blocked) == 0) {
+				t.Errorf("state: %+v", st)
+			}
 			// The code was spent with the token.
 			req, _ = http.NewRequest("POST", addr+"/auth", strings.NewReader(url.Values{"code": {code}}.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -200,5 +221,21 @@ func TestWebOpensNoBrowserWhenAskedOrHeadless(t *testing.T) {
 			cancel()
 			<-done
 		})
+	}
+}
+
+func TestLineSink(t *testing.T) {
+	l := &lineSink{}
+	io.WriteString(l, "gitbox: first\nsecond part")
+	io.WriteString(l, "ial\n\n  \n")
+	if got := strings.Join(l.take(), "|"); got != "first|second partial" {
+		t.Errorf("%q", got)
+	}
+	io.WriteString(l, "kept\n")
+	var got []string
+	l.attach(func(s string) { got = append(got, s) })
+	io.WriteString(l, "gitbox: live\n")
+	if strings.Join(got, "|") != "kept|live" {
+		t.Errorf("%q", got)
 	}
 }

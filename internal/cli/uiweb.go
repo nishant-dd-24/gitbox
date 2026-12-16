@@ -8,19 +8,89 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/activity"
+	"github.com/nishant-dd-24/gitbox/internal/app"
+	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/session"
+	"github.com/nishant-dd-24/gitbox/internal/version"
 	"github.com/nishant-dd-24/gitbox/internal/web"
+	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
 // webRuntimeBackend marks a runtime directory that belongs to a web
 // interface, not to a sandbox, in its session.json.
 const webRuntimeBackend = "web-ui"
+
+// webSettings are the ui settings the web interface presents; only
+// ui.go reads them from the configuration (D-024).
+type webSettings struct {
+	level           string
+	chosen, explain bool
+	save            func(level string) error
+}
+
+// lineSink keeps what is written to it as lines, and once attached
+// passes each new line on.
+type lineSink struct {
+	mu      sync.Mutex
+	partial string
+	lines   []string
+	to      func(string)
+}
+
+func (l *lineSink) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	s := l.partial + string(b)
+	parts := strings.Split(s, "\n")
+	l.partial = parts[len(parts)-1]
+	var out []string
+	for _, p := range parts[:len(parts)-1] {
+		if p = strings.TrimPrefix(strings.TrimSpace(p), "gitbox: "); p != "" {
+			out = append(out, p)
+		}
+	}
+	to := l.to
+	if to == nil {
+		l.lines = append(l.lines, out...)
+	}
+	l.mu.Unlock()
+	for _, line := range out {
+		if to != nil {
+			to(line)
+		}
+	}
+	return len(b), nil
+}
+
+// take returns the lines kept so far.
+func (l *lineSink) take() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := l.lines
+	if p := strings.TrimSpace(l.partial); p != "" {
+		out = append(out, strings.TrimPrefix(p, "gitbox: "))
+		l.partial = ""
+	}
+	l.lines = nil
+	return out
+}
+
+func (l *lineSink) attach(to func(string)) {
+	l.mu.Lock()
+	kept := l.lines
+	l.lines, l.to = nil, to
+	l.mu.Unlock()
+	for _, line := range kept {
+		to(line)
+	}
+}
 
 // openBrowser opens path in the desktop's browser. Tests replace it.
 var openBrowser = func(ctx context.Context, path string) error {
@@ -46,7 +116,7 @@ func hasDesktop() bool {
 // runWeb implements `gitbox ui --web` (PLAN 16.1, D-032, D-049, D-068):
 // a server on 127.0.0.1 that only the person at this terminal can sign
 // in to. It runs until ctx ends or the process is interrupted.
-func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, api http.Handler) int {
+func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set webSettings) int {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	base, _, err := runtimedir.Base()
@@ -75,6 +145,66 @@ func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, api
 		sayf(env.Stderr, "gitbox: the web interface's private directory: %v\n", err)
 		return ExitFailure
 	}
+	// What the sessions write goes to the page as notes; while Gitbox
+	// prepares, it is kept for the preflight view.
+	notes := &lineSink{}
+	senv := env
+	senv.Stderr = notes
+	wo := web.Options{
+		Repo: opts.Repo, Version: version.String(),
+		Level: set.level, LevelChosen: set.chosen, SaveLevel: set.save, Explain: set.explain,
+		Diagnose: uiDiagnose(ctx, opts, cfg, env),
+		End:      stop,
+	}
+	p, sel, done, _ := prepareSessionSel(ctx, opts, cfg, senv)
+	if p == nil {
+		wo.Blocked = notes.take()
+		if len(wo.Blocked) == 0 {
+			wo.Blocked = []string{"Gitbox could not prepare a sandbox here, and said nothing about why."}
+		}
+	} else {
+		defer done()
+		a := &app.App{Repo: opts.Repo, Runner: &sessionRunner{p: p}, Identity: hostIdentity()}
+		if l := openActivity(cfg, opts.Repo, senv); l != nil {
+			a.Activity, a.RecordFailed = l, activityFailed(senv)
+		}
+		wo.App = a
+		wo.Sandbox = p.Backend.Name() + ", " + cfg.Profile + " profile"
+		wo.Contract = uiContract(sel, cfg, time.Now())
+	}
+	name := opts.Repo
+	if name == "" {
+		name = "default"
+	}
+	wo.Activity = func(limit int) ([]activity.Entry, int, error) {
+		key, err := repoKey(name)
+		if err != nil {
+			return nil, 0, err
+		}
+		return readActivity(cfg, key, limit)
+	}
+	if key, err := repoKey(name); err == nil {
+		if mgr, err := workspace.NewManager(cfg.WorkspaceRoot); err == nil {
+			wo.Recovery = &uiRecovery{mgr: mgr, key: key, env: senv}
+		}
+	}
+	// Operations run on their own context: stopping the interface ends
+	// them, and waits for their sandboxes to be taken apart.
+	opCtx, endOps := context.WithCancel(context.Background())
+	api := web.NewAPI(opCtx, wo)
+	defer api.Wait()
+	defer endOps()
+	notes.attach(api.Note)
+	if p != nil {
+		p.Teardown = func(r session.TeardownReport) { api.Teardown(uiTeardown(r)) }
+		p.SignInCode = func(c *auth.Code) {
+			if c == nil {
+				api.ShowSignIn(nil)
+			} else {
+				api.ShowSignIn(&web.SignInCode{URI: c.VerificationURI, Code: c.UserCode, Expires: c.Expires})
+			}
+		}
+	}
 	var mu sync.Mutex
 	code := "" // the first code, printed with the address below
 	srv, err := web.Listen(web.Config{
@@ -102,10 +232,6 @@ func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, api
 	defer srv.Close()
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve() }()
-	name := opts.Repo
-	if name == "" {
-		name = "default"
-	}
 	mu.Lock()
 	sayf(env.Stdout, "Gitbox for %s is at http://127.0.0.1:%d/ on this computer only.\n", name, srv.Port())
 	sayf(env.Stdout, "To sign in, open this file in a browser on this computer:\n  %s\n", srv.LaunchPath())
