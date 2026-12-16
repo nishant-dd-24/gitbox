@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
+	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/session"
 	"github.com/nishant-dd-24/gitbox/internal/trusted"
 )
@@ -429,6 +432,9 @@ func TestTrustedCourier(t *testing.T) {
 		t.Fatal("a request after Close")
 	}
 	out := msgs.String()
+	if strings.Contains(out, fakeToken) {
+		t.Fatal("the credential is in the session's messages or log")
+	}
 	if k := strings.Count(out, "signed in to GitHub"); k != 1 {
 		t.Fatalf("signed in %d times, want once\n%s", k, out)
 	}
@@ -441,43 +447,22 @@ func TestTrustedCourier(t *testing.T) {
 }
 
 // TestTrustedCourierCrash kills a supervisor that holds a signed-in
-// courier and checks that nothing it started outlives it (D-080).
+// courier and checks that nothing it started outlives it, that the next
+// sweep removes its runtime state and says what GitHub still accepts,
+// and that the crash left the credential in no file (D-080, D-081).
 // The supervisor is this test binary run again as a child.
 func TestTrustedCourierCrash(t *testing.T) {
 	if os.Getenv("GITBOX_CRASH_CHILD") != "" {
 		crashChild(t)
 		return
 	}
-	tmp := t.TempDir()
-	ready := filepath.Join(tmp, "ready")
-	cmd := exec.Command(os.Args[0], "-test.run=^TestTrustedCourierCrash$", "-test.count=1")
-	cmd.Env = append(os.Environ(), "GITBOX_CRASH_CHILD="+ready, "TMPDIR="+tmp)
-	var out strings.Builder
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	exited := make(chan struct{})
-	go func() { cmd.Wait(); close(exited) }()
-	deadline := time.Now().Add(120 * time.Second)
-	for {
-		if _, err := os.Stat(ready); err == nil {
-			break
-		}
-		select {
-		case <-exited:
-			t.Fatalf("the supervisor ended before it was ready:\n%s", out.String())
-		default:
-		}
-		if time.Now().After(deadline) {
-			cmd.Process.Kill()
-			t.Fatalf("the supervisor was not ready:\n%s", out.String())
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	kids := descendants(t, cmd.Process.Pid)
-	if len(kids) == 0 {
-		t.Fatal("the supervisor started no processes")
+	var dumpable error
+	pid, kids, tmp := crashSupervisor(t, "^TestTrustedCourierCrash$", func(kids []proc) bool {
+		dumpable = notDumpable(kids[0].ppid())
+		return true
+	})
+	if dumpable != nil {
+		t.Fatal(dumpable)
 	}
 	var sandbox bool
 	for _, k := range kids {
@@ -487,6 +472,116 @@ func TestTrustedCourierCrash(t *testing.T) {
 	}
 	if !sandbox {
 		t.Fatalf("no sandbox among the supervisor's processes: %+v", kids)
+	}
+	base, _, err := runtimedir.Base()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, err := session.SweepStale(base, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *runtimedir.Stale
+	for i, st := range stale {
+		if st.Meta != nil && st.Meta.SupervisorPID == pid {
+			found = &stale[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("the sweep did not find the crashed session: %+v", stale)
+	}
+	if found.Err != nil {
+		t.Fatalf("the crashed session's state was not removed: %v", found.Err)
+	}
+	if _, err := os.Stat(found.Path); !os.IsNotExist(err) {
+		t.Fatalf("%s is still there: %v", found.Path, err)
+	}
+	c := found.Meta.Credential
+	if c == nil || c.Kind != "github-app" || c.Expires.IsZero() {
+		t.Fatalf("credential record %+v, want the app's kind and the expiry GitHub reported", c)
+	}
+	advice := session.CrashAdvice(*found, time.Now())
+	for _, w := range []string{"nothing withdrew it from GitHub", "GitHub accepts it until", "settings/apps/authorizations"} {
+		if !strings.Contains(advice, w) {
+			t.Errorf("advice %q lacks %q", advice, w)
+		}
+	}
+	grepTree(t, tmp, fakeToken)
+}
+
+// TestCrashKillsDetachedProcesses kills the supervisor of a session
+// whose command left a process running in the background, detached
+// from the command, and checks that it ends too: every process of the
+// sandbox is in its process namespace, which ends with the sandbox.
+func TestCrashKillsDetachedProcesses(t *testing.T) {
+	if os.Getenv("GITBOX_CRASH_CHILD") != "" {
+		ctx := context.Background()
+		p, msgs, _, _ := sessionParamsGH(t, "", "sh", "-c", "(setsid sleep 600 &); exec sleep 601")
+		if err := os.WriteFile(os.Getenv("GITBOX_CRASH_CHILD"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, err := session.Run(ctx, p)
+		t.Fatalf("session ended: %d %v\n%s", code, err, msgs)
+	}
+	_, kids, _ := crashSupervisor(t, "^TestCrashKillsDetachedProcesses$", func(kids []proc) bool {
+		n := 0
+		for _, k := range kids {
+			if k.comm == "sleep" {
+				n++
+			}
+		}
+		return n == 2
+	})
+	ns := map[string]bool{}
+	for _, k := range kids {
+		if l, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/pid", k.pid)); err == nil {
+			ns[l] = true
+		}
+	}
+	t.Logf("process namespaces seen: %d", len(ns))
+	base, _, err := runtimedir.Base()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.SweepStale(base, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// crashSupervisor runs the named test again as a child supervisor,
+// waits until it is ready and ready(its processes) holds, kills it with
+// SIGKILL and checks that every process it started has ended. It
+// returns the child's pid, the processes seen and the child's TMPDIR.
+func crashSupervisor(t *testing.T, run string, ready func([]proc) bool) (int, []proc, string) {
+	t.Helper()
+	tmp := t.TempDir()
+	flag := filepath.Join(tmp, "ready")
+	cmd := exec.Command(os.Args[0], "-test.run="+run, "-test.count=1")
+	cmd.Env = append(os.Environ(), "GITBOX_CRASH_CHILD="+flag, "TMPDIR="+tmp)
+	var out strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { cmd.Wait(); close(exited) }()
+	var kids []proc
+	for deadline := time.Now().Add(120 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		select {
+		case <-exited:
+			t.Fatalf("the supervisor ended before it was ready:\n%s", out.String())
+		default:
+		}
+		if _, err := os.Stat(flag); err == nil {
+			if kids = descendants(t, cmd.Process.Pid); len(kids) > 0 && ready(kids) {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			cmd.Process.Kill()
+			<-exited
+			t.Fatalf("the supervisor was not ready: %+v\n%s", kids, out.String())
+		}
 	}
 	cmd.Process.Kill()
 	<-exited
@@ -500,10 +595,11 @@ func TestTrustedCourierCrash(t *testing.T) {
 			}
 		}
 		if len(left) == 0 {
-			return
+			return cmd.Process.Pid, kids, tmp
 		}
 	}
 	t.Fatalf("processes outlived the killed supervisor: %+v", left)
+	return 0, nil, ""
 }
 
 // crashChild signs in a courier, proves it answers, says so through
@@ -612,6 +708,39 @@ func readStat(pid int) (statLine, bool) {
 		return statLine{}, false
 	}
 	return statLine{proc{pid, s[open+1 : close], f[19], f[0]}, ppid}, true
+}
+
+// ppid is the parent of p, or -1.
+func (p proc) ppid() int {
+	s, ok := readStat(p.pid)
+	if !ok {
+		return -1
+	}
+	return s.ppid
+}
+
+// notDumpable checks that the signed-in supervisor pid cannot be read
+// by another process of the same user and writes no core dump: its
+// memory and environment are closed to us, and its core limit is 0.
+func notDumpable(pid int) error {
+	for _, f := range []string{"environ", "mem"} {
+		if _, err := os.ReadFile(fmt.Sprintf("/proc/%d/%s", pid, f)); !errors.Is(err, fs.ErrPermission) {
+			return fmt.Errorf("reading the supervisor's /proc/%d/%s: %v, want permission denied", pid, f, err)
+		}
+	}
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/limits", pid))
+	if err != nil {
+		return err
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(l, "Max core file size") {
+			if f := strings.Fields(l); len(f) < 6 || f[4] != "0" || f[5] != "0" {
+				return fmt.Errorf("supervisor core limit: %q", l)
+			}
+			return nil
+		}
+	}
+	return errors.New("no core limit in /proc/limits")
 }
 
 // alive is true while p runs; a zombie has ended and waits only for
