@@ -203,3 +203,22 @@ Every UI task follows `docs/ui/DESIGN.md` and `UI-DESIGN-RULES.md` as written, i
 |----|------|--------|
 | 17.1 | Configured terminal editor launched inside the sandbox | done: `gitbox edit`, `e` in the TUI, the command on the web page (D-070) |
 | 17.2 | GUI editors: closed, terminal editors only (Nishant, Dec 16; D-070) | done |
+
+## Phase 18 — Trusted Mode (docs/Trusted-Mode-Addendum.md; design docs/TRUSTED-MODE.md; D-071 to D-077)
+Research and design first (addendum §12). No build task starts before Nishant has reviewed the credential-broker design (D-073).
+| ID | Task | Status |
+|----|------|--------|
+| 18.0 | Save the addendum; map it onto the code (one Git service, explicit remotes, per-step sign-in) | done |
+| 18.1 | Research §12 items 1–6 and write the design and ADRs D-071 to D-077, with the transfer-repository prototype | done |
+| 18.2 | Nishant reviews the broker design (D-073) and answers: default mode, remote revocation, local steps native | waiting |
+| 18.3 | Prove the broker boundary first: transfer repository, network step sandbox with only the transfer repository and native objects, tests that a hostile `core.alternateRefsCommand`, hook, `credential.helper`, `sshCommand`, `ext::` remote, fsmonitor and filter in the native repository never run during a network step and never see the token | todo |
+| 18.4 | `--mode` parsing and validation, refusals, no fallback, mode in session.json, journal, `--status` (D-071) | todo |
+| 18.5 | Native repository registry, opening checks, origin mapping and confirmation, Gitbox lock, Git lock-file refusals (D-074) | todo |
+| 18.6 | Native runner for local steps; `internal/app` unchanged; the shared Git conformance suite runs in both modes (acceptance 12) | todo |
+| 18.7 | Upload, fetch, get latest and recovery upload through the transfer repository (D-073) | todo |
+| 18.8 | Fingerprint, change detection, plans refused after outside changes (D-074) | todo |
+| 18.9 | Recovery in Trusted Mode: store key, start/end/before-write snapshots, changed-while-copying (D-075) | todo |
+| 18.10 | Session lifecycle: journal, cleanup report, crash sweep of transfer repositories, `--panic`, never signalling other processes; non-dumpable supervisor checked by a test (D-076, F8) | todo |
+| 18.11 | TUI and web: mode line on every screen, the three statements of addendum §6, Trusted target in headers | todo |
+| 18.12 | Test suite of addendum §10 (repository, credential, recovery, lifecycle, compatibility), as an unprivileged user on bwrap and in CI on Podman | todo |
+| 18.13 | Docs: THREAT_MODEL Trusted section, USER-GUIDE, README; acceptance §11 checked item by item | todo |
