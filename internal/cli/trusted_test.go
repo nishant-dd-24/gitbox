@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -494,3 +497,100 @@ func TestTrustedPanic(t *testing.T) {
 	}
 }
 
+// startTrusted runs `gitbox git --mode trusted DIR OP...` as a child
+// process, with its input held open.
+func startTrusted(t *testing.T, cfg, dir string, op ...string) (*exec.Cmd, io.Writer, *syncBuf, chan error) {
+	t.Helper()
+	c := exec.Command(os.Args[0], append([]string{"__main", "git", "--config", cfg, "--mode", "trusted", dir}, op...)...)
+	in, err := c.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { in.Close() })
+	out := &syncBuf{}
+	c.Stdout, c.Stderr = out, out
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Process.Kill() })
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	return c, in, out, done
+}
+
+func waitFor(t *testing.T, what string, out *syncBuf, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never happened:\n%s", what, out.String())
+		}
+	}
+}
+
+func exitedWith(t *testing.T, done chan error, out *syncBuf, want int) {
+	t.Helper()
+	select {
+	case err := <-done:
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != want {
+			t.Fatalf("ended with %v, want exit code %d:\n%s", err, want, out.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("still running:\n%s", out.String())
+	}
+}
+
+// TestTrustedSignals (PLAN 18.10, addendum §10): SIGTERM while Gitbox
+// asks a question does nothing and ends the session normally; SIGINT
+// while a Git step runs lets that step finish, then ends normally. Each
+// time the runtime directory goes, the journal records a clean end, and
+// the exit code is 128 plus the signal.
+func TestTrustedSignals(t *testing.T) {
+	dir, cfg, state := trustedSetup(t)
+	base := memoryRuntime(t)
+	if code, _, errb := runTrusted(t, "y\n", cfg, dir, "status"); code != ExitOK {
+		t.Fatalf("first open: %d\n%s", code, errb)
+	}
+	clean := func(t *testing.T) {
+		t.Helper()
+		if ids, _ := runtimedir.List(base); len(ids) != 0 {
+			t.Fatalf("runtime directories left: %v", ids)
+		}
+		if ints, err := recovery.ScanJournals(state); err != nil || len(ints) != 0 {
+			t.Fatalf("the session did not end cleanly: %+v %v", ints, err)
+		}
+	}
+
+	edited := filepath.Join(dir, "a.txt")
+	os.WriteFile(edited, []byte("unsaved\n"), 0o644)
+	c, _, out, done := startTrusted(t, cfg, dir, "discard")
+	waitFor(t, "the discard question", out, func() bool { return strings.Contains(out.String(), "[y/N]") })
+	c.Process.Signal(syscall.SIGTERM)
+	exitedWith(t, done, out, 128+int(syscall.SIGTERM))
+	if !strings.Contains(out.String(), "the question was not answered, so nothing was done") {
+		t.Fatalf("SIGTERM at the question:\n%s", out.String())
+	}
+	if b, _ := os.ReadFile(edited); string(b) != "unsaved\n" {
+		t.Fatalf("the edit is %q", b)
+	}
+	clean(t)
+
+	// A pre-commit hook that takes a moment: the signal comes while it
+	// runs, and the commit still completes.
+	hook := filepath.Join(dir, ".git", "hooks", "pre-commit")
+	started := filepath.Join(t.TempDir(), "started")
+	os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+started+"\nsleep 1\n"), 0o755)
+	c, in, out, done := startTrusted(t, cfg, dir, "save", "-m", "Keep the edit", "--", "a.txt")
+	waitFor(t, "the save question", out, func() bool { return strings.Contains(out.String(), "[y/N]") })
+	io.WriteString(in, "y\n")
+	waitFor(t, "the pre-commit hook", out, func() bool { _, err := os.Stat(started); return err == nil })
+	c.Process.Signal(os.Interrupt)
+	exitedWith(t, done, out, 128+int(syscall.SIGINT))
+	if !strings.Contains(out.String(), "the Git step under way finishes first") {
+		t.Fatalf("SIGINT during the commit:\n%s", out.String())
+	}
+	if got := trustedGit(t, dir, "log", "-1", "--format=%s"); got != "Keep the edit" {
+		t.Fatalf("last commit %q: the step under way did not finish", got)
+	}
+	clean(t)
+}

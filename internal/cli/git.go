@@ -8,7 +8,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/app"
@@ -55,16 +58,117 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 // runTrustedGit is `gitbox git --mode trusted PATH OP` (D-071): one
 // operation in its own Trusted session.
 func runTrustedGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int {
+	sig := make(chan os.Signal, 2)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sig)
 	s, code := openTrusted(ctx, opts, cfg, env)
 	if s == nil {
 		return code
 	}
 	env.quiet = !cfg.UI.Explanations
-	code = gitActions(ctx, s.app(), s.target(), opts.Git, env)
+	code = untilSignal(sig, env, func(env Env) int { return gitActions(ctx, s.app(), s.target(), opts.Git, env) })
 	if c := s.close(ctx, true); c >= 0 && code == ExitOK {
 		code = c
 	}
 	return code
+}
+
+// untilSignal runs one operation of a Trusted session (PLAN 18.10). On
+// SIGINT or SIGTERM nothing new starts: a question being asked is
+// treated as unanswered, and a Git step under way is left to finish,
+// since stopping Git part way leaves its lock files and half-done work
+// in the user's only copy. The session then ends normally, and the exit
+// code is 128 plus the signal's number. A Git step that never finishes
+// is ended by its own time limit, or at once by 'gitbox --panic'.
+func untilSignal(sig <-chan os.Signal, env Env, op func(Env) int) int {
+	in := &stoppableInput{r: env.Stdin}
+	env.Stdin = in
+	done := make(chan int, 1)
+	select {
+	case got := <-sig:
+		sayf(env.Stderr, "gitbox: stopping (%s): nothing was started.\n", sigName(got))
+		return sigCode(got)
+	default:
+	}
+	go func() { done <- op(env) }()
+	var got os.Signal
+	select {
+	case code := <-done:
+		return code
+	case got = <-sig:
+	}
+	if in.stop() {
+		sayf(env.Stderr, "gitbox: stopping (%s): the question was not answered, so nothing was done.\n", sigName(got))
+		// The answer may already be on its way; give the operation a
+		// moment to see that it has none.
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+		return sigCode(got)
+	}
+	sayf(env.Stderr, "gitbox: stopping (%s): the Git step under way finishes first, so that it does not leave the repository half done; nothing new starts.\n", sigName(got))
+	for told := false; ; {
+		select {
+		case <-done:
+			return sigCode(got)
+		case <-sig:
+			if !told {
+				told = true
+				sayln(env.Stderr, "gitbox: still waiting for the Git step to finish. To end Gitbox at once, run 'gitbox --panic' in another terminal.")
+			}
+		}
+	}
+}
+
+func sigName(s os.Signal) string {
+	if s == syscall.SIGTERM {
+		return "SIGTERM"
+	}
+	return "SIGINT"
+}
+
+func sigCode(s os.Signal) int {
+	if n, ok := s.(syscall.Signal); ok {
+		return 128 + int(n)
+	}
+	return 130
+}
+
+// stoppableInput is the terminal's input for one operation. Once stop is
+// called, every read ends with no answer, a read already waiting
+// included: an answer typed after the signal is not taken.
+type stoppableInput struct {
+	r       io.Reader
+	mu      sync.Mutex
+	stopped bool
+	waiting int
+}
+
+func (s *stoppableInput) Read(p []byte) (int, error) {
+	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return 0, io.EOF
+	}
+	s.waiting++
+	s.mu.Unlock()
+	n, err := s.r.Read(p)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waiting--
+	if s.stopped {
+		return 0, io.EOF
+	}
+	return n, err
+}
+
+// stop ends all reading and says whether a read was waiting.
+func (s *stoppableInput) stop() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopped = true
+	return s.waiting > 0
 }
 
 // gitActions carries out one `gitbox git` operation with a. repo names
