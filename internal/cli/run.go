@@ -77,6 +77,9 @@ func Main(args []string, env Env) int {
 		switch opts.Command {
 		case CmdGit:
 			return runTrustedGit(context.Background(), opts, cfg, env)
+		case CmdRecover:
+			// Only list takes a path (mode.go); it only reads.
+			return runRecover(opts, cfg, env)
 		case CmdUI, CmdRun:
 			// There is no shell to open in Trusted Mode: a session is the
 			// interface ui.interface names (D-071).

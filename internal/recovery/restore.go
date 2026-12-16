@@ -123,6 +123,48 @@ func (s *Store) Find(id string) (*Info, error) {
 	return found, nil
 }
 
+// TrustedPrefix marks a Trusted repository's store among the stores
+// AllStores returns: no workspace key has a colon.
+const TrustedPrefix = "trusted:"
+
+// AllStores is Stores with each Trusted repository's store added under
+// TrustedPrefix and its key (D-075), so that a snapshot id is found
+// whichever mode took it.
+func AllStores(stateDir string) (map[string]*Store, error) {
+	out, err := Stores(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	ents, err := os.ReadDir(filepath.Join(stateDir, "recovery-trusted"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = map[string]*Store{}
+	}
+	for _, e := range ents {
+		if !e.IsDir() || !trustedKeyRe.MatchString(e.Name()) {
+			continue
+		}
+		s, err := OpenTrusted(stateDir, e.Name())
+		if err != nil {
+			return nil, err
+		}
+		out[TrustedPrefix+e.Name()] = s
+	}
+	return out, nil
+}
+
+// TrustedStoreExists reports whether a Trusted repository has a store,
+// without making one.
+func TrustedStoreExists(stateDir, key string) bool {
+	fi, err := os.Lstat(filepath.Join(stateDir, "recovery-trusted", key))
+	return err == nil && fi.IsDir()
+}
+
 // Stores opens the recovery store of every workspace under stateDir that
 // has one, by workspace name.
 func Stores(stateDir string) (map[string]*Store, error) {

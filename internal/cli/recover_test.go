@@ -166,3 +166,22 @@ func TestPanicIgnoresConfig(t *testing.T) {
 		t.Fatalf("%d %q %q", c, out, e)
 	}
 }
+
+// TestSnapshotLineChanging: a copy taken while files kept changing says
+// so in the list and in show (D-075, TR-REC-005).
+func TestSnapshotLineChanging(t *testing.T) {
+	m := &recovery.Manifest{ID: "20261216T050000Z-0123abcd", Repo: "/home/ada/app", Reason: "before-write", Consistency: "best-effort",
+		Files: []recovery.Entry{{Path: "log.txt", Size: 3}}, Changing: []string{"log.txt"}}
+	in := recovery.Info{ID: m.ID, Status: recovery.StatusOK, Manifest: m}
+	if l := snapshotLine(in); !strings.Contains(l, "1 kept changing while copied") {
+		t.Errorf("list line %q", l)
+	}
+	var b strings.Builder
+	if err := recoverShow(recovery.TrustedPrefix+"0123456789abcdef", &in, &b); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "kept changing while copied  1") || !strings.Contains(b.String(), "  log.txt\n") ||
+		!strings.Contains(b.String(), "repository   /home/ada/app (Trusted Mode)") {
+		t.Errorf("show:\n%s", b.String())
+	}
+}

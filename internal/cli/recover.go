@@ -14,7 +14,9 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/activity"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
+	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
+	"github.com/nishant-dd-24/gitbox/internal/trusted"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
@@ -28,7 +30,11 @@ func runRecover(opts *Options, cfg *config.Config, env Env) int {
 	}
 	mgr, err := workspace.NewManager(cfg.WorkspaceRoot)
 	if err == nil {
-		err = recoverAction(opts.Recover, mgr, env)
+		if opts.ModeName() == ModeTrusted {
+			err = recoverListTrusted(opts.TrustedPath, mgr, env.Stdout)
+		} else {
+			err = recoverAction(opts.Recover, mgr, env)
+		}
 	}
 	if err != nil {
 		sayf(env.Stderr, "gitbox: %v\n", err)
@@ -38,7 +44,7 @@ func runRecover(opts *Options, cfg *config.Config, env Env) int {
 }
 
 func recoverAction(r RecoverArgs, mgr *workspace.Manager, env Env) error {
-	stores, err := recovery.Stores(mgr.StateDir)
+	stores, err := recovery.AllStores(mgr.StateDir)
 	if err != nil {
 		return err
 	}
@@ -54,6 +60,9 @@ func recoverAction(r RecoverArgs, mgr *workspace.Manager, env Env) error {
 	case "show":
 		return recoverShow(key, in, env.Stdout)
 	case "diff":
+		if isTrustedKey(key) || isTrustedKey(withKey(stores, r.With)) {
+			return fmt.Errorf("snapshot %s is a copy of a repository on this computer (Trusted Mode); restore it into a new folder and compare it there with your own tools", in.ID)
+		}
 		return recoverDiff(r, key, in, stores, mgr, env.Stdout)
 	case "restore":
 		abs, err := restoreSnapshot(mgr, key, in, st, r.To, env)
@@ -81,7 +90,7 @@ func restoreSnapshot(mgr *workspace.Manager, key string, in *recovery.Info, st *
 		if err := os.MkdirAll(parent, 0o700); err != nil {
 			return "", err
 		}
-		dest = filepath.Join(parent, key+"-"+in.ID)
+		dest = filepath.Join(parent, strings.ReplaceAll(key, ":", "-")+"-"+in.ID)
 	}
 	abs, err := filepath.Abs(dest)
 	if err != nil {
@@ -89,6 +98,10 @@ func restoreSnapshot(mgr *workspace.Manager, key string, in *recovery.Info, st *
 	}
 	if err := st.Restore(in.Manifest, abs); err != nil {
 		return "", fmt.Errorf("restore: %w", err)
+	}
+	if isTrustedKey(key) {
+		// A Trusted repository has no workspace activity log.
+		return abs, nil
 	}
 	noteActivity(mgr.StateDir, key, activity.Entry{Op: "recover-restore",
 		Summary: fmt.Sprintf("Restored recovery snapshot %s into a new folder, %s.", in.ID, abs),
@@ -120,6 +133,78 @@ func findSnapshot(stores map[string]*recovery.Store, id string) (string, *recove
 	return key, found, nil
 }
 
+func isTrustedKey(k string) bool { return strings.HasPrefix(k, recovery.TrustedPrefix) }
+
+// trustedRepoOf is the folder a Trusted store's newest readable copy
+// was taken of.
+func trustedRepoOf(all []recovery.Info) string {
+	for i := len(all) - 1; i >= 0; i-- {
+		if all[i].Manifest != nil && all[i].Manifest.Repo != "" {
+			return all[i].Manifest.Repo
+		}
+	}
+	return "a repository on this computer"
+}
+
+// withKey is the store key of the snapshot named by --with, or "".
+func withKey(stores map[string]*recovery.Store, id string) string {
+	if id == "" {
+		return ""
+	}
+	k, _, err := findSnapshot(stores, id)
+	if err != nil {
+		return ""
+	}
+	return k
+}
+
+// recoverListTrusted lists the recovery copies of the repository at
+// path (`gitbox recover list --mode trusted PATH`). It only reads: the
+// repository is opened with Trusted Mode's checks, never locked, and no
+// store is made for it.
+func recoverListTrusted(path string, mgr *workspace.Manager, w io.Writer) error {
+	home, _ := os.UserHomeDir()
+	r, err := trusted.Open(path, trusted.Places{Home: home, WorkspaceRoot: mgr.Root, StateDir: mgr.StateDir})
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	key := recovery.TrustedKey(r.Dev, r.Ino, r.Path)
+	shown := 0
+	if recovery.TrustedStoreExists(mgr.StateDir, key) {
+		st, err := recovery.OpenTrusted(mgr.StateDir, key)
+		if err != nil {
+			return err
+		}
+		all, err := st.List()
+		if err != nil {
+			return err
+		}
+		if len(all) > 0 {
+			sayf(w, "%s\n", textsafe.Line(r.Path, 0))
+		}
+		for i := len(all) - 1; i >= 0; i-- { // newest first
+			sayf(w, "  %s\n", snapshotLine(all[i]))
+			shown++
+		}
+	}
+	if shown == 0 {
+		sayf(w, "no recovery copies of %s; copies of it from before it was moved or replaced are listed by 'gitbox recover list'\n", textsafe.Line(r.Path, 0))
+	}
+	interrupted, err := recovery.ScanJournals(mgr.StateDir)
+	if err != nil {
+		return err
+	}
+	for _, i := range interrupted {
+		if i.Mode != runtimedir.ModeTrusted || i.Repo != r.Path {
+			continue
+		}
+		sayf(w, "interrupted session %s, started %s: %d copies; it is reviewed at the next start\n",
+			i.Session, i.Started.Local().Format("2006-01-02 15:04"), len(i.Snapshots))
+	}
+	return nil
+}
+
 func recoverList(repo string, mgr *workspace.Manager, stores map[string]*recovery.Store, w io.Writer) error {
 	only := ""
 	if repo != "" {
@@ -145,7 +230,12 @@ func recoverList(repo string, mgr *workspace.Manager, stores map[string]*recover
 		if len(all) == 0 {
 			continue
 		}
-		sayf(w, "%s\n", k)
+		if isTrustedKey(k) {
+			// Named by the folder it copied, as it was then.
+			sayf(w, "%s (Trusted Mode)\n", textsafe.Line(trustedRepoOf(all), 0))
+		} else {
+			sayf(w, "%s\n", k)
+		}
 		for i := len(all) - 1; i >= 0; i-- { // newest first
 			sayf(w, "  %s\n", snapshotLine(all[i]))
 			shown++
@@ -212,6 +302,9 @@ func snapshotLine(in recovery.Info) string {
 	if len(m.Skipped) > 0 {
 		notes = append(notes, fmt.Sprintf("%d left out", len(m.Skipped)))
 	}
+	if len(m.Changing) > 0 {
+		notes = append(notes, fmt.Sprintf("%d kept changing while copied", len(m.Changing)))
+	}
 	if len(notes) > 0 {
 		line += "  (" + strings.Join(notes, ", ") + ")"
 	}
@@ -224,8 +317,12 @@ func recoverShow(key string, in *recovery.Info, w io.Writer) error {
 		return nil
 	}
 	m := in.Manifest
-	sayf(w, "snapshot     %s\nworkspace    %s (%s)\nsession      %s\ntaken        %s\nreason       %s\nconsistency  %s\n",
-		m.ID, key, m.Repo, m.Session, m.Created.Local().Format("2006-01-02 15:04:05"), m.Reason, m.Consistency)
+	where := fmt.Sprintf("workspace    %s (%s)", key, m.Repo)
+	if isTrustedKey(key) {
+		where = fmt.Sprintf("repository   %s (Trusted Mode)", textsafe.Line(m.Repo, 0))
+	}
+	sayf(w, "snapshot     %s\n%s\nsession      %s\ntaken        %s\nreason       %s\nconsistency  %s\n",
+		m.ID, where, m.Session, m.Created.Local().Format("2006-01-02 15:04:05"), m.Reason, m.Consistency)
 	if m.BaseCommit != "" {
 		sayf(w, "base commit  %s\n", m.BaseCommit)
 	}
@@ -243,6 +340,12 @@ func recoverShow(key string, in *recovery.Info, w io.Writer) error {
 			continue
 		}
 		sayf(w, "  %04o  %8s  %s%s\n", e.Mode, humanBytes(e.Size), textsafe.Line(e.Path, 0), flag)
+	}
+	if len(m.Changing) > 0 {
+		sayf(w, "kept changing while copied  %d (each copied up to three times; the last copy is kept)\n", len(m.Changing))
+		for _, p := range m.Changing {
+			sayf(w, "  %s\n", textsafe.Line(p, 0))
+		}
 	}
 	if len(m.Skipped) > 0 {
 		sayf(w, "left out      %d\n", len(m.Skipped))
@@ -272,6 +375,13 @@ func recoverDiscard(r RecoverArgs, key string, in *recovery.Info, st *recovery.S
 		return err
 	}
 	sayf(env.Stdout, "discarded snapshot %s\n", in.ID)
+	if isTrustedKey(key) {
+		// Its contents may be shared with other copies of the same
+		// repository, and a Trusted session of it may be running; they
+		// stay until a version of Gitbox that removes them safely.
+		sayln(env.Stdout, "its files' contents stay in the store for now; Gitbox does not yet remove them for repositories on this computer")
+		return nil
+	}
 	noteActivity(mgr.StateDir, key, activity.Entry{Op: "recover-discard",
 		Summary: fmt.Sprintf("Discarded recovery snapshot %s.", in.ID),
 		Where:   activity.Local, Reversible: activity.No,

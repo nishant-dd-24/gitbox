@@ -178,3 +178,57 @@ func TestTrustedGitRefusals(t *testing.T) {
 		t.Fatal("Git's lock file was removed")
 	}
 }
+
+func runMain(t *testing.T, stdin string, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb strings.Builder
+	code := Main(args, Env{Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb})
+	return code, out.String(), errb.String()
+}
+
+// TestTrustedRecover: a Trusted repository's recovery copies are listed
+// by its path (`recover list --mode trusted PATH`, which only reads) and
+// with everything else, and shown and restored by id like any snapshot;
+// comparing one with a workspace is refused.
+func TestTrustedRecover(t *testing.T) {
+	dir, cfg, state := trustedSetup(t)
+	// A repository Gitbox never opened: nothing listed, nothing made.
+	code, out, errb := runMain(t, "", "recover", "list", "--config", cfg, "--mode", "trusted", dir)
+	if code != ExitOK || !strings.Contains(out, "no recovery copies of "+dir) {
+		t.Fatalf("never opened: %d\n%s\n%s", code, out, errb)
+	}
+	if _, err := os.Stat(filepath.Join(state, "recovery-trusted")); !os.IsNotExist(err) {
+		t.Fatalf("listing made a store: %v", err)
+	}
+	if code, out, errb := runTrusted(t, "y\n", cfg, dir, "status"); code != ExitOK {
+		t.Fatalf("session: %d\n%s\n%s", code, out, errb)
+	}
+	code, out, errb = runMain(t, "", "recover", "list", "--config", cfg, "--mode", "trusted", dir)
+	if code != ExitOK || !strings.Contains(out, dir+"\n") || !strings.Contains(out, "session-start") {
+		t.Fatalf("list: %d\n%s\n%s", code, out, errb)
+	}
+	id := strings.Fields(strings.Split(out, "\n")[1])[0]
+	code, out, _ = runMain(t, "", "recover", "list", "--config", cfg)
+	if code != ExitOK || !strings.Contains(out, dir+" (Trusted Mode)") || !strings.Contains(out, id) {
+		t.Fatalf("list of everything: %d\n%s", code, out)
+	}
+	code, out, _ = runMain(t, "", "recover", "show", id, "--config", cfg)
+	if code != ExitOK || !strings.Contains(out, "repository   "+dir+" (Trusted Mode)") || !strings.Contains(out, "a.txt") {
+		t.Fatalf("show: %d\n%s", code, out)
+	}
+	to := filepath.Join(t.TempDir(), "back")
+	code, out, errb = runMain(t, "", "recover", "restore", id, "--to", to, "--config", cfg)
+	if got, _ := os.ReadFile(filepath.Join(to, "a.txt")); code != ExitOK || string(got) != "one\n" {
+		t.Fatalf("restore: %d %q\n%s\n%s", code, got, out, errb)
+	}
+	if code, _, errb := runMain(t, "", "recover", "diff", id, "--config", cfg); code == ExitOK || !strings.Contains(errb, "Trusted Mode") {
+		t.Fatalf("diff with a workspace: %d %s", code, errb)
+	}
+	code, out, errb = runMain(t, id+"\n", "recover", "discard", id, "--config", cfg)
+	if code != ExitOK || !strings.Contains(out, "discarded snapshot "+id) || !strings.Contains(out, "stay in the store") {
+		t.Fatalf("discard: %d\n%s\n%s", code, out, errb)
+	}
+	if _, out, _ := runMain(t, "", "recover", "list", "--config", cfg, "--mode", "trusted", dir); strings.Contains(out, id) {
+		t.Fatalf("still listed after discard:\n%s", out)
+	}
+}
