@@ -158,8 +158,18 @@ func (s *Server) Close() error {
 	}
 	s.mu.Unlock()
 	os.Remove(s.LaunchPath())
+	// Let answers already written reach the page (the end request's own
+	// answer above all), then cut whatever is still open.
+	ctx, cancel := context.WithTimeout(context.Background(), closeGrace)
+	defer cancel()
+	if err := s.srv.Shutdown(ctx); err == nil {
+		return nil
+	}
 	return s.srv.Close()
 }
+
+// closeGrace is how long Close waits for open requests to finish.
+const closeGrace = 2 * time.Second
 
 // secret is n random bytes as hex.
 func secret(n int) string {

@@ -540,6 +540,31 @@ func TestAPIEvents(t *testing.T) {
 	if _, st := r.call("GET", "/api/state", nil); st["broken"].(float64) != 1 || st["signIn"] == nil {
 		t.Errorf("state after events: %v", st)
 	}
+	// Ending is the stream's last word: it closes after it, so the server
+	// can stop without cutting the page off mid-answer.
+	if code, _ := r.call("POST", "/api/end", map[string]bool{"confirm": true}); code != http.StatusOK {
+		t.Fatalf("end: %d", code)
+	}
+	done := make(chan string, 1)
+	go func() {
+		var seen []string
+		for {
+			l, err := br.ReadString('\n')
+			if err != nil {
+				done <- strings.Join(seen, "")
+				return
+			}
+			seen = append(seen, l)
+		}
+	}()
+	select {
+	case rest := <-done:
+		if !strings.Contains(rest, "event: ending") {
+			t.Errorf("the stream closed without the ending: %q", rest)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("the stream stayed open after the ending")
+	}
 	cancel()
 	r.cancel()
 }

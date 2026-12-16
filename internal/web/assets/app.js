@@ -927,20 +927,29 @@
     route();
   }
 
+  // The stream's "ending" event usually arrives before the answer to
+  // this request; this tab then waits for the answer, which lists the
+  // steps, rather than saying another tab ended the session.
   async function confirmEnd() {
     let r;
+    S.endAsked = true;
     try {
       r = await api("end", { confirm: true });
     } catch (e) {
-      byId("main").append(problem(e));
+      if (!e.gone) {
+        S.endAsked = false;
+        byId("main").append(problem(e));
+        return;
+      }
+      drawEnding(null, true); // no answer: Gitbox may already have stopped
       return;
     }
-    drawEnding(r.steps || null);
+    drawEnding(r.steps || null, true);
   }
 
   // drawEnding shows the last steps as PENDING and marks one done only
   // when the page sees it: when Gitbox stops answering.
-  function drawEnding(steps) {
+  function drawEnding(steps, mine) {
     if (S.endingShown) return;
     S.ending = S.endingShown = true;
     clearInterval(S.tick);
@@ -956,7 +965,7 @@
     })) : null;
     const said = el("p", { role: "status", class: "second", text: "Waiting for Gitbox to stop answering." });
     const gate = el("div", { class: "gate" }, el("h1", { text: "Ending the session" }),
-      steps ? null : el("p", { text: "This session is ending; it was ended from another tab or the terminal." }),
+      steps ? null : el("p", { text: mine ? "This session is ending." : "This session is ending; it was ended from another tab or the terminal." }),
       list, said);
     setMain(gate);
     focusHeading(gate);
@@ -1033,7 +1042,7 @@
         if (S.view === "workbench") loadStatus();
       }
     });
-    on("ending", () => drawEnding(null));
+    on("ending", () => { if (!S.endAsked) drawEnding(null, false); });
     es.onopen = () => {
       if (S.lost) {
         S.lost = false;

@@ -502,6 +502,12 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 			}
 			// JSON has no raw newlines, so one data line carries it.
 			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.kind, b)
+			if e.kind == "ending" {
+				// Nothing follows the ending; closing the stream lets
+				// the server stop without cutting the page off.
+				fl.Flush()
+				return
+			}
 		}
 		fl.Flush()
 	}

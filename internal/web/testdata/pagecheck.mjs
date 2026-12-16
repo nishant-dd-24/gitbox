@@ -717,6 +717,7 @@ const scenarios = {
     go2.click();
     await settle();
     expect(has("PENDING"), "Beat 2 shows PENDING steps");
+    expect(!has("another tab"), "the tab that ended the session is told another tab did");
     audit("end, beat 2");
     for (let i = 0; i < 60 && !has("Gitbox has stopped answering"); i++) await sleep(100);
     expect(has("DONE") && has("Gitbox has stopped answering") && has("PENDING"), "only what the page saw is DONE");
@@ -774,6 +775,13 @@ const scenarios = {
     expect(has("1 sandbox taken apart so far in this session; 1 not fully"), "the beginner's summary of teardowns");
     expect(has("NOT FULLY TAKEN APART") && has("FAILED remove the session directory") && has("device or resource busy") && has("(3 tries)"), "the failed step");
     audit("teardown, inspector");
+    // Another tab ends the session: this one hears it on the stream.
+    const { csrf } = await (await fetch(base + "/api/session", { headers: { Cookie: cookie } })).json();
+    const res = await fetch(base + "/api/end", { method: "POST", headers: { Cookie: cookie, Origin: base, "Content-Type": "application/json", "X-Gitbox-CSRF": csrf }, body: JSON.stringify({ confirm: true }) });
+    expect(res.ok, "the other tab's end was refused: " + res.status);
+    for (let i = 0; i < 40 && !has("Ending the session"); i++) await sleep(50);
+    expect(has("it was ended from another tab or the terminal"), "a tab that did not end the session is told who did");
+    audit("ended elsewhere");
   },
 
   async signin() {
