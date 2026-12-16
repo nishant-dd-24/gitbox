@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nishant-dd-24/gitbox/internal/app"
+	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/pty"
 	"github.com/nishant-dd-24/gitbox/internal/tui"
@@ -125,6 +126,16 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 		a.Activity, a.RecordFailed = l, activityFailed(senv)
 	}
 	o.App = a
+	// Each operation that reaches GitHub signs in again (D-053); its code
+	// goes on the screen while the session waits.
+	o.SignIn = &tui.SignIn{}
+	p.SignInCode = func(c *auth.Code) {
+		if c == nil {
+			o.SignIn.Ended()
+		} else {
+			o.SignIn.Show(c.VerificationURI, c.UserCode, c.Expires)
+		}
+	}
 	o.Sandbox = p.Backend.Name() + ", " + cfg.Profile + " profile"
 	if err := tui.Run(ctx, o); err != nil {
 		sayf(notes, "gitbox: the terminal interface stopped: %v\n", err)
