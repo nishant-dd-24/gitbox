@@ -202,4 +202,4 @@ Every UI task follows `docs/ui/DESIGN.md` and `UI-DESIGN-RULES.md` as written, i
 | ID | Task | Status |
 |----|------|--------|
 | 17.1 | Configured terminal editor launched inside the sandbox | done: `gitbox edit`, `e` in the TUI, the command on the web page (D-070) |
-| 17.2 | GUI editors: design that keeps their code execution in the sandbox (ask Nishant first) | todo |
+| 17.2 | GUI editors: closed, terminal editors only (Nishant, Dec 16; D-070) | done |
