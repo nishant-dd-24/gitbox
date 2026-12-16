@@ -25,7 +25,7 @@ everything else.
 ## 1. Product model and mode selection (D-071)
 
 - Two modes, chosen per command: `--mode isolated` (OWNER/REPO, today's behaviour) and `--mode trusted` (a path).
-- **Default: Isolated** (suggested in review, pending Nishant). Documented in `--help`, README and USER-GUIDE.
+- **Default: Isolated** (accepted 16 Dec, §8). Documented in `--help`, README and USER-GUIDE.
 - A path operand without `--mode trusted` is refused with the exact flag to add; OWNER/REPO with `--mode trusted` is refused. Nothing infers a mode.
 - No fallback in either direction. A failed Isolated start says why and stops; it never offers or starts Trusted Mode.
 - Commands in Trusted Mode: `gitbox --mode trusted PATH` opens the interface named by `ui.interface` (there is no shell to open); `gitbox ui --mode trusted PATH [--web]`; `gitbox git --mode trusted PATH OP...`; `gitbox recover`, `gitbox activity` take the path the same way. `gitbox edit` is Isolated only.
@@ -104,7 +104,7 @@ supervisor (user's namespaces, non-dumpable, holds the token in the broker)
                 repository under the area, removed afterwards
 ```
 
-| | Per step (§2, still used on Docker) | Courier (D-078) |
+| | Per step (§2, still used on Podman and Docker) | Courier (D-078) |
 |---|---|---|
 | Sign-ins | one per fetch or upload | one per session, again after the token expires (8 h) |
 | Token lifetime in memory | seconds | the session |
@@ -114,7 +114,7 @@ supervisor (user's namespaces, non-dumpable, holds the token in the broker)
 
 The courier dies with the session through `--die-with-parent`, the parent-death signal on the backend process and the session cgroup; `--cleanup` and the next start sweep what a dead session left.
 
-The broker is reached only through descriptor 7, a socket pair the supervisor creates; the port forwarder inside sends a new connected socket over it for each Git connection. No file in the runtime directory leads to the broker. Podman and Docker cannot pass the descriptor yet, so a courier is refused there.
+The broker is reached only through descriptor 7, a socket pair the supervisor creates; the port forwarder inside sends a new connected socket over it for each Git connection. No file in the runtime directory leads to the broker. Podman and Docker cannot pass the descriptor yet, so there a session signs in for each operation instead (§2b), and says so.
 
 ### 2c. When Gitbox crashes (D-080, 16 Dec)
 
@@ -134,7 +134,7 @@ Known limit: each request's Authorization header is a short-lived Go string outs
 
 ### 2b. Sign-in for every operation, opt-in (D-079, 16 Dec)
 
-Nishant asked for a stricter choice for people who would rather sign in for every upload and fetch than keep a sign-in for the session. `--sign-in-every-time`, or `"trusted": {"sign_in": "every-operation"}` in the configuration, selects the per-step design of §2: no courier, a fresh sandbox, sign-in and transfer repository per operation, the token revoked as soon as the step ends. The default is `session` (§2a). The interfaces show the policy beside the mode, and Docker always uses every-operation.
+Nishant asked for a stricter choice for people who would rather sign in for every upload and fetch than keep a sign-in for the session. `--sign-in-every-time`, or `"trusted": {"sign_in": "every-operation"}` in the configuration, selects the per-step design of §2: no courier, a fresh sandbox, sign-in and transfer repository per operation, the token revoked as soon as the step ends. The default is `session` (§2a). The interfaces show the policy beside the mode, and Podman and Docker always use every-operation (checked in CI on Podman; Docker UNVERIFIED).
 
 ## 3. Native repository access (D-074)
 
@@ -182,11 +182,11 @@ Native development processes can read and write the repository at any moment (ad
 
 `internal/app` stays the only home of Git workflows (D-047); both modes run the same requests through the same helper and the same conformance tests (acceptance criterion 12).
 
-## 8. Open questions for Nishant
+## 8. Questions put to Nishant, answered 16 Dec ("Build as proposed")
 
-1. Default mode: Isolated (suggested)?
-2. Remote revocation through `POST /credentials/revoke` after each network step, in both modes, accepting an email from GitHub each time (§2.4)?
-3. Local steps in Trusted Mode run as the user's own Git (hooks, filters, signing, the user's configuration) rather than in a sandbox (§2.2). This is the recommendation; the alternative sandboxes them and breaks hooks that need the user's home.
+1. Default mode: Isolated.
+2. Remote revocation through `POST /credentials/revoke`, in both modes, accepting an email from GitHub each time (§2.4); once per sign-in since D-078 (D-084).
+3. Local steps in Trusted Mode run as the user's own Git (hooks, filters, signing, the user's configuration), not in a sandbox (§2.2).
 
 ## 9. The addendum's test list (§10), mapped to tests (16 Dec)
 
@@ -217,3 +217,27 @@ Tests marked *gbtest* need an unprivileged user (Gitbox refuses root); CI runs t
 | Existing Git configurations | TestTrustedGitLocal (the repository's own identity over the global one), TestNativeEnv (Git's location overrides removed, the user's files kept) |
 | Repositories with hooks and custom helpers | TestNativeWriteRunsHooksWithoutLeakedDescriptors, the hostile runs above |
 | Ongoing merge or rebase operations | TestTrustedOutsideRebase (a rebase the user's Git left at a conflict: shown, then aborted), TestTrustedCrashSweep (a merge reported), the merge and conflict journeys of internal/app run through the native runner with `GITBOX_BIN` |
+
+## 10. Notes for users and reviewers
+
+- `recovery.enabled` must be true: Trusted Mode works on the user's only copy, so a session refuses to start without recovery copies (D-075).
+- Gitbox passes no Git identity of its own in Trusted Mode: the user's own Git picks the name and email, the repository's setting included.
+- A `git status` run by another program can refresh and rewrite the index; that counts as an outside change, and a plan reviewed before it is refused (D-074 b).
+- Discarding a Trusted copy removes contents no remaining copy refers to, under the folder's session lock; while a session of that folder runs, they are removed by a later discard. A store whose folder Gitbox no longer knows keeps its contents.
+
+## 11. Acceptance criteria (addendum §11), checked 16 Dec
+
+| # | Criterion | Evidence |
+|---|---|---|
+| 1 | Open an existing native repository without relocating or duplicating it | TestTrustedGitLocal, TestOpenAndMoved: the folder is used in place; the only copies are recovery copies in Gitbox's state directory and a transfer repository that holds no working tree |
+| 2 | Continue coding in an independently launched editor | Gitbox never signals other processes (§6); TestTrustedTUI and TestTrustedWeb show another program's edits within seconds. Real desktop editors UNVERIFIED |
+| 3 | Inspect repository state and perform supported Git operations | Every `internal/app` journey runs through the native runner under `make integration` (18.6); upload and fetch through TestTrustedNetworkSteps |
+| 4 | External modifications detected and handled safely | TestRefusedAfterOutsideChange, TestTrustedPlanRefusedAfterOutsideChange, TestGitLocks, TestTrustedGitRefusals, TestTrustedOutsideRebase |
+| 5 | Authenticate without exposing reusable credentials to development processes | TestTrustedNetworkSteps (both policies, normal and hostile repository: no credential in any process's arguments or environment, hostile hooks and helpers never run where it is), TestNetworkStepIgnoresTheNativeRepository. Same-user processes are not excluded (THREAT_MODEL §7) |
+| 6 | The session ends without ending the user's environment | TestTrustedSignals, TestTrustedPanic, TestTrustedCrashSweep: cleanup ends only Gitbox's own processes and never touches the repository |
+| 7 | Ephemeral authentication state cleaned up after termination | Normal end: wipe checked and remote revocation requested and confirmed against a fake GitHub (TestTrustedNetworkSteps, TestRevocationFailure). Crash: TestTrustedCourierCrash, TestCrashAdvice (wiped with the process; GitHub still accepts it until expiry, and the user is told). Real GitHub UNVERIFIED |
+| 8 | Local recovery data survives session termination | TestTrustedPanic, TestTrustedCrashSweep, TestTrustedRecover |
+| 9 | Git safety workflows consistent across both modes | The same `internal/app` requests, plans and refusals in both modes (D-047); TestProblems for the wording that differs |
+| 10 | The user is told Trusted Mode's limits | The standing line on every TUI and web screen and the three statements in the Inspector (18.11, TestTrustedModeShown), `--help`, USER-GUIDE "Trusted Mode", README, THREAT_MODEL §7 |
+| 11 | No automatic downgrade from Isolated to Trusted | Mode parsing refuses a path without `--mode trusted` and never infers a mode; no code path starts Trusted after a failed Isolated start (D-071; TestParseModeValid, TestParseModeInvalid) |
+| 12 | Shared Git conformance tests pass in both modes | The app journeys run with `GITBOX_BIN` through the sandboxed runner and the native runner (18.6), in CI |
