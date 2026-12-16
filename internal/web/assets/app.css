@@ -20,7 +20,9 @@ code, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums;
 .xs { font-size: var(--text-xs); }
 .visually-hidden { position: absolute; width: var(--border-width); height: var(--border-width); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* Controls */
+/* Controls. Links take the one interactive hue, never the browser's blue. */
+a { color: var(--accent-primary); }
+a:hover { color: var(--accent-hover); }
 button, select, input, textarea { font: inherit; color: inherit; }
 button { padding: var(--space-1) var(--space-3); border: var(--border-width) solid var(--border-strong); border-radius: var(--radius-control);
   background: var(--bg-elevated); cursor: pointer; font-weight: var(--weight-medium); font-size: var(--text-sm); }
@@ -99,7 +101,9 @@ legend { font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 .files { flex: 1; overflow: auto; min-height: 0; }
 .files .all { display: flex; gap: var(--space-2); align-items: center; padding: var(--space-2) var(--space-4); border-bottom: var(--border-width) solid var(--border-hairline); font-size: var(--text-sm); }
 .file { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; padding: var(--space-1) var(--space-4); }
-.file:hover { background: var(--bg-hover); }
+/* A rule at the edge, not the hover paper: the warning ink of M and R
+   falls below 4.5:1 on --bg-hover (4.37). */
+.file:hover { box-shadow: inset calc(2 * var(--border-width)) 0 0 var(--border-strong); }
 .file.shown { background: var(--accent-subtle); }
 .file .open { border: 0; background: none; padding: 0; text-align: left; display: grid; min-width: 0; font-weight: var(--weight-regular); font-size: var(--text-sm); }
 .file .open:hover { background: none; }

@@ -1,7 +1,8 @@
 // pagecheck runs the page's own app.js against a running Gitbox web
 // server, in a small stand-in for a browser's DOM, and checks what it
-// draws (PLAN 16.3, 16.4). It is not a browser: layout, fonts, colours
-// and focus rings are not checked here. Node's standard library only.
+// draws (PLAN 16.3, 16.4), including the contrast of every piece of text
+// as the stylesheet paints it. It is not a browser: layout, fonts and
+// focus rings are not checked here. Node's standard library only.
 //
 // Environment: GITBOX_BASE (http address), GITBOX_COOKIE (name=value),
 // GITBOX_ASSETS (the assets directory), SCENARIO. It prints one JSON
@@ -369,6 +370,223 @@ function audit(step) {
   }
   if (doc.body.querySelectorAll("main").length !== 1) failures.push(step + ": not exactly one main landmark");
   if (!doc.body.querySelectorAll("h1, h2").some(visible)) failures.push(step + ": no heading");
+  contrast(step);
+}
+
+// ---- Contrast: what the stylesheet paints each piece of text with. ----
+//
+// A small cascade over app.css and tokens.css: selectors with the
+// descendant and child combinators, classes, ids, attributes and the
+// pseudo-classes the stylesheet uses (:hover, :disabled, :checked,
+// :not(), :has(); :focus-visible only draws a ring, so it is taken as
+// off), with specificity and source order. Every piece of text is
+// checked with each element above it hovered in turn and at a wide and
+// a narrow width, so a hover or a media rule cannot hide a pair. The
+// colour is inherited, the background is the nearest painted one, and
+// a link the stylesheet does not colour gets the browser's own blue,
+// which is a failure in itself. WCAG AA for body text: 4.5:1.
+
+function cssRules(text, media, out) {
+  text = text.replace(/\/\*[\s\S]*?\*\//g, "");
+  let i = 0;
+  while (i < text.length) {
+    const open = text.indexOf("{", i);
+    if (open < 0) break;
+    const prelude = text.slice(i, open).trim();
+    let depth = 1, j = open + 1;
+    for (; j < text.length && depth > 0; j++) {
+      if (text[j] === "{") depth++;
+      else if (text[j] === "}") depth--;
+    }
+    const body = text.slice(open + 1, j - 1);
+    i = j;
+    if (prelude.startsWith("@media")) cssRules(body, prelude, out);
+    else if (prelude.startsWith("@")) continue;
+    else {
+      const decls = {};
+      for (const d of body.split(";")) {
+        const k = d.indexOf(":");
+        if (k > 0) decls[d.slice(0, k).trim()] = d.slice(k + 1).trim();
+      }
+      out.push({ selectors: splitTop(prelude, ",").map((x) => parseSelector(x.trim())), decls, media, order: out.length });
+    }
+  }
+  return out;
+}
+function splitTop(s, ch) {
+  const out = [];
+  let depth = 0, cur = "";
+  for (const c of s) {
+    if (c === "(") depth++;
+    if (c === ")") depth--;
+    if (c === ch && depth === 0) { out.push(cur); cur = ""; } else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+// parseSelector gives compounds from left to right, each with the
+// combinator that joins it to the one before.
+function parseSelector(sel) {
+  const parts = [];
+  let comb = " ", i = 0;
+  sel = sel.replace(/\s*>\s*/g, " > ");
+  for (const tok of splitTop(sel, " ").filter(Boolean)) {
+    if (tok === ">") { comb = ">"; continue; }
+    parts.push({ comb, c: parseCompound(tok) });
+    comb = " ";
+    i++;
+  }
+  return { parts, spec: parts.reduce((a, p) => add(a, p.c.spec), [0, 0, 0]) };
+}
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const more = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
+function parseCompound(s) {
+  const c = { tag: null, tests: [], spec: [0, 0, 0] };
+  let m = /^(\*|[a-z][a-z0-9]*)/i.exec(s);
+  if (m) {
+    if (m[1] !== "*") { c.tag = m[1].toUpperCase(); c.spec = add(c.spec, [0, 0, 1]); }
+    s = s.slice(m[0].length);
+  }
+  while (s) {
+    if ((m = /^#([\w-]+)/.exec(s))) { const v = m[1]; c.tests.push((e) => e.id === v); c.spec = add(c.spec, [1, 0, 0]); }
+    else if ((m = /^\.([\w-]+)/.exec(s))) { const v = m[1]; c.tests.push((e) => e.classList.contains(v)); c.spec = add(c.spec, [0, 1, 0]); }
+    else if ((m = /^\[([\w-]+)(?:="([^"]*)")?\]/.exec(s))) {
+      const k = m[1], v = m[2];
+      c.tests.push((e) => e.hasAttribute(k) && (v === undefined || e.getAttribute(k) === v));
+      c.spec = add(c.spec, [0, 1, 0]);
+    } else if ((m = /^::/.exec(s))) throw new Error("pseudo-element in the stylesheet, not handled: " + s);
+    else if ((m = /^:([\w-]+)/.exec(s))) {
+      const name = m[1];
+      let arg = null, len = m[0].length;
+      if (s[len] === "(") {
+        let depth = 0, j = len;
+        for (; j < s.length; j++) { if (s[j] === "(") depth++; if (s[j] === ")" && --depth === 0) break; }
+        arg = s.slice(len + 1, j);
+        len = j + 1;
+      }
+      m = [s.slice(0, len)];
+      if (name === "hover") { c.tests.push((e, x) => x.hovered.has(e)); c.spec = add(c.spec, [0, 1, 0]); }
+      else if (name === "disabled") { c.tests.push((e) => e.disabled); c.spec = add(c.spec, [0, 1, 0]); }
+      else if (name === "checked") { c.tests.push((e) => e.checked); c.spec = add(c.spec, [0, 1, 0]); }
+      else if (name === "focus-visible" || name === "focus") { c.tests.push(() => false); c.spec = add(c.spec, [0, 1, 0]); }
+      else if (name === "not") {
+        const inner = parseSelector(arg);
+        c.tests.push((e, x) => !matchSel(e, inner, x));
+        c.spec = add(c.spec, inner.spec);
+      } else if (name === "has") {
+        const inner = parseSelector(arg);
+        c.tests.push((e, x) => e.querySelectorAll("*").some((d) => matchSel(d, inner, x)));
+        c.spec = add(c.spec, inner.spec);
+      } else throw new Error("pseudo-class not handled: :" + name);
+    } else throw new Error("selector not handled: " + s);
+    s = s.slice(m[0].length);
+  }
+  return c;
+}
+let htmlEl = null;
+const up = (e) => (e === doc.body ? htmlEl : e === htmlEl ? null : e.parentNode);
+function matchCompound(e, c, x) {
+  return e && e.nodeType === 1 && (!c.tag || e.tagName === c.tag) && c.tests.every((t) => t(e, x));
+}
+function matchSel(e, sel, x, k = sel.parts.length - 1) {
+  if (!matchCompound(e, sel.parts[k].c, x)) return false;
+  if (k === 0) return true;
+  if (sel.parts[k].comb === ">") return matchSel(up(e), sel, x, k - 1);
+  for (let a = up(e); a; a = up(a)) if (matchSel(a, sel, x, k - 1)) return true;
+  return false;
+}
+let styles = null, tokens = null;
+function loadStyles() {
+  tokens = new Map();
+  const t = fs.readFileSync(path.join(assets, "tokens.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const root = /:root\s*\{([^}]*)\}/.exec(t)[1];
+  for (const m of root.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) tokens.set(m[1], m[2].trim());
+  styles = cssRules(fs.readFileSync(path.join(assets, "app.css"), "utf8"), null, []);
+  htmlEl = new Element("html");
+}
+function value(e, prop, x) {
+  let best = null;
+  for (const r of styles) {
+    if (!(prop in r.decls)) continue;
+    if (r.media && !(x.narrow && /max-width/.test(r.media))) continue;
+    for (const sel of r.selectors) {
+      if (!matchSel(e, sel, x)) continue;
+      if (!best || more(sel.spec, best.spec) > 0 || (more(sel.spec, best.spec) === 0 && r.order > best.order)) best = { spec: sel.spec, order: r.order, v: r.decls[prop] };
+    }
+  }
+  return best && best.v;
+}
+function token(v) {
+  const m = /^var\((--[\w-]+)\)$/.exec(v);
+  if (!m || !tokens.has(m[1])) return null;
+  const hex = tokens.get(m[1]);
+  return /^#[0-9a-f]{6}$/i.test(hex) ? { name: m[1], hex } : null;
+}
+function inkOf(e, x) {
+  for (let a = e; a; a = up(a)) {
+    const v = value(a, "color", x);
+    if (v && v !== "inherit") return token(v) || { name: "untokened " + v };
+    if (a.tagName === "A") return { name: "the browser's link blue", hex: "#0000EE", ua: true };
+  }
+  return { name: "the browser's default black", hex: "#000000", ua: true };
+}
+function paperOf(e, x) {
+  for (let a = e; a; a = up(a)) {
+    const v = value(a, "background", x);
+    if (v && v !== "none" && v !== "transparent") return token(v) || { name: "untokened " + v };
+  }
+  return { name: "the browser's default white", hex: "#FFFFFF", ua: true };
+}
+function lum(hex) {
+  const ch = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+}
+function ratio(a, b) {
+  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+const contrastSeen = new Map();
+let contrastChecked = 0;
+function sig(e) {
+  const parts = [];
+  for (let a = e; a; a = up(a)) {
+    const at = [...a.attrs].filter(([k]) => /^(id|class|disabled|aria-pressed|aria-current|data-pane|type)$/.test(k)).map(([k, v]) => k + "=" + v).join(",");
+    const checked = a.checked ? "+checked" : "";
+    const has = a.querySelector && a.querySelectorAll("input").some((i) => i.checked) ? "+has" : "";
+    parts.push(a.tagName + "[" + at + "]" + checked + has);
+  }
+  return parts.join("<");
+}
+function contrast(step, sink = failures) {
+  if (!styles) loadStyles();
+  const walk = (n) => {
+    for (const c of n.childNodes) {
+      if (c.nodeType === 3) {
+        if (!c.data.trim()) continue;
+        const e = n;
+        const key = sig(e);
+        if (contrastSeen.has(key)) continue;
+        contrastSeen.set(key, true);
+        contrastChecked++;
+        const chain = [];
+        for (let a = e; a; a = up(a)) chain.push(a);
+        for (const narrow of [false, true]) {
+          for (let h = -1; h < chain.length; h++) {
+            const x = { narrow, hovered: new Set(h < 0 ? [] : chain.slice(h)) };
+            const ink = inkOf(e, x), paper = paperOf(e, x);
+            const where = (h < 0 ? "" : ", " + chain[h].tagName.toLowerCase() + (chain[h].className ? "." + chain[h].className.split(/\s+/).join(".") : "") + " hovered") + (narrow ? ", narrow" : "");
+            if (ink.ua || paper.ua || !ink.hex || !paper.hex) {
+              sink.push(step + ": \"" + c.data.trim().slice(0, 40) + "\" is drawn in " + ink.name + " on " + paper.name + where);
+              continue;
+            }
+            const r = ratio(ink.hex, paper.hex);
+            if (r < 4.5) sink.push(step + ": \"" + c.data.trim().slice(0, 40) + "\" is " + ink.name + " on " + paper.name + " at " + r.toFixed(2) + ":1" + where);
+          }
+        }
+      } else if (c.nodeType === 1 && !c.hidden && c.tagName !== "NOSCRIPT" && c.tagName !== "OPTION" && !c.classList.contains("visually-hidden")) walk(c);
+    }
+  };
+  walk(doc.body);
 }
 
 async function go(h) {
@@ -544,5 +762,30 @@ try {
   failures.push(scenario + ": " + (e && e.stack ? e.stack : String(e)));
 }
 if (FakeEventSource.last) FakeEventSource.last.close();
+// The contrast check is checked too, on text put on the page after the
+// scenario: warning ink on the ledger's paper must be refused, a link
+// the stylesheet does not colour must be refused (the link rules are
+// taken away for this), and a diff's added line must pass.
+{
+  const probe = new Element("header");
+  probe.className = "ledger";
+  const warn = new Element("span"); warn.className = "warn"; warn.append("warn on the ledger");
+  const a = new Element("a"); a.setAttribute("href", "#x"); a.append("a link");
+  const line = new Element("div"); line.className = "dl add";
+  const t = new Element("span"); t.className = "t"; t.append("added line"); line.append(t);
+  probe.append(warn, a);
+  doc.body.append(probe, line);
+  const run = () => { contrastSeen.clear(); const got = []; contrast("self-test", got); return got.join("\n"); };
+  let said = run();
+  if (!/"warn on the ledger" is --state-warn on --bg-recessed at /.test(said)) failures.push("contrast self-test: warning ink on the ledger was not refused: " + said);
+  if (/"a link"|"added line"/.test(said)) failures.push("contrast self-test: a passing pair was refused: " + said);
+  const kept = styles;
+  styles = styles.filter((r) => !r.selectors.some((sel) => sel.parts.length === 1 && sel.parts[0].c.tag === "A"));
+  said = run();
+  styles = kept;
+  if (!/"a link" is drawn in the browser's link blue/.test(said)) failures.push("contrast self-test: an uncoloured link was not refused: " + said);
+  probe.remove(); line.remove();
+}
+seen.push("contrast: " + contrastChecked + " kinds of text checked");
 process.stdout.write(JSON.stringify({ failures, seen }) + "\n");
 process.exit(0);

@@ -174,7 +174,7 @@
       b.append(el("span", { class: "danger", text: plural(S.state.broken, "sandbox") + " not fully taken apart. " }),
         el("a", { href: "#inspector", text: "See the Inspector" }));
     } else if (S.lost) {
-      b.append(el("span", { class: "warn", text: "Lost contact with Gitbox; reload the page to reconnect." }));
+      b.append(el("span", { class: "danger", text: "Lost contact with Gitbox; reload the page to reconnect." }));
     }
   }
 
