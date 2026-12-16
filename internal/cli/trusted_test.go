@@ -406,8 +406,10 @@ func TestTrustedCrashSweep(t *testing.T) {
 // TestTrustedPanic (PLAN 18.10): --panic finds a running Trusted
 // session by its record, kills its supervisor and removes its runtime
 // directory, and leaves the repository and its uncommitted work alone.
+// The next start says the session was interrupted, keeps the repository
+// as it was left in a recovery copy, and resolves the journal.
 func TestTrustedPanic(t *testing.T) {
-	dir, cfg, _ := trustedSetup(t)
+	dir, cfg, state := trustedSetup(t)
 	base := memoryRuntime(t)
 	if code, _, errb := runTrusted(t, "y\n", cfg, dir, "status"); code != ExitOK {
 		t.Fatalf("first open: %d\n%s", code, errb)
@@ -466,4 +468,29 @@ func TestTrustedPanic(t *testing.T) {
 	if b, _ := os.ReadFile(edited); string(b) != "unsaved\n" {
 		t.Fatalf("the uncommitted edit is %q", b)
 	}
+	if ints, err := recovery.ScanJournals(state); err != nil || len(ints) != 1 || ints[0].Repo != dir {
+		t.Fatalf("interrupted sessions after --panic: %+v %v", ints, err)
+	}
+	code, _, errb := runTrusted(t, "", cfg, dir, "status")
+	if code != ExitOK || !strings.Contains(errb, "the last Trusted Mode session of "+dir) || !strings.Contains(errb, "was interrupted") ||
+		!strings.Contains(errb, "Its work is in the repository as it was left") {
+		t.Fatalf("next start: %d\n%s", code, errb)
+	}
+	if ints, err := recovery.ScanJournals(state); err != nil || len(ints) != 0 {
+		t.Fatalf("still interrupted after the next start: %+v %v", ints, err)
+	}
+	keys, _ := os.ReadDir(filepath.Join(state, "recovery-trusted"))
+	store, err := recovery.OpenTrusted(state, keys[0].Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, _ := store.List()
+	last := all[len(all)-1].Manifest
+	if last.Reason != recovery.ReasonInterrupted && !strings.Contains(errb, "matches its last recovery copy") {
+		t.Fatalf("the next start's copy: %+v", last)
+	}
+	if b, _ := os.ReadFile(edited); string(b) != "unsaved\n" {
+		t.Fatalf("the uncommitted edit is %q after the next start", b)
+	}
 }
+

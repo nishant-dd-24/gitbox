@@ -192,10 +192,17 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		sayf(env.Stderr, "gitbox: changes will not be added to the activity history: %v\n", err)
 		s.history = nil
 	}
-	if _, err := s.snap.Take(ctx, recovery.ReasonSessionStart); err != nil {
+	before := interruptedHere(mgr.StateDir, r.Path, id, env)
+	reason := recovery.ReasonSessionStart
+	if len(before) > 0 {
+		reason = recovery.ReasonInterrupted
+	}
+	m, err := s.snap.Take(ctx, reason)
+	if err != nil {
 		sayf(env.Stderr, "gitbox: could not keep a recovery copy of %s first, so nothing was started: %s\n", textsafe.Line(r.Path, 300), textsafe.Line(err.Error(), 500))
 		return fail(ExitFailure)
 	}
+	reviewInterrupted(before, r.Path, m, env)
 	s.native = &trusted.Native{Repo: r, Self: self, BeforeWrite: s.snap.BeforeWrite}
 
 	if s.github == "" {
@@ -233,6 +240,52 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 	sayf(env.Stderr, "gitbox: Trusted Mode: %s, as your own Git; uploads and fetches with github.com/%s, signing in %s.\n",
 		textsafe.Line(r.Path, 300), s.github, map[string]string{SignInSession: "once for this session", SignInEveryOperation: "for every upload and fetch"}[s.policy])
 	return s, -1
+}
+
+// interruptedHere returns the earlier Trusted sessions of repo that ended
+// without finishing, oldest first (PLAN 18.10).
+func interruptedHere(stateDir, repo, self string, env Env) []recovery.Interrupted {
+	found, err := recovery.ScanJournals(stateDir)
+	if err != nil {
+		sayf(env.Stderr, "gitbox: could not check for interrupted sessions: %s\n", textsafe.Line(err.Error(), 300))
+		return nil
+	}
+	var mine []recovery.Interrupted
+	for _, i := range found {
+		if i.Session != self && i.Mode == runtimedir.ModeTrusted && i.Repo == repo {
+			mine = append(mine, i)
+		}
+	}
+	return mine
+}
+
+// reviewInterrupted reports the newest of them and resolves them all,
+// once the snapshot taken at this start (m, nil when the repository
+// matched the last one) keeps the repository as they left it. Gitbox
+// does not change the repository for them: their work is in it.
+func reviewInterrupted(before []recovery.Interrupted, repo string, m *recovery.Manifest, env Env) {
+	if len(before) == 0 {
+		return
+	}
+	i := before[len(before)-1]
+	what := "was interrupted"
+	switch {
+	case i.Dirty:
+		what = "ended without finishing its cleanup"
+	case i.BootID != "" && !i.SameBoot(session.BootID()):
+		what = "was interrupted before this computer restarted"
+	}
+	kept := "The repository matches its last recovery copy."
+	if m != nil {
+		kept = fmt.Sprintf("Recovery copy %s, taken now, keeps it as it is; see 'gitbox recover show %s'.", m.ID, m.ID)
+	}
+	sayf(env.Stderr, "gitbox: the last Trusted Mode session of %s (started %s) %s. Its work is in the repository as it was left. %s\n",
+		textsafe.Line(repo, 300), i.Started.Local().Format("2006-01-02 15:04"), what, kept)
+	for _, j := range before {
+		if err := j.Resolve(); err != nil {
+			sayf(env.Stderr, "gitbox: session journal %s: %s\n", j.Session, textsafe.Line(err.Error(), 300))
+		}
+	}
 }
 
 // trustedRuntime makes the session's runtime directory and records the
