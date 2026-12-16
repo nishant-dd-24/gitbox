@@ -184,7 +184,7 @@ The design brief is Nishant's `docs/ui/DESIGN.md`. Every UI task follows it and 
 | 15.3 | Checkpoint, upload, get latest, branches, activity; the device sign-in gate | done (deleting a branch comes with the confirmations in 15.4) |
 | 15.4 | Recovery notices and actions; destructive-operation confirmations | done (look, restore into a new folder, discard; discard changes and delete a branch. Comparing a snapshot, uploading it to a recovery branch, and reset, replace and rearrange stay on the command line, where each already asks) |
 | 15.5 | Inspector, session teardown ledger, diagnostics (expert) | done (beginners see a summary and `t` for the details) |
-| 15.6 | UI rules verification: pty captures at 80×24/120×40/200×60, bans audit, token grep, extreme content | todo |
+| 15.6 | UI rules verification: pty captures at 80×24/120×40/200×60, bans audit, token grep, extreme content | done (frames from the model's own drawing; the real binary checked at each size) |
 
 ## Phase 16 — GUI, embedded local web UI (addendum §4.2; D-031, D-032, D-049; spec `docs/ui/DESIGN.md`)
 Starts after the TUI passes the user journeys of 13.0 (D-047).
