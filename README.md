@@ -213,9 +213,17 @@ never accepted here):
 }
 ```
 
-`gitbox ui OWNER/REPO` opens the terminal interface (being built: it
-shows the changed files and finds any operation, with the command that
-runs it).
+`gitbox ui OWNER/REPO` opens the terminal interface: the changed files
+and their diffs, checkpoints, upload and get latest, branches, recovery
+snapshots, activity and what the sandbox enforces. `gitbox ui OWNER/REPO
+--web` opens the same work in a browser instead, on 127.0.0.1 only, behind
+a one-time sign-in; the sandbox cannot reach it.
+`gitbox edit OWNER/REPO [PATH]` opens a terminal editor (the `editor` key,
+a list of words, else `$VISUAL`, `$EDITOR`, nvim, vim, vi, nano) inside a
+sandboxed session; `e` in the terminal interface does the same for the
+selected file, and the web interface shows the command to run. Graphical
+editors are not supported, because one would run the repository's code
+outside the sandbox.
 `gitbox level` shows the experience level and changes it. The level
 decides what Gitbox shows and how it explains it, never what the sandbox
 allows or what needs your yes.
@@ -273,10 +281,12 @@ owner.
 | 9 | Failure handling: bounded cleanup, crash detection, recovery snapshots, `gitbox recover` | Done (power loss unverified) |
 | 10 | Emergency protocols: `--panic`, time limits | Done |
 | 11 | Installer, signed releases, documentation | Done; first signed release pending |
-| 12 | Recovery review, compare and upload (`recover diff`, `recover upload`) | Done in the CLI; screens come with 15–16 |
-| 13 | Guided Git operations (`gitbox git`) | In progress: status, history, branches, changes, checkpoints, upload, get latest, branches, combining, undo and replacing a branch done |
-| 14 | Experience levels | Planned |
-| 15–17 | Terminal UI (Bubbletea), local web UI, external editors | Planned |
+| 12 | Recovery review, compare and upload (`recover diff`, `recover upload`) | Done |
+| 13 | Guided Git operations (`gitbox git`) | Done (unverified against real GitHub) |
+| 14 | Experience levels | Done |
+| 15 | Terminal UI (Bubbletea) | Done |
+| 16 | Local web UI | Done (unchecked in a real browser) |
+| 17 | Terminal editors inside the sandbox | Done; graphical editors not planned |
 
 ## Contributing
 
