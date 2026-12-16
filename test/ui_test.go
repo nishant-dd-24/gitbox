@@ -88,12 +88,40 @@ func TestUIInATerminal(t *testing.T) {
 	h.master.Write([]byte("ntopic\r"))
 	h.waitFor(t, "Now on the new branch")
 	h.master.Write([]byte("\r"))
-	// The activity: the checkpoint, and both changes as Gitbox recorded
+	// A change discarded after a review, then the branch deleted from
+	// main: each after a yes, the first with a recovery snapshot.
+	os.WriteFile(filepath.Join(ws, "README.md"), []byte("Hello, mistake\n"), 0o600)
+	h.master.Write([]byte("x"))
+	h.waitFor(t, "Press y to discard these changes")
+	h.master.Write([]byte("y"))
+	h.waitFor(t, "Discarded the changes to 1 file.")
+	h.master.Write([]byte("\r"))
+	h.master.Write([]byte("b"))
+	h.waitFor(t, "topic (you are here)")
+	h.master.Write([]byte("\r"))
+	h.waitFor(t, "Now on main")
+	h.master.Write([]byte("\r"))
+	// The list was shown before, so wait for it to be read again.
+	seen := strings.Count(h.out.String(), "main (you are here)")
+	h.master.Write([]byte("b"))
+	waitForMore(t, h, "main (you are here)", seen)
+	h.master.Write([]byte("jd"))
+	h.waitFor(t, "Delete topic on this computer?")
+	h.master.Write([]byte("y"))
+	h.waitFor(t, "Deleted topic.")
+	h.master.Write([]byte("\r"))
+	// The snapshot the discard took first.
+	h.master.Write([]byte("R"))
+	h.waitFor(t, "Recovery snapshots")
+	h.waitFor(t, "taken before a Git operation")
+	h.master.Write([]byte("R"))
+	// The activity: the checkpoints, and the changes as Gitbox recorded
 	// them.
 	h.master.Write([]byte("2"))
-	h.waitFor(t, "Checkpoints on topic")
+	h.waitFor(t, "Checkpoints on main")
 	h.waitFor(t, "Started the work area topic.")
-	h.waitFor(t, "Saved a checkpoint.")
+	h.waitFor(t, "Discarded changes since the last checkpoint.")
+	h.waitFor(t, "Deleted the work area topic on this computer.")
 	h.master.Write([]byte("q"))
 	select {
 	case err := <-done:
@@ -109,7 +137,7 @@ func TestUIInATerminal(t *testing.T) {
 	if err != nil || !strings.Contains(string(b), `"experience": "advanced"`) {
 		t.Errorf("level not saved: %v %s", err, b)
 	}
-	for args, want := range map[string]string{"log -1 --format=%s main": "Update 2 files", "branch --show-current": "topic", "status --porcelain": ""} {
+	for args, want := range map[string]string{"log -1 --format=%s main": "Update 2 files", "branch --show-current": "main", "branch --list topic": "", "status --porcelain": "", "show HEAD:README.md": "Hello, sandbox"} {
 		out, err := exec.Command("git", append([]string{"-C", ws}, strings.Fields(args)...)...).Output()
 		if err != nil || strings.TrimSpace(string(out)) != want {
 			t.Errorf("git %s: %q %v, want %q", args, out, err, want)
@@ -120,5 +148,17 @@ func TestUIInATerminal(t *testing.T) {
 	}
 	if mode, err := pty.GetMode(h.slave.Fd()); err != nil || mode.Lflag&syscall.ICANON == 0 {
 		t.Errorf("terminal left in raw mode: %v", err)
+	}
+}
+
+// waitForMore waits until the terminal has shown s more than n times.
+func waitForMore(t *testing.T, h *hostTerminal, s string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for strings.Count(h.out.String(), s) <= n {
+		if time.Now().After(deadline) {
+			t.Fatalf("terminal never showed %q again:\n%q", s, h.out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
