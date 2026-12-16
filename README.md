@@ -66,7 +66,7 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
 | Git through the credential broker | Verified against a test GitHub server; anonymous clone, fetch and pull verified against real GitHub |
 | GitHub device sign-in | Verified against a test server. **Unverified** against real GitHub: no OAuth/GitHub App client ID is registered yet |
 | Memory, process and CPU limits (cgroup v2) | Memory and process limits verified in CI by exceeding them, on Bubblewrap under a delegated cgroup and on rootless Podman; the CPU limit is checked as set, not measured. The strict profile refuses to start without them |
-| Remote token revocation | Not available: GitHub requires a client secret, which a public client must not hold. Tokens are wiped locally and expire |
+| Remote token revocation | At the end of each signed-in session Gitbox asks GitHub to revoke the credential (`POST /credentials/revoke`, which needs no client secret; GitHub emails you each time) and calls it confirmed only when GitHub then refuses it. Verified against a test GitHub server; **Unverified** against real GitHub. If GitHub does not confirm, Gitbox says so and when the credential stops working |
 | Podman backend (rootless) | Verified in CI: the whole session conformance suite passes, including a killed supervisor (its container is removed at the next start) |
 | Docker backend (rootless) | Implemented; **Unverified**: no rootless Docker on the test hosts |
 | System call filter (seccomp, amd64 and arm64) | Verified on amd64 for both backends: every refused call is tried each session and the filter's hash is checked. arm64 tables are checked at build time only |
