@@ -88,6 +88,12 @@ func TestUIInATerminal(t *testing.T) {
 	h.master.Write([]byte("ntopic\r"))
 	h.waitFor(t, "Now on the new branch")
 	h.master.Write([]byte("\r"))
+	// The activity: the checkpoint, and both changes as Gitbox recorded
+	// them.
+	h.master.Write([]byte("2"))
+	h.waitFor(t, "Checkpoints on topic")
+	h.waitFor(t, "Started the work area topic.")
+	h.waitFor(t, "Saved a checkpoint.")
 	h.master.Write([]byte("q"))
 	select {
 	case err := <-done:
