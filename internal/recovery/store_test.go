@@ -253,3 +253,33 @@ func TestManifestChangingMustBeInFiles(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// Two snapshots taken in the same second: the later one is the latest,
+// whatever the random part of their IDs.
+func TestLatestWithinOneSecond(t *testing.T) {
+	s := newStore(t)
+	second := time.Date(2026, 12, 16, 4, 53, 31, 0, time.UTC)
+	h, n := put(t, s, "x")
+	for _, c := range []struct {
+		id   string
+		when time.Time
+		why  string
+	}{
+		{"20261216T045331Z-ffffffff", second.Add(100 * time.Millisecond), ReasonSessionStart},
+		{"20261216T045331Z-00000000", second.Add(900 * time.Millisecond), ReasonBeforeGitOp},
+	} {
+		m := &Manifest{Repo: "octo/hello", Session: sess, ID: c.id, Created: c.when, Reason: c.why, Consistency: Complete,
+			Files: []Entry{{Path: "a", Type: "file", Mode: 0o644, Size: n, Blob: h}}}
+		if err := s.Commit(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := s.Latest(sess)
+	if err != nil || m == nil || m.Reason != ReasonBeforeGitOp {
+		t.Fatalf("%+v %v", m, err)
+	}
+	all, _ := s.List()
+	if len(all) != 2 || all[0].ID != "20261216T045331Z-ffffffff" {
+		t.Fatalf("%+v", all)
+	}
+}

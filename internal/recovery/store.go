@@ -580,13 +580,33 @@ func (s *Store) List() ([]Info, error) {
 			out = append(out, Info{Session: sd.Name(), ID: name, Status: StatusOK, Manifest: m})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
+	// Oldest first. An ID names its second only, so two snapshots taken
+	// in the same second are ordered by the time in their manifests.
+	sort.SliceStable(out, func(i, j int) bool {
+		ti, tj := out[i].when(), out[j].when()
+		if !ti.Equal(tj) {
+			return ti.Before(tj)
+		}
 		if out[i].ID != out[j].ID {
 			return out[i].ID < out[j].ID
 		}
 		return out[i].Session < out[j].Session
 	})
 	return out, nil
+}
+
+// when is the time a snapshot was taken: its manifest's, or for one that
+// cannot be read, the second its ID names.
+func (i Info) when() time.Time {
+	if i.Manifest != nil {
+		return i.Manifest.Created
+	}
+	if len(i.ID) >= 16 {
+		if t, err := time.Parse("20060102T150405Z", i.ID[:16]); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
 }
 
 // Latest returns the newest valid snapshot of session, or nil.
