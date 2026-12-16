@@ -2,16 +2,13 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/config"
-	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/hostcheck"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
@@ -38,15 +35,10 @@ type trustedSession struct {
 	policy  string
 	env     Env
 
-	// The network step; nil params when the repository is local only.
-	params *session.Params
-	sel    string // the backend's name
-	done   func()
-	area   string
-
-	mu      sync.Mutex
-	courier *session.Courier
-	ended   chan error // the courier's session result
+	// The network step; nil when the repository is local only.
+	steps *session.NetworkSteps
+	done  func()
+	area  string
 }
 
 // trustedConfirm asks before Gitbox uses a repository it has not used,
@@ -184,7 +176,7 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 	if p == nil {
 		return fail(code)
 	}
-	s.params, s.done, s.sel = p, done, sel.Backend.Name()
+	s.done = done
 	if s.area, err = os.MkdirTemp(p.RuntimeBase, "gitbox-transfer-"); err != nil {
 		sayf(env.Stderr, "gitbox: %v\n", err)
 		return fail(ExitFailure)
@@ -194,77 +186,27 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		sayf(env.Stderr, "gitbox: %s\n", textsafe.Line(err.Error(), 500))
 		return fail(ExitFailure)
 	}
-	if s.policy == SignInSession && s.sel != "bwrap" {
+	if s.policy == SignInSession && sel.Backend.Name() != "bwrap" {
 		// Only bwrap passes the broker's descriptor into a sandbox that
 		// stays up (D-078 b); containers sign in for every step (18.16).
-		sayf(env.Stderr, "gitbox: the %s backend cannot keep one sign-in for the whole session, so you will sign in to GitHub for each upload and fetch.\n", s.sel)
+		sayf(env.Stderr, "gitbox: the %s backend cannot keep one sign-in for the whole session, so you will sign in to GitHub for each upload and fetch.\n", sel.Backend.Name())
 		s.policy = SignInEveryOperation
 	}
-	s.native.Net = &trusted.Network{Area: s.area, Objects: objects, Format: format, Open: s.openCourier}
+	s.steps = &session.NetworkSteps{Params: *p, Area: s.area, Objects: objects, EveryOperation: s.policy == SignInEveryOperation,
+		Notice: func(m string) { sayf(env.Stderr, "gitbox: %s.\n", textsafe.Line(m, 300)) }}
+	s.native.Net = &trusted.Network{Area: s.area, Objects: objects, Format: format, Open: s.openStep}
 	sayf(env.Stderr, "gitbox: Trusted Mode: %s, as your own Git; uploads and fetches with github.com/%s, signing in %s.\n",
 		textsafe.Line(r.Path, 300), s.github, map[string]string{SignInSession: "once for this session", SignInEveryOperation: "for every upload and fetch"}[s.policy])
 	return s, -1
 }
 
-// openCourier gives the network step for one operation (trusted.Network.Open).
-func (s *trustedSession) openCourier(ctx context.Context) (trusted.Courier, func(), error) {
-	if s.policy == SignInEveryOperation {
-		return &stepCourier{s: s}, func() {}, nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.courier != nil {
-		select {
-		case err := <-s.ended:
-			// The signed-in sandbox ended on its own: say so, and sign in
-			// again rather than fail every later step.
-			s.courier = nil
-			if err != nil {
-				sayf(s.env.Stderr, "gitbox: the signed-in GitHub sandbox ended (%s); signing in again.\n", textsafe.Line(err.Error(), 300))
-			}
-		default:
-			return s.courier, func() {}, nil
-		}
-	}
-	objects := s.native.Net.Objects
-	c, err := session.NewCourier(s.area, objects)
+// openStep gives the network step for one operation (trusted.Network.Open).
+func (s *trustedSession) openStep(ctx context.Context) (trusted.Courier, func(), error) {
+	c, release, err := s.steps.Open(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	p := *s.params
-	p.Courier = c
-	ended := make(chan error, 1)
-	go func() {
-		code, err := session.Run(context.WithoutCancel(ctx), p)
-		if err == nil && code != 0 {
-			err = fmt.Errorf("it exited with status %d", code)
-		}
-		ended <- err
-	}()
-	s.courier, s.ended = c, ended
-	return c, func() {}, nil
-}
-
-// stepCourier signs in for one fetch or upload (D-079): each request is
-// a session of its own, ended, its credential wiped, when it returns.
-type stepCourier struct{ s *trustedSession }
-
-func (c *stepCourier) Do(dir string, request []byte) ([]byte, error) {
-	if !gitop.ValidTransferName(dir) {
-		return nil, errors.New("bad transfer repository name")
-	}
-	var out []byte
-	p := *c.s.params
-	p.Transfer = &session.Transfer{Dir: filepath.Join(c.s.area, dir), Objects: c.s.native.Net.Objects}
-	p.GitOp = &session.GitOp{Name: "network step", Request: request, Write: true, Network: true, Result: &out}
-	code, err := session.Run(context.Background(), p)
-	if err != nil {
-		return nil, err
-	}
-	if code != 0 {
-		return nil, fmt.Errorf("the network step exited with status %d", code)
-	}
-	return out, nil
+	return c, release, nil
 }
 
 // close ends the session: the signed-in sandbox first, then a last
@@ -272,20 +214,9 @@ func (c *stepCourier) Do(dir string, request []byte) ([]byte, error) {
 // transfer area.
 func (s *trustedSession) close(ctx context.Context, end bool) int {
 	code := -1
-	s.mu.Lock()
-	c, ended := s.courier, s.ended
-	s.courier = nil
-	s.mu.Unlock()
-	if c != nil {
-		c.Close()
-		select {
-		case err := <-ended:
-			if err != nil {
-				sayf(s.env.Stderr, "gitbox: the signed-in GitHub sandbox did not end cleanly: %s\n", textsafe.Line(err.Error(), 300))
-				code = ExitGitbox
-			}
-		case <-time.After(60 * time.Second):
-			sayln(s.env.Stderr, "gitbox: the signed-in GitHub sandbox did not end within a minute; run 'gitbox --cleanup'.")
+	if s.steps != nil {
+		if err := s.steps.Close(time.Minute); err != nil {
+			sayf(s.env.Stderr, "gitbox: the signed-in GitHub sandbox did not end cleanly: %s\n", textsafe.Line(err.Error(), 300))
 			code = ExitGitbox
 		}
 	}
