@@ -26,13 +26,16 @@ type Native struct {
 	// repository, to take a recovery snapshot (D-075). Without it, such
 	// operations are refused.
 	BeforeWrite func(ctx context.Context, name string) error
-	// Timeout bounds one operation; 0 is 10 minutes.
+	// Net reaches GitHub for fetches and uploads. Without it they are
+	// refused.
+	Net *Network
+	// Timeout bounds one local step; 0 is 10 minutes.
 	Timeout time.Duration
 }
 
 // ErrNetworkStep: uploads and fetches reach GitHub only through the
 // transfer repository and the sandboxed network step (D-073), never from
-// the native repository.
+// the native repository; without a Network they are refused.
 var ErrNetworkStep = errors.New("uploads and fetches go through Gitbox's network step, not the native repository")
 
 // ErrNoSnapshot: an operation that may write was refused because no
@@ -41,7 +44,7 @@ var ErrNoSnapshot = errors.New("no recovery copy could be taken first, so nothin
 
 // Run carries out one request. name is the operation, for messages.
 func (n *Native) Run(ctx context.Context, name string, request []byte, write, network bool) ([]byte, error) {
-	if network {
+	if network && (n.Net == nil || n.Net.Open == nil) {
 		return nil, ErrNetworkStep
 	}
 	if n.Repo == nil || n.Repo.dir == nil {
@@ -61,6 +64,14 @@ func (n *Native) Run(ctx context.Context, name string, request []byte, write, ne
 			return nil, fmt.Errorf("%s: %w: %v", name, ErrNoSnapshot, err)
 		}
 	}
+	if network {
+		return n.network(ctx, name, request)
+	}
+	return n.local(ctx, name, request)
+}
+
+// local runs one request as the user's git in the native repository.
+func (n *Native) local(ctx context.Context, name string, request []byte) ([]byte, error) {
 	t := n.Timeout
 	if t == 0 {
 		t = 10 * time.Minute

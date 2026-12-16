@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/nishant-dd-24/gitbox/internal/fdguard"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 )
 
@@ -19,7 +21,14 @@ import (
 
 // native runs the user's git in the native repository at dir.
 func native(ctx context.Context, dir string, args ...string) (string, error) {
+	// Nothing Gitbox inherited reaches the user's hooks, and Git's
+	// location overrides cannot point it at another repository.
+	if err := fdguard.CloseOnExecAbove(2); err != nil {
+		return "", err
+	}
 	c := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	c.Dir = dir
+	c.Env = NativeEnv(os.Environ())
 	var out, errb bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errb
 	if err := c.Run(); err != nil {

@@ -1,9 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,10 +27,11 @@ type local struct {
 	writes []string
 	err    error
 	answer []byte
-	// native, when set, carries out every local step as Trusted Mode
-	// does (PLAN 18.6): the gitbox binary's __gitop --native against
-	// dir, as the user's Git. Network steps still use the helper in
-	// process against remote until the transfer path is wired (18.7).
+	// native, when set, carries out every step as Trusted Mode does
+	// (PLAN 18.6, 18.7): local steps through the gitbox binary's
+	// __gitop --native against dir, as the user's Git; fetches and
+	// uploads through a transfer repository, with the network step's
+	// helper run in process against remote in place of the sandbox.
 	native *trusted.Native
 }
 
@@ -40,14 +45,26 @@ func (l *local) RunGit(ctx context.Context, c Call) ([]byte, error) {
 	if c.Write {
 		l.writes = append(l.writes, c.Name)
 	}
-	if l.native != nil && !c.Network {
-		return l.native.Run(ctx, c.Name, c.Request, c.Write, false)
+	if l.native != nil {
+		return l.native.Run(ctx, c.Name, c.Request, c.Write, c.Network)
 	}
 	remote := ""
 	if c.Network {
 		remote = l.remote
 	}
 	return json.Marshal(gitop.Run(l.dir, remote, strings.NewReader(string(c.Request))))
+}
+
+// courier stands in for the network step's sandbox: the same helper,
+// run in process in the transfer repository, against remote.
+type courier struct {
+	area, url string
+	l         *local
+}
+
+func (c courier) Do(dir string, request []byte) ([]byte, error) {
+	remote := c.url + "/" + filepath.Base(c.l.remote)
+	return json.Marshal(gitop.RunTransfer(filepath.Join(c.area, dir), remote, bytes.NewReader(request)))
 }
 
 func git(t *testing.T, dir string, args ...string) {
@@ -75,7 +92,29 @@ func project(t *testing.T) (*App, *local) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { r.Close() })
-		l.native = &trusted.Native{Repo: r, Self: bin, BeforeWrite: func(context.Context, string) error { return nil }}
+		objects, format, err := trusted.ObjectsOf(context.Background(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		area := t.TempDir()
+		// The transfer repository reaches GitHub over HTTP only, as the
+		// broker serves it; here Git's own HTTP backend serves remote.
+		gitBin, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			(&cgi.Handler{Path: gitBin, Args: []string{"http-backend"}, Env: []string{
+				"GIT_PROJECT_ROOT=" + filepath.Dir(l.remote), "GIT_HTTP_EXPORT_ALL=1",
+				"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.receivepack", "GIT_CONFIG_VALUE_0=true",
+			}}).ServeHTTP(w, r)
+		}))
+		t.Cleanup(gh.Close)
+		l.native = &trusted.Native{Repo: r, Self: bin, BeforeWrite: func(context.Context, string) error { return nil },
+			Net: &trusted.Network{Area: area, Objects: objects, Format: format,
+				Open: func(context.Context) (trusted.Courier, func(), error) {
+					return courier{area: area, url: gh.URL, l: l}, func() {}, nil
+				}}}
 	}
 	return &App{Repo: "octo/notes", Runner: l}, l
 }
@@ -85,7 +124,7 @@ func project(t *testing.T) (*App, *local) {
 func TestRunsInMode(t *testing.T) {
 	_, l := project(t)
 	if l.native != nil {
-		t.Log("journeys run in Trusted Mode: local steps through gitbox __gitop --native")
+		t.Log("journeys run in Trusted Mode: local steps through gitbox __gitop --native, network steps through a transfer repository")
 	} else {
 		t.Log("journeys run with the helper in process, as the Isolated sandbox runs it")
 	}
