@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/nishant-dd-24/gitbox/internal/activity"
 	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/config"
@@ -135,6 +136,13 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) int 
 		} else {
 			o.SignIn.Show(c.VerificationURI, c.UserCode, c.Expires)
 		}
+	}
+	o.Activity = func(limit int) ([]activity.Entry, int, error) {
+		key, err := repoKey(name)
+		if err != nil {
+			return nil, 0, err
+		}
+		return readActivity(cfg, key, limit)
 	}
 	o.Sandbox = p.Backend.Name() + ", " + cfg.Profile + " profile"
 	if err := tui.Run(ctx, o); err != nil {
