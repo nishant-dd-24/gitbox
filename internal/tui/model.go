@@ -92,8 +92,9 @@ type Model struct {
 	branchSel int
 	naming    *field // a new branch's name, while it is typed
 
-	act activityView
-	rec recoveryView
+	act  activityView
+	rec  recoveryView
+	insp inspectorView
 
 	notice     string
 	noticeWarn bool
@@ -199,6 +200,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case activityMsg:
 		m.gotActivity(msg)
 		m.takeNotes()
+	case teardownMsg:
+		m.gotTeardown(msg.t)
+	case diagMsg:
+		m.insp.diagRun, m.insp.diag, m.insp.diagErr = false, msg.lines, msg.err
+		if msg.lines == nil && msg.err == nil {
+			m.insp.diag = []string{"The host check printed nothing."}
+		}
 	case recoveryMsg:
 		m.gotRecovery(msg)
 		m.takeNotes()
@@ -300,6 +308,12 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		switch key {
 		case "up", "k", "down", "j", "space", "pgdown", "pgup", "r":
 			return m.activityKey(key)
+		}
+	}
+	if m.tab == tabInspector {
+		switch key {
+		case "up", "k", "down", "j", "space", "pgdown", "pgup", "t", "c":
+			return m.inspectorKey(key)
 		}
 	}
 	switch key {
@@ -550,6 +564,10 @@ func (m *Model) hintBar() string {
 		}
 		if m.tab == tabActivity && len(m.o.Blocked) == 0 {
 			keys = []string{"↑↓ scroll", "r reread", "1 workbench", "? keys", "q quit"}
+			break
+		}
+		if m.tab == tabInspector {
+			keys = m.inspectorHints()
 			break
 		}
 		fallthrough
@@ -808,37 +826,6 @@ func (m *Model) problem(err error) []string {
 	}
 	if p.Details != "" {
 		b = append(b, m.prose(stSecond, "Details: "+p.Details)...)
-	}
-	return b
-}
-
-func (m *Model) inspectorBody() []string {
-	expl := "on"
-	if !m.o.Explain {
-		expl = "off, warnings still shown"
-	}
-	b := []string{m.text(s(stStrong, "This session")), m.pt.line(m.base())}
-	sandbox := m.o.Sandbox
-	if len(m.o.Blocked) > 0 {
-		sandbox = "none: the host check failed"
-	}
-	for _, kv := range [][2]string{
-		{"Repository", m.o.Repo},
-		{"Sandbox", sandbox},
-		{"Experience level", m.level},
-		{"Explanations", expl},
-		{"Colours", m.pt.p.String()},
-		{"Gitbox", m.o.Version},
-	} {
-		b = append(b, m.text(s(stSecond, fmt.Sprintf("%-18s", kv[0])), s(stPlain, kv[1])))
-	}
-	if m.o.Notes != nil {
-		if all := m.o.Notes.All(); len(all) > 0 {
-			b = append(b, m.pt.line(m.base()), m.text(s(stStrong, "What the sandbox reported")))
-			for _, n := range all {
-				b = append(b, m.prose(stPlain, n)...)
-			}
-		}
 	}
 	return b
 }

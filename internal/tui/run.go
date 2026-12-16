@@ -47,6 +47,12 @@ type Options struct {
 	Activity func(limit int) ([]activity.Entry, int, error)
 	// Recovery reaches this workspace's recovery snapshots (PLAN 15.4).
 	Recovery Recovery
+	// Contract is what isolates the sessions, as the host check found it;
+	// Ledger brings each sandbox's teardown to the screen; Diagnose runs
+	// the host check again and returns its report (PLAN 15.5).
+	Contract *Contract
+	Ledger   *Ledger
+	Diagnose func() ([]string, error)
 	In, Out  *os.File
 	Env      []string
 }
@@ -82,6 +88,10 @@ func Run(ctx context.Context, o Options) error {
 	if pending := o.SignIn.attach(p.Send); pending != nil {
 		go p.Send(*pending)
 	}
+	for _, t := range o.Ledger.attach(p.Send) {
+		go p.Send(teardownMsg{t})
+	}
+	defer o.Ledger.attach(nil)
 	o.Notes.notify(func() { p.Send(notesMsg{}) })
 	defer o.Notes.notify(nil)
 	defer o.SignIn.attach(nil)
