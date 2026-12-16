@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,4 +127,37 @@ func TestLedgerIsSafeText(t *testing.T) {
 	if len(got) != 1 || got[0].What != "status" {
 		t.Errorf("after attach, Add did not send: %v", got)
 	}
+}
+
+// TestTrustedModeShown: a Trusted session says so on every screen, and
+// the Inspector gives the three statements of the addendum's §6 in place
+// of "each operation runs in its own sandbox".
+func TestTrustedModeShown(t *testing.T) {
+	tr := &Trusted{Path: "/home/ada/src/proj", Facts: []string{"First fact.", "Second fact.", "Third fact."}}
+	hn := newHarness(t, Options{App: &fakeWorkspace{st: status()}, LevelChosen: true, Level: config.Beginner,
+		Contract: contract(), Sandbox: "bwrap, strict", Trusted: tr}, 120, 40)
+	hn.has("TRUSTED MODE")
+	for _, tab := range []string{"2", "3", "1"} {
+		hn.press(tab)
+		hn.has("TRUSTED MODE")
+	}
+	hn.press("3")
+	hn.has("Trusted Mode, on /home/ada/src/proj.", "First fact.", "Second fact.", "Third fact.",
+		"Uploads and fetches run in a sandbox (bwrap, strict profile)")
+	hn.lacks("Each Git operation runs in its own sandbox")
+	hn.press("t")
+	hn.has("Trusted: Git on /home/ada/src/proj as you")
+
+	// At the smallest size the top bar keeps it, a long repository name
+	// notwithstanding.
+	tr2 := *tr
+	narrow := newHarness(t, Options{Repo: strings.Repeat("long-repository-name/", 4), App: &fakeWorkspace{st: status()}, LevelChosen: true,
+		Level: config.Beginner, Contract: contract(), Trusted: &tr2}, 80, 24)
+	narrow.has("TRUSTED MODE")
+
+	iso := newHarness(t, Options{App: &fakeWorkspace{st: status()}, LevelChosen: true, Level: config.Advanced,
+		Contract: contract()}, 120, 40)
+	iso.lacks("TRUSTED MODE")
+	iso.press("3")
+	iso.has("Each Git operation runs in its own sandbox", "Isolated: each operation in its own sandbox")
 }

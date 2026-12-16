@@ -535,7 +535,12 @@ func (m *Model) topBar() string {
 	if !m.chosen {
 		lvl += ", not chosen"
 	}
-	return m.pt.split(m.bar(), left, []seg{s(stPlain, lvl+" ")})
+	right := []seg{s(stPlain, lvl+" ")}
+	if m.o.Trusted != nil {
+		// On every screen: this session works on the user's own folder.
+		right = append([]seg{s(stWarn, "TRUSTED MODE"), s(stPlain, "  ")}, right...)
+	}
+	return m.pt.split(m.bar(), left, right)
 }
 
 func (m *Model) noticeLine() string {

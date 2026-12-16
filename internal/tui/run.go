@@ -31,6 +31,9 @@ type Options struct {
 	// Sandbox says what each operation runs in: the backend and the
 	// profile whose checks passed.
 	Sandbox string
+	// Trusted, when set, is a Trusted Mode session (D-071): the top bar
+	// says so on every screen and the Inspector says what that means.
+	Trusted *Trusted
 	// Blocked, when set, is why no sandbox can start here: the TUI shows
 	// only that, with how to fix it (the preflight gate, D-066).
 	Blocked []string
@@ -60,6 +63,12 @@ type Options struct {
 	Edit    func(path string) *exec.Cmd
 	In, Out *os.File
 	Env     []string
+}
+
+// Trusted is what the TUI shows of a Trusted Mode session.
+type Trusted struct {
+	Path  string   // the user's own repository
+	Facts []string // addendum §6's three statements
 }
 
 // Run shows the TUI until the user quits.

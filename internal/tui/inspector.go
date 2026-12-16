@@ -170,6 +170,23 @@ func (m *Model) inspectorLines() []string {
 	switch {
 	case blocked:
 		b = append(b, m.prose(stDanger, "No sandbox can start here: the host check failed. Nothing runs until it passes.")...)
+	case m.o.Trusted != nil:
+		b = append(b, m.prose(stWarn, "Trusted Mode, on "+m.o.Trusted.Path+".")...)
+		for i, f := range m.o.Trusted.Facts {
+			st := stPlain
+			if i == len(m.o.Trusted.Facts)-1 {
+				st = stWarn
+			}
+			b = append(b, m.prose(st, f)...)
+		}
+		if c != nil {
+			b = append(b, m.prose(stPlain, fmt.Sprintf("Uploads and fetches run in a sandbox (%s, %s profile) that holds only a copy made for them.", c.Backend, c.Profile))...)
+			if len(unenforced) > 0 {
+				b = append(b, m.prose(stWarn, "Not enforced on this host for that sandbox: "+strings.Join(unenforced, ", ")+".")...)
+			}
+		} else {
+			b = append(b, m.prose(stSecond, "This repository has no GitHub repository, so nothing is uploaded or fetched.")...)
+		}
 	case c != nil:
 		b = append(b, m.prose(stPlain, fmt.Sprintf("Each Git operation runs in its own sandbox (%s, %s profile), which is taken apart when the operation ends.", c.Backend, c.Profile))...)
 		if len(unenforced) > 0 {
@@ -232,12 +249,17 @@ func (m *Model) inspectorDetails(c *Contract) []string {
 	if !m.o.Explain {
 		expl = "off, warnings still shown"
 	}
+	mode := "Isolated: each operation in its own sandbox"
+	if m.o.Trusted != nil {
+		mode = "Trusted: Git on " + m.o.Trusted.Path + " as you"
+	}
 	sandbox := m.o.Sandbox
 	if len(m.o.Blocked) > 0 {
 		sandbox = "none: the host check failed"
 	}
 	for _, kv := range [][2]string{
 		{"Repository", m.o.Repo},
+		{"Mode", mode},
 		{"Sandbox", sandbox},
 		{"Experience level", m.level},
 		{"Explanations", expl},
