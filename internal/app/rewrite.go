@@ -29,6 +29,7 @@ func (a *App) uploaded(ctx context.Context, st *gitop.Status, id string) (bool, 
 
 // AmendPlan is what amending the last checkpoint would do.
 type AmendPlan struct {
+	Reviewed // the state the review read (Trusted Mode)
 	Branch   string
 	Commit   gitop.Commit // the checkpoint that is replaced
 	Message  string       // the new description; "" keeps it
@@ -40,6 +41,15 @@ type AmendPlan struct {
 // PlanAmend reviews amending the last checkpoint with a new message, the
 // named changed files, or both.
 func (a *App) PlanAmend(ctx context.Context, message string, paths []string) (*AmendPlan, error) {
+	rv, err := a.review(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.planAmend(ctx, message, paths)
+	return withReview(p, rv, err)
+}
+
+func (a *App) planAmend(ctx context.Context, message string, paths []string) (*AmendPlan, error) {
 	if message == "" && len(paths) == 0 {
 		return nil, &Problem{Kind: ProblemInput, What: "Give a new description, files to add, or both."}
 	}
@@ -97,6 +107,9 @@ func (a *App) PlanAmend(ctx context.Context, message string, paths []string) (*A
 // Amend rewrites the last checkpoint as planned. The one it replaces is
 // kept, and the session takes a recovery snapshot first.
 func (a *App) Amend(ctx context.Context, p *AmendPlan) (*gitop.Moved, error) {
+	if err := a.unchanged(ctx, p.Reviewed); err != nil {
+		return nil, err
+	}
 	r, err := a.call(ctx, gitop.Request{Op: gitop.OpAmend, Message: p.Message, Paths: p.paths, Identity: a.Identity}, true)
 	if err != nil {
 		return nil, err
@@ -111,6 +124,15 @@ type CopyPlan struct{ RevertPlan }
 
 // PlanCopy reviews copying rev onto the current branch (cherry-pick).
 func (a *App) PlanCopy(ctx context.Context, rev string, parent int) (*CopyPlan, error) {
+	rv, err := a.review(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.planCopy(ctx, rev, parent)
+	return withReview(p, rv, err)
+}
+
+func (a *App) planCopy(ctx context.Context, rev string, parent int) (*CopyPlan, error) {
 	p, err := a.planApply(ctx, rev, parent, "Switch to the branch that should get the copy first.")
 	if err != nil {
 		return nil, err
@@ -121,6 +143,9 @@ func (a *App) PlanCopy(ctx context.Context, rev string, parent int) (*CopyPlan, 
 // Copy records the copy. Conflicts stop it as they stop a combination,
 // and it is finished or aborted the same way.
 func (a *App) Copy(ctx context.Context, p *CopyPlan) (*gitop.Combined, error) {
+	if err := a.unchanged(ctx, p.Reviewed); err != nil {
+		return nil, err
+	}
 	if p.NeedsParent() {
 		return nil, &Problem{Kind: ProblemInput, What: "That checkpoint combined two lines of work; choose the one whose changes to copy."}
 	}
@@ -144,6 +169,7 @@ const MaxRearrange = 100
 // RearrangePlan is what rearranging the checkpoints after Base would
 // work on: Commits, oldest first.
 type RearrangePlan struct {
+	Reviewed // the state the review read (Trusted Mode)
 	Branch   string
 	Base     gitop.Commit
 	Commits  []gitop.Commit
@@ -153,6 +179,15 @@ type RearrangePlan struct {
 // PlanRearrange reviews rearranging the checkpoints after base on the
 // current branch.
 func (a *App) PlanRearrange(ctx context.Context, base string) (*RearrangePlan, error) {
+	rv, err := a.review(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.planRearrange(ctx, base)
+	return withReview(p, rv, err)
+}
+
+func (a *App) planRearrange(ctx context.Context, base string) (*RearrangePlan, error) {
 	if !gitop.ValidRev(base) {
 		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%q is not a branch or checkpoint.", base)}
 	}
@@ -215,6 +250,9 @@ func (a *App) PlanRearrange(ctx context.Context, base string) (*RearrangePlan, e
 // each of the plan's checkpoints, in the order wanted. Conflicts stop it
 // as they stop a combination; it is then finished or aborted.
 func (a *App) Rearrange(ctx context.Context, p *RearrangePlan, steps []gitop.Step) (*gitop.Combined, error) {
+	if err := a.unchanged(ctx, p.Reviewed); err != nil {
+		return nil, err
+	}
 	in := map[string]bool{}
 	for _, c := range p.Commits {
 		in[c.ID] = true

@@ -86,12 +86,14 @@ func project(t *testing.T) (*App, *local) {
 	git(t, dir, "add", ".")
 	git(t, dir, "commit", "-q", "-m", "Start notes")
 	l := &local{dir: dir}
+	var watch Watch
 	if bin := os.Getenv("GITBOX_BIN"); bin != "" {
 		r, err := trusted.Open(dir, trusted.Places{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { r.Close() })
+		watch = r // every journey's plans are checked as Trusted Mode checks them
 		objects, format, err := trusted.ObjectsOf(context.Background(), dir)
 		if err != nil {
 			t.Fatal(err)
@@ -116,7 +118,7 @@ func project(t *testing.T) (*App, *local) {
 					return courier{area: area, url: gh.URL, l: l}, func() {}, nil
 				}}}
 	}
-	return &App{Repo: "octo/notes", Runner: l}, l
+	return &App{Repo: "octo/notes", Runner: l, Watch: watch}, l
 }
 
 // TestRunsInMode says which runner the journeys used, so that a run with
@@ -305,6 +307,19 @@ func commitFile(t *testing.T, dir, name, body, msg string) {
 	git(t, dir, "commit", "-q", "-m", msg)
 }
 
+// staleKind is problemKind for a plan reused after it ran, or made by
+// hand: with a Watch, as in Trusted Mode, that plan is refused before
+// any other check, because the repository changed after its review or
+// it had none.
+func staleKind(t *testing.T, a *App, err error, want string) bool {
+	t.Helper()
+	var pr *Problem
+	if a.Watch != nil && ((errors.As(err, &pr) && pr.Kind == ProblemChanged) || (err != nil && strings.Contains(err.Error(), "without a review"))) {
+		return true
+	}
+	return problemKind(t, err) == want
+}
+
 func problemKind(t *testing.T, err error) string {
 	t.Helper()
 	var p *Problem
@@ -381,7 +396,7 @@ func TestJourneyUploadAndGetLatest(t *testing.T) {
 		t.Fatalf("upload diverged, as last fetched: %v", err)
 	}
 	// An upload whose plan is out of date is still refused, never forced.
-	if _, err := a.Upload(ctx, &SyncPlan{Branch: "main"}); problemKind(t, err) != ProblemBehind {
+	if _, err := a.Upload(ctx, &SyncPlan{Branch: "main"}); !staleKind(t, a, err, ProblemBehind) {
 		t.Fatalf("stale upload: %v", err)
 	}
 
@@ -640,7 +655,7 @@ func TestJourneyUndo(t *testing.T) {
 	if c, err := a.Revert(ctx, p); err != nil || c.New == "" {
 		t.Fatalf("revert: %+v %v", c, err)
 	}
-	if _, err := a.Revert(ctx, p); problemKind(t, err) != ProblemInput {
+	if _, err := a.Revert(ctx, p); !staleKind(t, a, err, ProblemInput) {
 		t.Fatalf("revert twice: %v", err)
 	}
 
@@ -653,7 +668,7 @@ func TestJourneyUndo(t *testing.T) {
 	if err != nil || !p.NeedsParent() || len(p.Parents) != 2 || p.Parents[1].Subject != "Idea" {
 		t.Fatalf("plan merge revert: %+v %v", p, err)
 	}
-	if _, err := a.Revert(ctx, p); problemKind(t, err) != ProblemInput {
+	if _, err := a.Revert(ctx, p); !staleKind(t, a, err, ProblemInput) {
 		t.Fatalf("revert a merge without a side: %v", err)
 	}
 	if p, err = a.PlanRevert(ctx, "HEAD", 1); err != nil || p.Changes == nil || p.Changes.Files[0].Path != "idea.txt" {
@@ -771,7 +786,7 @@ func TestJourneyReplace(t *testing.T) {
 	if _, err := a.Replace(ctx, p); problemKind(t, err) != ProblemProtected {
 		t.Fatalf("replace a protected branch: %v", err)
 	}
-	if _, err := a.Replace(ctx, &ReplacePlan{Branch: "main"}); problemKind(t, err) != ProblemInput {
+	if _, err := a.Replace(ctx, &ReplacePlan{Branch: "main"}); !staleKind(t, a, err, ProblemInput) {
 		t.Fatalf("replace without a plan: %v", err)
 	}
 
@@ -857,7 +872,7 @@ func TestJourneyCopy(t *testing.T) {
 	if c, err := a.Copy(ctx, p); err != nil || c.New == "" {
 		t.Fatalf("copy: %+v %v", c, err)
 	}
-	if _, err := a.Copy(ctx, p); problemKind(t, err) != ProblemInput {
+	if _, err := a.Copy(ctx, p); !staleKind(t, a, err, ProblemInput) {
 		t.Fatalf("copy twice: %v", err)
 	}
 
@@ -885,6 +900,11 @@ func TestJourneyCopy(t *testing.T) {
 	}
 	if _, ongoing, _ := a.Conflicts(ctx); ongoing != OngoingNone || strings.TrimSpace(gitOut(t, l.dir, "rev-parse", "HEAD")) != head {
 		t.Fatalf("an empty copy left %q", ongoing)
+	}
+	if a.Watch != nil { // the repository changed since that review
+		if p, err = a.PlanCopy(ctx, clash, 0); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := a.Copy(ctx, p); err != nil {
 		t.Fatal(err)

@@ -284,7 +284,7 @@ func (s *trustedSession) app() *app.App {
 	}
 	// No identity is passed: the user's own Git picks the name and email,
 	// the repository's own setting included.
-	a := &app.App{Repo: name, Runner: nativeRunner{s.native}}
+	a := &app.App{Repo: name, Runner: nativeRunner{s.native}, Watch: s.repo}
 	if s.history != nil {
 		a.Activity, a.RecordFailed = s.history, activityFailed(s.env)
 	}

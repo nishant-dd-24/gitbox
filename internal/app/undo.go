@@ -35,7 +35,8 @@ func busy(st *gitop.Status) error {
 
 // DiscardPlan is what discarding would change.
 type DiscardPlan struct {
-	Files []gitop.File
+	Reviewed // the state the review read (Trusted Mode)
+	Files    []gitop.File
 	// Untouched counts new files Git does not track that are left alone
 	// because they were not named.
 	Untouched int
@@ -46,6 +47,15 @@ type DiscardPlan struct {
 // (a .env, say) are deleted only when named. Only files with changes can
 // be named.
 func (a *App) PlanDiscard(ctx context.Context, paths []string) (*DiscardPlan, error) {
+	rv, err := a.review(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.planDiscard(ctx, paths)
+	return withReview(p, rv, err)
+}
+
+func (a *App) planDiscard(ctx context.Context, paths []string) (*DiscardPlan, error) {
 	st, err := a.Status(ctx)
 	if err != nil {
 		return nil, err
@@ -101,6 +111,9 @@ func (a *App) PlanDiscard(ctx context.Context, paths []string) (*DiscardPlan, er
 
 // Discard discards the plan's files. A rename is undone at both names.
 func (a *App) Discard(ctx context.Context, p *DiscardPlan) (*gitop.Status, error) {
+	if err := a.unchanged(ctx, p.Reviewed); err != nil {
+		return nil, err
+	}
 	var paths []string
 	for _, f := range p.Files {
 		paths = append(paths, f.Path)
@@ -117,12 +130,13 @@ func (a *App) Discard(ctx context.Context, p *DiscardPlan) (*gitop.Status, error
 
 // RevertPlan is a checkpoint to undo and what it changed.
 type RevertPlan struct {
-	Branch  string
-	Commit  gitop.Commit
-	Parent  int            // for a merge commit: the parent kept (from 1)
-	Parents []gitop.Commit // a merge commit's parents, to choose from
-	Changes *gitop.Diff    // what the checkpoint changed, which will be undone; nil for the first checkpoint
-	Unsaved int
+	Reviewed // the state the review read (Trusted Mode)
+	Branch   string
+	Commit   gitop.Commit
+	Parent   int            // for a merge commit: the parent kept (from 1)
+	Parents  []gitop.Commit // a merge commit's parents, to choose from
+	Changes  *gitop.Diff    // what the checkpoint changed, which will be undone; nil for the first checkpoint
+	Unsaved  int
 }
 
 // NeedsParent says whether the plan is for a merge commit with no parent
@@ -133,6 +147,15 @@ func (p *RevertPlan) NeedsParent() bool { return len(p.Commit.Parents) > 1 && p.
 // commit, parent chooses which side is kept (0 lists them, with
 // NeedsParent).
 func (a *App) PlanRevert(ctx context.Context, rev string, parent int) (*RevertPlan, error) {
+	rv, err := a.review(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.planRevert(ctx, rev, parent)
+	return withReview(p, rv, err)
+}
+
+func (a *App) planRevert(ctx context.Context, rev string, parent int) (*RevertPlan, error) {
 	return a.planApply(ctx, rev, parent, "Switch to the branch where the undo should be recorded first.")
 }
 
@@ -194,6 +217,9 @@ func (a *App) planApply(ctx context.Context, rev string, parent int, offBranch s
 // Revert records the undo. When files conflict it stops with them
 // listed, as combining does, and is finished or aborted the same way.
 func (a *App) Revert(ctx context.Context, p *RevertPlan) (*gitop.Combined, error) {
+	if err := a.unchanged(ctx, p.Reviewed); err != nil {
+		return nil, err
+	}
 	if p.NeedsParent() {
 		return nil, &Problem{Kind: ProblemInput, What: "That checkpoint combined two lines of work; choose which one to keep."}
 	}
@@ -210,6 +236,7 @@ func (a *App) Revert(ctx context.Context, p *RevertPlan) (*gitop.Combined, error
 
 // ResetPlan is what resetting the current branch would do.
 type ResetPlan struct {
+	Reviewed // the state the review read (Trusted Mode)
 	Branch   string
 	From, To string // commit ids
 	Target   gitop.Commit
@@ -223,6 +250,15 @@ type ResetPlan struct {
 
 // PlanReset reviews moving the current branch to rev with mode.
 func (a *App) PlanReset(ctx context.Context, rev, mode string) (*ResetPlan, error) {
+	rv, err := a.review(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.planReset(ctx, rev, mode)
+	return withReview(p, rv, err)
+}
+
+func (a *App) planReset(ctx context.Context, rev, mode string) (*ResetPlan, error) {
 	if !gitop.ValidRev(rev) {
 		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%q is not a checkpoint.", rev)}
 	}
@@ -289,6 +325,9 @@ func (a *App) PlanReset(ctx context.Context, rev, mode string) (*ResetPlan, erro
 // session takes a recovery snapshot of the files first; with no snapshot
 // it does not run.
 func (a *App) Reset(ctx context.Context, p *ResetPlan) (*gitop.Moved, error) {
+	if err := a.unchanged(ctx, p.Reviewed); err != nil {
+		return nil, err
+	}
 	r, err := a.call(ctx, gitop.Request{Op: gitop.OpReset, Rev: p.To, Mode: p.Mode}, true)
 	if err != nil {
 		return nil, err

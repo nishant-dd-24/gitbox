@@ -12,11 +12,12 @@ const ExplainCombine = "Combining brings the checkpoints of another branch into 
 
 // CombinePlan is what a combination would bring in, shown first.
 type CombinePlan struct {
-	Into    string         // the current branch
-	From    string         // what is combined in, as the user named it
-	Commits []gitop.Commit // checkpoints coming in, newest first
-	More    bool
-	Unsaved int // changed files that are not in a checkpoint
+	Reviewed                // the state the review read (Trusted Mode)
+	Into     string         // the current branch
+	From     string         // what is combined in, as the user named it
+	Commits  []gitop.Commit // checkpoints coming in, newest first
+	More     bool
+	Unsaved  int // changed files that are not in a checkpoint
 }
 
 func inProgressProblem(what string) *Problem {
@@ -27,6 +28,15 @@ func inProgressProblem(what string) *Problem {
 
 // PlanCombine reviews combining from into the current branch.
 func (a *App) PlanCombine(ctx context.Context, from string) (*CombinePlan, error) {
+	rv, err := a.review(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.planCombine(ctx, from)
+	return withReview(p, rv, err)
+}
+
+func (a *App) planCombine(ctx context.Context, from string) (*CombinePlan, error) {
 	if !gitop.ValidRev(from) {
 		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%q is not a branch or checkpoint.", from)}
 	}
@@ -56,6 +66,9 @@ func (a *App) PlanCombine(ctx context.Context, from string) (*CombinePlan, error
 // Combine combines the plan. When files conflict, the result lists them
 // and nothing is recorded until FinishCombine.
 func (a *App) Combine(ctx context.Context, p *CombinePlan) (*gitop.Combined, error) {
+	if err := a.unchanged(ctx, p.Reviewed); err != nil {
+		return nil, err
+	}
 	req := gitop.Request{Op: gitop.OpMerge, Rev: p.From}
 	if a.Identity != nil && a.Identity.Valid() {
 		req.Identity = a.Identity

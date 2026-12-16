@@ -47,6 +47,9 @@ type App struct {
 	Activity     Recorder
 	RecordFailed func(error)
 	Now          func() time.Time // for tests; nil is time.Now
+	// Watch, in Trusted Mode, reads the repository's state so a plan is
+	// refused when another program changed it after the review (D-074).
+	Watch Watch
 }
 
 // call runs req and returns the checked result.

@@ -16,11 +16,12 @@ const (
 // SyncPlan is what an upload or a get-latest would move, shown before it
 // happens.
 type SyncPlan struct {
-	Branch  string
-	Commits []gitop.Commit // to upload, or to get; newest first
-	More    bool           // there are more than Commits shows
-	New     bool           // upload: the branch is not on GitHub yet
-	Unsaved int            // changed files that are not in a checkpoint
+	Reviewed // the state the review read (Trusted Mode)
+	Branch   string
+	Commits  []gitop.Commit // to upload, or to get; newest first
+	More     bool           // there are more than Commits shows
+	New      bool           // upload: the branch is not on GitHub yet
+	Unsaved  int            // changed files that are not in a checkpoint
 }
 
 // syncLimit is how many commits a plan lists.
@@ -89,6 +90,15 @@ func unsaved(st *gitop.Status) int {
 // overwrite newer work on GitHub, and Upload refuses to even when the
 // plan is out of date.
 func (a *App) PlanUpload(ctx context.Context, fetch bool) (*SyncPlan, error) {
+	rv, err := a.review(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.planUpload(ctx, fetch)
+	return withReview(p, rv, err)
+}
+
+func (a *App) planUpload(ctx context.Context, fetch bool) (*SyncPlan, error) {
 	st, onGitHub, err := a.sync(ctx, fetch)
 	if err != nil {
 		return nil, err
@@ -128,6 +138,9 @@ func (a *App) PlanUpload(ctx context.Context, fetch bool) (*SyncPlan, error) {
 // Upload sends the plan's branch to GitHub. It is never forced; Replace
 // is the separate, explicit way to replace GitHub's branch.
 func (a *App) Upload(ctx context.Context, p *SyncPlan) (*gitop.Moved, error) {
+	if err := a.unchanged(ctx, p.Reviewed); err != nil {
+		return nil, err
+	}
 	r, err := a.callNet(ctx, gitop.Request{Op: gitop.OpPush, Branch: p.Branch}, true, true)
 	if err != nil {
 		return nil, err
@@ -138,6 +151,15 @@ func (a *App) Upload(ctx context.Context, p *SyncPlan) (*gitop.Moved, error) {
 // PlanGetLatest reviews getting the latest of the current branch. A plan
 // with no commits means the branch is up to date.
 func (a *App) PlanGetLatest(ctx context.Context) (*SyncPlan, error) {
+	rv, err := a.review(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.planGetLatest(ctx)
+	return withReview(p, rv, err)
+}
+
+func (a *App) planGetLatest(ctx context.Context) (*SyncPlan, error) {
 	st, onGitHub, err := a.sync(ctx, true)
 	if err != nil {
 		return nil, err
@@ -165,6 +187,9 @@ func (a *App) PlanGetLatest(ctx context.Context) (*SyncPlan, error) {
 
 // GetLatest brings the plan's commits into the branch, fast-forward only.
 func (a *App) GetLatest(ctx context.Context, p *SyncPlan) (*gitop.Moved, error) {
+	if err := a.unchanged(ctx, p.Reviewed); err != nil {
+		return nil, err
+	}
 	r, err := a.callNet(ctx, gitop.Request{Op: gitop.OpPull, Branch: p.Branch}, true, true)
 	if err != nil {
 		return nil, err
@@ -200,6 +225,10 @@ func (a *App) GetLatestNow(ctx context.Context) (*gitop.Moved, *gitop.Log, error
 	if a.Repo == "" {
 		return nil, nil, &Problem{Kind: ProblemInput, What: "The default workspace has no project on GitHub to get from."}
 	}
+	rv, err := a.review(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	st, err := a.Status(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -208,7 +237,7 @@ func (a *App) GetLatestNow(ctx context.Context) (*gitop.Moved, *gitop.Log, error
 		return nil, nil, &Problem{Kind: ProblemInput, What: "You are looking at an old checkpoint, not a branch.",
 			Next: "Switch to a branch first."}
 	}
-	m, err := a.GetLatest(ctx, &SyncPlan{Branch: st.Branch})
+	m, err := a.GetLatest(ctx, &SyncPlan{Branch: st.Branch, Reviewed: rv})
 	if err != nil {
 		return nil, nil, err
 	}

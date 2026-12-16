@@ -260,3 +260,48 @@ func TestTrustedActivity(t *testing.T) {
 		t.Errorf("a Trusted change went into the workspaces' histories: %v", err)
 	}
 }
+
+// beforeAnswer runs hook when the answer is first read, that is while
+// the review is on the screen, then gives the answer.
+type beforeAnswer struct {
+	hook   func()
+	answer *strings.Reader
+}
+
+func (b *beforeAnswer) Read(p []byte) (int, error) {
+	if b.hook != nil {
+		b.hook()
+		b.hook = nil
+	}
+	return b.answer.Read(p)
+}
+
+// TestTrustedPlanRefusedAfterOutsideChange (D-074, TR-REPO-004/005): a
+// file edited by another program while the review is on the screen
+// stops the reviewed discard, and the edit survives; reviewed again, the
+// discard runs.
+func TestTrustedPlanRefusedAfterOutsideChange(t *testing.T) {
+	dir, cfg, _ := trustedSetup(t)
+	if code, out, errb := runTrusted(t, "y\n", cfg, dir, "status"); code != ExitOK {
+		t.Fatalf("open: %d\n%s\n%s", code, out, errb)
+	}
+	a := filepath.Join(dir, "a.txt")
+	os.WriteFile(a, []byte("two\n"), 0o644)
+	in := &beforeAnswer{answer: strings.NewReader("y\n"), hook: func() {
+		os.WriteFile(a, []byte("two, and an hour of work typed in an editor\n"), 0o644)
+	}}
+	var out, errb strings.Builder
+	code := Main([]string{"git", "--config", cfg, "--mode", "trusted", dir, "discard"}, Env{Stdin: in, Stdout: &out, Stderr: &errb})
+	if code == ExitOK || !strings.Contains(errb.String(), "changed after the review") {
+		t.Fatalf("discard after an outside edit: %d\n%s\n%s", code, out.String(), errb.String())
+	}
+	if b, _ := os.ReadFile(a); string(b) != "two, and an hour of work typed in an editor\n" {
+		t.Fatalf("the edit was lost: %q", b)
+	}
+	if code, out, errb := runTrusted(t, "y\n", cfg, dir, "discard"); code != ExitOK {
+		t.Fatalf("discard reviewed again: %d\n%s\n%s", code, out, errb)
+	}
+	if b, _ := os.ReadFile(a); string(b) != "one\n" {
+		t.Fatalf("not discarded: %q", b)
+	}
+}

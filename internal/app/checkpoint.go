@@ -12,6 +12,7 @@ import (
 // CheckpointPlan is what a checkpoint would record, shown to the user
 // before it is saved (addendum §5.1).
 type CheckpointPlan struct {
+	Reviewed                // the state the review read (Trusted Mode)
 	Branch     string       // "" when not on a branch
 	Files      []gitop.File // the chosen files
 	New        []string     // chosen files Git does not track yet
@@ -26,6 +27,15 @@ const ExplainCheckpoint = "A checkpoint saves the chosen files as they are now, 
 // PlanCheckpoint reviews a checkpoint of paths, or of every changed file
 // when paths is empty. Nothing is changed.
 func (a *App) PlanCheckpoint(ctx context.Context, paths []string) (*CheckpointPlan, error) {
+	rv, err := a.review(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.planCheckpoint(ctx, paths)
+	return withReview(p, rv, err)
+}
+
+func (a *App) planCheckpoint(ctx context.Context, paths []string) (*CheckpointPlan, error) {
 	s, err := a.Status(ctx)
 	if err != nil {
 		return nil, err
@@ -100,6 +110,9 @@ func (a *App) Checkpoint(ctx context.Context, p *CheckpointPlan, message string)
 	}
 	if len(message) > gitop.MaxMessageBytes || strings.IndexByte(message, 0) >= 0 {
 		return nil, &Problem{Kind: ProblemInput, What: "The description is too long or holds characters Git cannot store."}
+	}
+	if err := a.unchanged(ctx, p.Reviewed); err != nil {
+		return nil, err
 	}
 	if !strings.HasSuffix(message, "\n") {
 		message += "\n"

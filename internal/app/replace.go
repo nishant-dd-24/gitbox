@@ -14,6 +14,7 @@ const ExplainReplace = "Replacing GitHub's copy of a branch makes it match yours
 // ReplacePlan is what replacing GitHub's copy of the branch would do,
 // shown before it happens.
 type ReplacePlan struct {
+	Reviewed // the state the review read (Trusted Mode)
 	Branch   string
 	OnGitHub string // the commit GitHub's branch is at: the lease
 	Yours    string // the commit it would be at afterwards
@@ -30,6 +31,15 @@ type ReplacePlan struct {
 // yours. It always checks GitHub first, and it is only offered when an
 // ordinary upload cannot work because GitHub has checkpoints you do not.
 func (a *App) PlanReplace(ctx context.Context) (*ReplacePlan, error) {
+	rv, err := a.review(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.planReplace(ctx)
+	return withReview(p, rv, err)
+}
+
+func (a *App) planReplace(ctx context.Context) (*ReplacePlan, error) {
 	st, gh, def, err := a.syncBranches(ctx, true)
 	if err != nil {
 		return nil, err
@@ -65,6 +75,9 @@ func (a *App) PlanReplace(ctx context.Context) (*ReplacePlan, error) {
 // GitHub is kept at p.Kept first. GitHub's own branch protection is
 // respected: a protected branch is refused there, not worked around.
 func (a *App) Replace(ctx context.Context, p *ReplacePlan) (*gitop.Moved, error) {
+	if err := a.unchanged(ctx, p.Reviewed); err != nil {
+		return nil, err
+	}
 	if p == nil || p.OnGitHub == "" {
 		return nil, &Problem{Kind: ProblemInput, What: "There is no plan to replace GitHub's copy with.", Next: "Review the replacement first."}
 	}

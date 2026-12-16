@@ -14,6 +14,7 @@ const ExplainBranch = "A branch is a separate work area: checkpoints you save th
 // SwitchPlan is what switching branches would do, shown first when it
 // matters (addendum §5.4: warn about unsaved changes).
 type SwitchPlan struct {
+	Reviewed   // the state the review read (Trusted Mode)
 	Branch     string
 	FromGitHub bool         // made here from GitHub's copy, as last fetched
 	Unsaved    []gitop.File // changes that come along to the branch
@@ -26,6 +27,15 @@ func badBranchName(name string) *Problem {
 
 // PlanSwitch reviews switching to branch, here or on GitHub.
 func (a *App) PlanSwitch(ctx context.Context, branch string) (*SwitchPlan, error) {
+	rv, err := a.review(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.planSwitch(ctx, branch)
+	return withReview(p, rv, err)
+}
+
+func (a *App) planSwitch(ctx context.Context, branch string) (*SwitchPlan, error) {
 	if !gitop.ValidRefName(branch) {
 		return nil, badBranchName(branch)
 	}
@@ -70,6 +80,9 @@ func (a *App) PlanSwitch(ctx context.Context, branch string) (*SwitchPlan, error
 // Switch switches to the plan's branch. Unsaved changes come along; if
 // Git would have to overwrite one, nothing changes and the user is told.
 func (a *App) Switch(ctx context.Context, p *SwitchPlan) (*gitop.Moved, error) {
+	if err := a.unchanged(ctx, p.Reviewed); err != nil {
+		return nil, err
+	}
 	r, err := a.call(ctx, gitop.Request{Op: gitop.OpSwitch, Branch: p.Branch}, true)
 	if err != nil {
 		return nil, err
