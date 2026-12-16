@@ -36,6 +36,7 @@ const (
 	overHelp
 	overPalette
 	overAction
+	overBranches
 )
 
 // Workspace is what the TUI asks of internal/app; *app.App has it, and
@@ -43,6 +44,15 @@ const (
 type Workspace interface {
 	Status(ctx context.Context) (*gitop.Status, error)
 	Changes(ctx context.Context, staged bool, paths []string) (*gitop.Diff, error)
+	PlanCheckpoint(ctx context.Context, paths []string) (*app.CheckpointPlan, error)
+	Checkpoint(ctx context.Context, p *app.CheckpointPlan, message string) (*gitop.Saved, error)
+	PlanUpload(ctx context.Context, fetch bool) (*app.SyncPlan, error)
+	Upload(ctx context.Context, p *app.SyncPlan) (*gitop.Moved, error)
+	GetLatestNow(ctx context.Context) (*gitop.Moved, *gitop.Log, error)
+	Branches(ctx context.Context) (*gitop.Branches, error)
+	PlanSwitch(ctx context.Context, branch string) (*app.SwitchPlan, error)
+	Switch(ctx context.Context, p *app.SwitchPlan) (*gitop.Moved, error)
+	NewBranch(ctx context.Context, branch, from string) (*gitop.Moved, error)
 }
 
 // Model is the TUI's state. It changes only in Update.
@@ -66,7 +76,15 @@ type Model struct {
 	statusErr error
 	loading   bool
 	fileSel   int
+	marked    map[string]bool // files chosen for the next checkpoint
 	diff      *diffView
+	flow      *flow
+	signIn    *signInMsg
+
+	branches  *gitop.Branches
+	branchErr error
+	branchSel int
+	naming    *field // a new branch's name, while it is typed
 
 	notice     string
 	noticeWarn bool
@@ -81,6 +99,9 @@ type statusMsg struct {
 	s   *gitop.Status
 	err error
 }
+
+// notesMsg says a session wrote a note.
+type notesMsg struct{}
 
 type levelSavedMsg struct {
 	level string
@@ -140,11 +161,34 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status, m.statusErr = msg.s, msg.err
 		if msg.s != nil {
 			m.fileSel = min(m.fileSel, max(len(msg.s.Files)-1, 0))
+			m.keepMarks(msg.s)
 		}
 		m.takeNotes()
 	case diffMsg:
 		m.gotDiff(msg)
 		m.takeNotes()
+	case flowMsg:
+		cmd := m.gotFlow(msg)
+		m.takeNotes()
+		return m, cmd
+	case branchesMsg:
+		m.branches, m.branchErr = msg.b, msg.err
+		m.takeNotes()
+	case signInMsg:
+		if msg.ended {
+			m.signIn = nil
+		} else {
+			m.signIn = &msg
+		}
+	case notesMsg:
+		m.takeNotes()
+	case tea.PasteMsg:
+		switch {
+		case m.overlay == overBranches && m.naming != nil:
+			m.naming.add(msg.Content)
+		case m.overlay == overNone && m.flow != nil && m.flow.stage == flowReview && m.flow.input != nil:
+			m.flow.input.add(msg.Content)
+		}
 	case levelSavedMsg:
 		if msg.err != nil {
 			m.say(true, "The level was not saved: "+msg.err.Error())
@@ -186,10 +230,22 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 	case overPalette:
 		return m.paletteKey(k, key)
 	case overAction:
-		if key == "esc" || key == "enter" || key == "q" {
+		switch key {
+		case "enter":
+			m.overlay = overNone
+			if runKey[m.action.ID] != "" && m.o.App != nil && len(m.o.Blocked) == 0 {
+				m.tab = tabWork
+				return m.runAction(m.action.ID)
+			}
+		case "esc", "q":
 			m.overlay = overNone
 		}
 		return nil
+	case overBranches:
+		return m.branchKey(k, key)
+	}
+	if m.flow != nil && m.tab == tabWork {
+		return m.flowKey(k, key)
 	}
 	if m.diff != nil && m.tab == tabWork {
 		return m.diffKey(key)
@@ -201,6 +257,15 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		if m.tab == tabWork {
 			return m.openDiff()
 		}
+	case "space":
+		if m.tab == tabWork {
+			m.toggleMark()
+		}
+	case "c", "u", "g", "b":
+		if m.tab != tabWork || m.o.App == nil || len(m.o.Blocked) > 0 {
+			return nil
+		}
+		return m.runAction(map[string]string{"c": "save", "u": "upload", "g": "get", "b": "switch"}[key])
 	case "1", "2", "3":
 		m.tab = int(key[0] - '1')
 	case "tab":
@@ -402,18 +467,32 @@ func (m *Model) hintBar() string {
 	switch m.overlay {
 	case overLevel:
 		keys = []string{"↑↓ choose", "enter save", "esc not now"}
-	case overHelp, overAction:
+	case overHelp:
 		keys = []string{"esc close"}
+	case overAction:
+		keys = []string{"esc close"}
+		if runKey[m.action.ID] != "" && len(m.o.Blocked) == 0 {
+			keys = []string{"enter start", "esc close"}
+		}
 	case overPalette:
 		keys = []string{"type to find", "↑↓ choose", "enter open", "esc close"}
+	case overBranches:
+		keys = []string{"↑↓ choose", "enter switch", "n new branch", "esc close"}
+		if m.naming != nil {
+			keys = []string{"type the name", "enter create", "esc cancel"}
+		}
 	case overNone:
+		if m.flow != nil && m.tab == tabWork {
+			keys = m.flowHints()
+			break
+		}
 		if m.diff != nil && m.tab == tabWork {
 			keys = []string{"↑↓ scroll", "space page", "n p next file", "esc back", "q quit"}
 			break
 		}
 		fallthrough
 	default:
-		keys = []string{"↑↓ move", "enter changes", "r reread", ": actions", "L level", "? keys", "q quit"}
+		keys = []string{"↑↓ move", "enter changes", "c save", "u upload", "g get", "b branches", "? keys", "q quit"}
 		if len(m.o.Blocked) > 0 {
 			keys = []string{"3 inspector", "? keys", "q quit"}
 		}
@@ -432,10 +511,14 @@ func (m *Model) body() []string {
 		b = m.paletteBody()
 	case overAction:
 		b = m.actionBody()
+	case overBranches:
+		b = m.branchesBody()
 	default:
 		switch {
 		case len(m.o.Blocked) > 0 && m.tab != tabInspector:
 			b = m.gateBody()
+		case m.tab == tabWork && m.flow != nil:
+			b = m.flowBody()
 		case m.tab == tabWork && m.diff != nil:
 			b = m.diffBody()
 		case m.tab == tabWork:
@@ -488,7 +571,11 @@ func (m *Model) helpBody() []string {
 		{"1 2 3, tab", "switch between Workbench, Activity and Inspector"},
 		{"↑ ↓, j k", "move through a list, or scroll"},
 		{"enter", "see a file's changes; n and p for the next and previous"},
-		{"space, b", "a page down or up"},
+		{"space", "mark a file for the next checkpoint (or page down in changes)"},
+		{"c", "save a checkpoint of the marked files, or of every change"},
+		{"u", "upload this branch's checkpoints to GitHub"},
+		{"g", "get the latest of this branch from GitHub"},
+		{"b", "branches: switch, or n for a new one (or page up in changes)"},
 		{"esc", "go back"},
 		{"r", "read the workspace again"},
 		{": or ctrl+k", "find any action, at every level"},
@@ -539,9 +626,34 @@ func (m *Model) actionBody() []string {
 		b = append(b, m.prose(stSecond, o.Technical)...)
 		b = append(b, m.pt.line(m.base()))
 	}
-	b = append(b, m.prose(stSecond, "This screen does not run it yet. From the command line:")...)
+	if k := runKey[o.ID]; k != "" {
+		b = append(b, m.prose(stPlain, "Press enter to start it; it shows what it would do before it changes anything. On the workbench the key is "+k+".")...)
+		b = append(b, m.pt.line(m.base()))
+		b = append(b, m.prose(stSecond, "From the command line:")...)
+	} else {
+		b = append(b, m.prose(stSecond, "This screen does not run it yet. From the command line:")...)
+	}
 	b = append(b, m.text(s(stStrong, "  "+CommandFor(o.ID, m.o.Repo))))
 	return b
+}
+
+// runKey is the workbench key of each operation the screen runs.
+var runKey = map[string]string{"save": "c", "upload": "u", "get": "g", "switch": "b", "new-branch": "b, then n"}
+
+func (m *Model) runAction(id string) tea.Cmd {
+	switch id {
+	case "save":
+		return m.checkpoint()
+	case "upload":
+		return m.upload()
+	case "get":
+		return m.getLatest()
+	}
+	cmd := m.openBranches()
+	if id == "new-branch" {
+		m.naming = newField("")
+	}
+	return cmd
 }
 
 func (m *Model) workBody() []string {
@@ -571,7 +683,11 @@ func (m *Model) workBody() []string {
 	if len(st.Files) == 0 {
 		return append(b, m.text(s(stOk, "No changes since the last checkpoint.")))
 	}
-	b = append(b, m.text(s(stStrong, fmt.Sprintf("Changed files (%d)", len(st.Files)))))
+	head := []seg{s(stStrong, fmt.Sprintf("Changed files (%d)", len(st.Files)))}
+	if n := len(m.markedPaths()); n > 0 {
+		head = append(head, s(stSecond, fmt.Sprintf("  %d marked: c saves only those", n)))
+	}
+	b = append(b, m.text(head...))
 	room := max(m.h-3-1-len(b)-1, 1)
 	first := max(0, m.fileSel-room+1)
 	for i := first; i < len(st.Files) && i < first+room; i++ {
@@ -584,7 +700,11 @@ func (m *Model) workBody() []string {
 		if f.Kind == gitop.KindConflict {
 			stt = stDanger
 		}
-		b = append(b, m.row(i == m.fileSel, s(stt, fmt.Sprintf("%-22s", app.FileState(f))), s(stPlain, "  "+name)))
+		mark := "  "
+		if m.marked[f.Path] {
+			mark = "✓ "
+		}
+		b = append(b, m.row(i == m.fileSel, s(stStrong, mark), s(stt, fmt.Sprintf("%-22s", app.FileState(f))), s(stPlain, "  "+name)))
 	}
 	return b
 }

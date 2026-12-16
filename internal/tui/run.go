@@ -36,7 +36,11 @@ type Options struct {
 	Version string
 	// Notes collects what the sessions write to standard error while the
 	// TUI has the terminal; it is shown on the screen instead.
-	Notes   *Notes
+	Notes *Notes
+	// SignIn brings a session's GitHub sign-in code to the screen while
+	// the session waits for it; the command line hands it to the
+	// sessions it starts.
+	SignIn  *SignIn
 	In, Out *os.File
 	Env     []string
 }
@@ -68,6 +72,13 @@ func Run(ctx context.Context, o Options) error {
 		// find it out (D-065).
 		tea.WithColorProfile(colorProfile(o.Profile)),
 	)
+	// What arrives from the sessions while the screen runs is sent to it.
+	if pending := o.SignIn.attach(p.Send); pending != nil {
+		go p.Send(*pending)
+	}
+	o.Notes.notify(func() { p.Send(notesMsg{}) })
+	defer o.Notes.notify(nil)
+	defer o.SignIn.attach(nil)
 	_, err := p.Run()
 	return err
 }
@@ -91,13 +102,34 @@ type Notes struct {
 	partial string
 	lines   []string
 	shown   int
+	dropped int    // lines let go to keep at most maxNotes
+	onLine  func() // tells the screen; called outside the lock
+}
+
+func (n *Notes) notify(f func()) {
+	if n == nil {
+		return
+	}
+	n.mu.Lock()
+	n.onLine = f
+	n.mu.Unlock()
 }
 
 const maxNotes = 200
 
 func (n *Notes) Write(b []byte) (int, error) {
 	n.mu.Lock()
-	defer n.mu.Unlock()
+	before := len(n.lines) + n.dropped
+	n.write(b)
+	added, tell := len(n.lines)+n.dropped > before, n.onLine
+	n.mu.Unlock()
+	if added && tell != nil {
+		tell()
+	}
+	return len(b), nil
+}
+
+func (n *Notes) write(b []byte) {
 	n.partial += string(b)
 	for {
 		i := strings.IndexByte(n.partial, '\n')
@@ -111,7 +143,6 @@ func (n *Notes) Write(b []byte) (int, error) {
 		n.add(n.partial)
 		n.partial = ""
 	}
-	return len(b), nil
 }
 
 func (n *Notes) add(l string) {
@@ -122,6 +153,7 @@ func (n *Notes) add(l string) {
 	n.lines = append(n.lines, textsafe.Line(strings.TrimPrefix(l, "gitbox: "), 0))
 	if over := len(n.lines) - maxNotes; over > 0 {
 		n.lines = n.lines[over:]
+		n.dropped += over
 		n.shown = max(n.shown-over, 0)
 	}
 }

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +26,85 @@ type fakeWorkspace struct {
 	diffs   map[string]*gitop.Diff
 	diffErr error
 	asked   []string
+
+	// The operations: each answers what its field holds and records
+	// what it was asked in did.
+	cpPlan    *app.CheckpointPlan
+	upPlan    *app.SyncPlan
+	moved     *gitop.Moved
+	got       *gitop.Log
+	branches  *gitop.Branches
+	swPlan    *app.SwitchPlan
+	opErr     error // fails the plan or read
+	runErr    error // fails the change
+	did       []string
+	signInMid func() // runs in the middle of a network change
+}
+
+func (f *fakeWorkspace) PlanCheckpoint(_ context.Context, paths []string) (*app.CheckpointPlan, error) {
+	f.did = append(f.did, "plan-save "+strings.Join(paths, ","))
+	return f.cpPlan, f.opErr
+}
+
+func (f *fakeWorkspace) Checkpoint(_ context.Context, _ *app.CheckpointPlan, message string) (*gitop.Saved, error) {
+	f.did = append(f.did, "save "+message)
+	if f.runErr != nil {
+		return nil, f.runErr
+	}
+	return &gitop.Saved{ID: strings.Repeat("ab", 20), Branch: "main"}, nil
+}
+
+func (f *fakeWorkspace) PlanUpload(_ context.Context, fetch bool) (*app.SyncPlan, error) {
+	f.did = append(f.did, fmt.Sprintf("plan-upload fetch=%v", fetch))
+	return f.upPlan, f.opErr
+}
+
+func (f *fakeWorkspace) Upload(context.Context, *app.SyncPlan) (*gitop.Moved, error) {
+	f.did = append(f.did, "upload")
+	if f.signInMid != nil {
+		f.signInMid()
+	}
+	if f.runErr != nil {
+		return nil, f.runErr
+	}
+	return f.moved, nil
+}
+
+func (f *fakeWorkspace) GetLatestNow(context.Context) (*gitop.Moved, *gitop.Log, error) {
+	f.did = append(f.did, "get")
+	if f.signInMid != nil {
+		f.signInMid()
+	}
+	if f.runErr != nil {
+		return nil, nil, f.runErr
+	}
+	return f.moved, f.got, nil
+}
+
+func (f *fakeWorkspace) Branches(context.Context) (*gitop.Branches, error) {
+	f.did = append(f.did, "branches")
+	return f.branches, f.opErr
+}
+
+func (f *fakeWorkspace) PlanSwitch(_ context.Context, b string) (*app.SwitchPlan, error) {
+	f.did = append(f.did, "plan-switch "+b)
+	return f.swPlan, f.opErr
+}
+
+func (f *fakeWorkspace) Switch(_ context.Context, p *app.SwitchPlan) (*gitop.Moved, error) {
+	f.did = append(f.did, "switch "+p.Branch)
+	if f.runErr != nil {
+		return nil, f.runErr
+	}
+	return &gitop.Moved{Branch: p.Branch, New: strings.Repeat("cd", 20)}, nil
+}
+
+func (f *fakeWorkspace) NewBranch(_ context.Context, b, from string) (*gitop.Moved, error) {
+	f.did = append(f.did, "new-branch "+b+" from="+from)
+	if f.runErr != nil {
+		return nil, f.runErr
+	}
+	return &gitop.Moved{Branch: b, New: strings.Repeat("ef", 20)}, nil
 }
 
 func (f *fakeWorkspace) Changes(_ context.Context, staged bool, paths []string) (*gitop.Diff, error) {
@@ -72,6 +152,10 @@ func key(k string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
 	case "ctrl+k":
 		return tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl}
+	case "ctrl+u":
+		return tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}
+	case "ctrl+w":
+		return tea.KeyPressMsg{Code: 'w', Mod: tea.ModCtrl}
 	}
 	r := []rune(k)[0]
 	return tea.KeyPressMsg{Code: r, Text: k}
