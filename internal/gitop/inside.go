@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nishant-dd-24/gitbox/internal/fdguard"
 )
 
 // gitConfig keeps git from running commands the repository configures
@@ -36,20 +38,34 @@ var gitConfig = []string{
 // the request in a transfer repository instead (RunTransfer).
 func Main(args []string) int {
 	remote, transfer := "", false
+	dir := "/workspace"
 	switch {
+	case len(args) == 2 && args[0] == "--native":
+		// Trusted Mode's local steps (D-072): the native repository, as
+		// the user's own Git, never with a remote. Descriptors the
+		// supervisor inherited are not passed on to git.
+		if !filepath.IsAbs(args[1]) || filepath.Clean(args[1]) != args[1] {
+			fmt.Fprintln(os.Stderr, "gitbox __gitop: --native takes a clean absolute path")
+			return 125
+		}
+		if err := fdguard.CloseOnExecAbove(2); err != nil {
+			fmt.Fprintln(os.Stderr, "gitbox __gitop:", err)
+			return 125
+		}
+		dir = args[1]
 	case len(args) == 1 && RemoteOK(args[0]):
 		remote = args[0]
 	case len(args) == 2 && args[0] == "--transfer" && RemoteOK(args[1]):
 		remote, transfer = args[1], true
 	case len(args) != 0:
-		fmt.Fprintln(os.Stderr, "gitbox __gitop: the only arguments are [--transfer] and the broker's URL")
+		fmt.Fprintln(os.Stderr, "gitbox __gitop: the only arguments are [--transfer] and the broker's URL, or --native and a path")
 		return 125
 	}
 	var res *Result
 	if transfer {
-		res = RunTransfer("/workspace", remote, os.Stdin)
+		res = RunTransfer(dir, remote, os.Stdin)
 	} else {
-		res = Run("/workspace", remote, os.Stdin)
+		res = Run(dir, remote, os.Stdin)
 	}
 	w := bufio.NewWriter(os.Stdout)
 	if err := json.NewEncoder(w).Encode(res); err != nil {
