@@ -133,7 +133,26 @@ func Open(stateDir, key string) (*Log, error) {
 	if !keyRe.MatchString(key) || key == "." || key == ".." {
 		return nil, fmt.Errorf("activity: bad workspace name %q", key)
 	}
-	dir := filepath.Join(stateDir, "activity")
+	return open(stateDir, "activity", key)
+}
+
+var trustedKeyRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// TrustedDir holds the histories of repositories on this computer
+// (Trusted Mode, D-075's key), apart from every workspace's.
+const TrustedDir = "activity-trusted"
+
+// OpenTrusted returns the history of a Trusted repository, by the key
+// its recovery store has, creating the private directory it lives in.
+func OpenTrusted(stateDir, key string) (*Log, error) {
+	if !trustedKeyRe.MatchString(key) {
+		return nil, fmt.Errorf("activity: bad repository key %q", key)
+	}
+	return open(stateDir, TrustedDir, key)
+}
+
+func open(stateDir, sub, key string) (*Log, error) {
+	dir := filepath.Join(stateDir, sub)
 	if err := privateDir(stateDir, 0o022); err != nil {
 		return nil, err
 	}

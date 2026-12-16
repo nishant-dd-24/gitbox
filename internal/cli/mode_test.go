@@ -114,16 +114,28 @@ func TestSignInPolicy(t *testing.T) {
 	}
 }
 
-// TestTrustedNotBuiltYet: until the Trusted runner exists, a Trusted
-// command stops; it never falls back to an Isolated session (D-071).
-func TestTrustedNotBuiltYet(t *testing.T) {
-	var out, errb strings.Builder
+// TestTrustedEveryCommandRuns: every command that takes --mode trusted
+// reaches Trusted Mode's own code, never a refusal or an Isolated
+// session (D-071). The path does not exist, so each stops at opening it
+// (or, run as root, at the refusal of root that comes first).
+func TestTrustedEveryCommandRuns(t *testing.T) {
 	cfg := t.TempDir() + "/c.json"
-	if err := os.WriteFile(cfg, []byte(`{"trusted":{"sign_in":"every-operation"}}`), 0o600); err != nil {
+	if err := os.WriteFile(cfg, []byte(`{"workspace_root":"`+t.TempDir()+`/w","ui":{"interface":"tui"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code := Main([]string{"activity", "--config", cfg, "--mode", "trusted", "/srv/app"}, Env{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb})
-	if code != ExitNotBuiltYet || !strings.Contains(errb.String(), "nothing was started") || !strings.Contains(errb.String(), "every-operation") {
-		t.Fatalf("code %d, stderr %q", code, errb.String())
+	missing := t.TempDir() + "/no-such-repo"
+	for _, args := range [][]string{
+		{"--config", cfg, "--mode", "trusted", missing},
+		{"ui", "--config", cfg, "--mode", "trusted", missing},
+		{"git", "--config", cfg, "--mode", "trusted", missing, "status"},
+		{"activity", "--config", cfg, "--mode", "trusted", missing},
+		{"recover", "list", "--config", cfg, "--mode", "trusted", missing},
+	} {
+		var out, errb strings.Builder
+		code := Main(args, Env{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb})
+		if code == ExitOK || strings.Contains(errb.String(), "has no Trusted Mode") || strings.Contains(errb.String(), "not built") ||
+			!(strings.Contains(errb.String(), "no-such-repo") || strings.Contains(errb.String(), "refusing to run as root")) {
+			t.Errorf("%q: %d %q", args, code, errb.String())
+		}
 	}
 }

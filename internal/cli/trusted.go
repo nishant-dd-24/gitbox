@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/activity"
 	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/config"
@@ -36,6 +37,10 @@ type trustedSession struct {
 	native  *trusted.Native
 	policy  string
 	env     Env
+	// history is the repository's activity history; nil when it could
+	// not be opened, which was said.
+	history  *activity.Log
+	stateDir string
 
 	// The network step; nil when the repository is local only. sel is
 	// the backend it runs in, for the interfaces' contract.
@@ -162,6 +167,11 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		return fail(ExitFailure)
 	}
 	s.snap.Journal = s.journal
+	s.stateDir = mgr.StateDir
+	if s.history, err = activity.OpenTrusted(mgr.StateDir, recovery.TrustedKey(r.Dev, r.Ino, r.Path)); err != nil {
+		sayf(env.Stderr, "gitbox: changes will not be added to the activity history: %v\n", err)
+		s.history = nil
+	}
 	if _, err := s.snap.Take(ctx, recovery.ReasonSessionStart); err != nil {
 		sayf(env.Stderr, "gitbox: could not keep a recovery copy of %s first, so nothing was started: %s\n", textsafe.Line(r.Path, 300), textsafe.Line(err.Error(), 500))
 		return fail(ExitFailure)
@@ -274,7 +284,17 @@ func (s *trustedSession) app() *app.App {
 	}
 	// No identity is passed: the user's own Git picks the name and email,
 	// the repository's own setting included.
-	return &app.App{Repo: name, Runner: nativeRunner{s.native}}
+	a := &app.App{Repo: name, Runner: nativeRunner{s.native}}
+	if s.history != nil {
+		a.Activity, a.RecordFailed = s.history, activityFailed(s.env)
+	}
+	return a
+}
+
+// readHistory reads this repository's activity history, for the
+// interfaces.
+func (s *trustedSession) readHistory(limit int) ([]activity.Entry, int, error) {
+	return readTrustedActivity(s.stateDir, recovery.TrustedKey(s.repo.Dev, s.repo.Ino, s.repo.Path), limit)
 }
 
 type nativeRunner struct{ n *trusted.Native }

@@ -80,15 +80,17 @@ func Main(args []string, env Env) int {
 		case CmdRecover:
 			// Only list takes a path (mode.go); it only reads.
 			return runRecover(opts, cfg, env)
+		case CmdActivity:
+			return runActivity(opts, cfg, env)
 		case CmdUI, CmdRun:
 			// There is no shell to open in Trusted Mode: a session is the
 			// interface ui.interface names (D-071).
 			return runUI(context.Background(), opts, cfg, env)
 		}
-		// Parsed and checked (D-071); the rest of Trusted Mode is not built
-		// yet (PLAN 18.10): stop rather than fall back to Isolated Mode.
-		sayf(env.Stderr, "gitbox: Trusted Mode (%s, sign-in %s) is not built in this version yet; nothing was started\n", opts.Command, signInPolicy(opts, cfg))
-		return ExitNotBuiltYet
+		// mode.go lets no other command take --mode trusted; should one
+		// reach here, stop rather than fall back to Isolated Mode (D-071).
+		sayf(env.Stderr, "gitbox: %s has no Trusted Mode; nothing was started\n", opts.Command)
+		return ExitUsage
 	}
 	switch opts.Command {
 	case CmdCheck:

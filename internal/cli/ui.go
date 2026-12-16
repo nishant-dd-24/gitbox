@@ -241,6 +241,7 @@ func runInterface(ctx context.Context, opts *Options, cfg *config.Config, env En
 func runTrustedTUI(ctx context.Context, cfg *config.Config, o tui.Options, ts *trustedSession, notes *tui.Notes) int {
 	o.App = ts.app()
 	o.Trusted = ts.view()
+	o.Activity = ts.readHistory
 	o.SignIn = &tui.SignIn{}
 	o.Ledger = &tui.Ledger{}
 	if p := ts.params(); p != nil {

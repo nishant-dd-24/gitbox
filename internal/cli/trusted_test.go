@@ -232,3 +232,31 @@ func TestTrustedRecover(t *testing.T) {
 		t.Fatalf("still listed after discard:\n%s", out)
 	}
 }
+
+// TestTrustedActivity: what a Trusted session changes goes into the
+// repository's own history, apart from every workspace's, and `activity
+// --mode trusted PATH` shows it; before any change it creates nothing.
+func TestTrustedActivity(t *testing.T) {
+	dir, cfg, state := trustedSetup(t)
+	code, out, errb := runMain(t, "", "activity", "--config", cfg, "--mode", "trusted", dir)
+	if code != ExitOK {
+		t.Fatalf("empty: %d\n%s\n%s", code, out, errb)
+	}
+	if _, err := os.Stat(filepath.Join(state, "activity-trusted")); !os.IsNotExist(err) {
+		t.Fatalf("reading made a history: %v", err)
+	}
+	if code, out, errb := runTrusted(t, "y\n", cfg, dir, "status"); code != ExitOK {
+		t.Fatalf("open: %d\n%s\n%s", code, out, errb)
+	}
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("two\n"), 0o644)
+	if code, out, errb := runTrusted(t, "y\n", cfg, dir, "save", "-m", "Add b", "--", "b.txt"); code != ExitOK {
+		t.Fatalf("save: %d\nout: %s\nerr: %s", code, out, errb)
+	}
+	code, out, errb = runMain(t, "", "activity", "--config", cfg, "--mode", "trusted", dir)
+	if code != ExitOK || !strings.Contains(out, "Saved a checkpoint") || !strings.Contains(out, "Files: b.txt") {
+		t.Fatalf("history: %d\nout: %s\nerr: %s", code, out, errb)
+	}
+	if _, err := os.Stat(filepath.Join(state, "activity")); !os.IsNotExist(err) {
+		t.Errorf("a Trusted change went into the workspaces' histories: %v", err)
+	}
+}
