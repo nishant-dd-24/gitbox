@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -25,12 +27,14 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/cgroup"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/egress"
+	"github.com/nishant-dd-24/gitbox/internal/fdpass"
 	"github.com/nishant-dd-24/gitbox/internal/gitprep"
 	"github.com/nishant-dd-24/gitbox/internal/logx"
 	"github.com/nishant-dd-24/gitbox/internal/profile"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxfs"
+	"github.com/nishant-dd-24/gitbox/internal/sandboxinit"
 	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
@@ -395,11 +399,27 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		}
 	}
 	var gitBroker *broker.Broker
+	var brokerEnd *os.File // the sandbox's end of the courier's broker socket
 	if p.GitOp != nil && p.GitOp.Network && wid.IsDefault() {
 		return -1, errors.New("the default workspace has no repository on GitHub")
 	}
 	if !wid.IsDefault() && (p.GitOp == nil || p.GitOp.Network) {
-		if gitBroker, err = startBroker(wid, tok, p.GitHubURL, rt.Join(gitSocket), p.Config, log, failed("the Git broker")); err != nil {
+		// The courier reaches the broker only through a descriptor it
+		// inherits: no socket path leads to the credential (D-078 b).
+		var l net.Listener
+		if p.Courier != nil {
+			sup, sbx, err := fdpass.Pair()
+			if err != nil {
+				return -1, fmt.Errorf("git broker: %w", err)
+			}
+			brokerEnd = sbx
+			cleanup.add("close broker descriptor", func() error { brokerEnd.Close(); return nil })
+			l = fdpass.Listen(sup)
+		} else if l, err = net.Listen("unix", rt.Join(gitSocket)); err != nil {
+			return -1, fmt.Errorf("git broker: %w", err)
+		}
+		if gitBroker, err = startBroker(wid, tok, p.GitHubURL, l, p.Config, log, failed("the Git broker")); err != nil {
+			l.Close()
 			return -1, fmt.Errorf("git broker: %w", err)
 		}
 		cleanup.add("stop git broker", gitBroker.Close)
@@ -408,8 +428,12 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 				return -1, fmt.Errorf("git broker: %w", err)
 			}
 		}
-		sockets[gitInside] = rt.Join(gitSocket)
-		forward = append(forward, gitPort+"="+gitInside)
+		if brokerEnd != nil {
+			forward = append(forward, gitPort+"=fd:"+strconv.Itoa(sandboxinit.BrokerFD))
+		} else {
+			sockets[gitInside] = rt.Join(gitSocket)
+			forward = append(forward, gitPort+"="+gitInside)
+		}
 		for k, v := range gitEnv {
 			env[k] = v
 		}
@@ -498,6 +522,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		Command: cmd, TmpfsBytes: int64(lim.TmpfsMiB) << 20, NoFile: uint64(lim.OpenFiles),
 		PTY: sio.PTY, Debugging: p.AllowDebugging,
 		Stdin: sio.Stdin, Stdout: sio.Stdout, Stderr: sio.Stderr,
+		Broker: brokerEnd,
 	}
 	log.Infof("system call filter %s", filterHash[:12])
 	if p.AllowDebugging {
@@ -530,7 +555,16 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, fmt.Errorf("recovery snapshots are off, so %s was not run", p.GitOp.Name)
 	}
 	sb, err := p.Backend.Start(ctx, launch)
+	if brokerEnd != nil {
+		// The sandbox holds its own copy now. Closing the supervisor's
+		// makes the broker see the end of the sandbox as the end of the
+		// control socket.
+		brokerEnd.Close()
+	}
 	if err != nil {
+		if errors.Is(err, backend.ErrNoDescriptorPassing) {
+			return -1, fmt.Errorf("%w; on this backend every fetch and upload signs in on its own (D-079)", err)
+		}
 		return -1, err
 	}
 	started.Store(true)

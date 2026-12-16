@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/cli"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
@@ -305,6 +306,7 @@ func TestTrustedTransferRefusals(t *testing.T) {
 // transfer repositories, runs nothing of a hostile native repository,
 // and its session ends, credential wiped, when it is closed.
 func TestTrustedCourier(t *testing.T) {
+	onlyBwrap(t, "the courier needs a backend that passes the broker's descriptor (D-078 b); TestCourierRefusedOnContainers covers the others")
 	ctx := context.Background()
 	p, msgs, _, gh := sessionParamsGH(t, "octo/courier")
 	p.SignIn = gh.flow(t)
@@ -382,6 +384,18 @@ func TestTrustedCourier(t *testing.T) {
 			t.Fatal(err)
 		}
 	}, gitop.Request{Op: gitop.OpPush, Branch: "main"})
+	// No path leads to the broker: the runtime directory holds no
+	// socket, and only the port forwarder holds the control socket.
+	filepath.WalkDir(p.RuntimeBase, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type()&fs.ModeSocket != 0 {
+			t.Errorf("socket in the runtime directory: %s", path)
+		}
+		return nil
+	})
+	holders := controlHolders(t, os.Getpid())
+	if len(holders) != 1 || !strings.Contains(holders[0], "__shim") {
+		t.Fatalf("the broker's control socket is held by %q, want the port forwarder alone", holders)
+	}
 	if r.Moved.New != ours {
 		t.Fatalf("upload: %+v", r.Moved)
 	}
@@ -453,6 +467,7 @@ func TestTrustedCourier(t *testing.T) {
 // and that the crash left the credential in no file (D-080, D-081).
 // The supervisor is this test binary run again as a child.
 func TestTrustedCourierCrash(t *testing.T) {
+	onlyBwrap(t, "the courier needs a backend that passes the broker's descriptor (D-078 b)")
 	if os.Getenv("GITBOX_CRASH_CHILD") != "" {
 		crashChild(t)
 		return
@@ -528,6 +543,59 @@ func TestCrashKillsDetachedProcesses(t *testing.T) {
 	}
 	t.Logf("process namespaces seen: %d", len(ns))
 	sweepCrashed(t, pid)
+}
+
+// controlHolders lists the command lines of the processes below pid
+// that hold an inherited SOCK_SEQPACKET socket, which in a courier
+// session is only the broker's control socket. A process whose
+// descriptors cannot be read is listed with "unreadable".
+func controlHolders(t *testing.T, pid int) []string {
+	t.Helper()
+	var out []string
+	seq := seqpackets(t)
+	for _, k := range descendants(t, pid) {
+		cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", k.pid))
+		name := strings.ReplaceAll(strings.TrimRight(string(cmd), "\x00"), "\x00", " ")
+		dir := fmt.Sprintf("/proc/%d/fd", k.pid)
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			if k.comm == "bwrap" {
+				continue // bwrap's own processes pass the descriptor on
+			}
+			out = append(out, "unreadable: "+name)
+			continue
+		}
+		for _, e := range ents {
+			if fd, err := strconv.Atoi(e.Name()); err != nil || fd < 3 {
+				continue
+			}
+			l, _ := os.Readlink(filepath.Join(dir, e.Name()))
+			ino, ok := strings.CutPrefix(l, "socket:[")
+			if ok && seq[strings.TrimSuffix(ino, "]")] {
+				out = append(out, name)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// seqpackets lists the inodes of SOCK_SEQPACKET unix sockets of this
+// network namespace, where the supervisor made the control socket.
+func seqpackets(t *testing.T) map[string]bool {
+	t.Helper()
+	b, err := os.ReadFile("/proc/self/net/unix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, l := range strings.Split(string(b), "\n")[1:] {
+		// Num RefCount Protocol Flags Type St Inode [Path]
+		if f := strings.Fields(l); len(f) >= 7 && f[4] == "0005" {
+			out[f[6]] = true
+		}
+	}
+	return out
 }
 
 // runningContainer is true once a Gitbox session's container runs and
@@ -781,4 +849,36 @@ func notDumpable(pid int) error {
 func alive(p proc) bool {
 	s, ok := readStat(p.pid)
 	return ok && s.start == p.start && s.state != "Z" && s.state != "X"
+}
+
+// TestCourierRefusedOnContainers checks that a container backend, which
+// cannot pass the broker's descriptor, refuses the courier and says
+// that each fetch and upload signs in on its own there (D-078 b, D-079).
+func TestCourierRefusedOnContainers(t *testing.T) {
+	if !isContainer() {
+		t.Skip("bwrap runs the courier (TestTrustedCourier)")
+	}
+	p, msgs, _, gh := sessionParamsGH(t, "octo/refused")
+	p.SignIn = gh.flow(t)
+	root := t.TempDir()
+	area := filepath.Join(root, "area")
+	objects := filepath.Join(root, "objects")
+	for _, d := range []string{area, objects} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := session.NewCourier(area, objects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	p.Courier = c
+	_, err = session.Run(context.Background(), p)
+	if !errors.Is(err, backend.ErrNoDescriptorPassing) || !strings.Contains(err.Error(), "signs in on its own") {
+		t.Fatalf("got %v\n%s", err, msgs)
+	}
+	if strings.Contains(msgs.String(), fakeToken) {
+		t.Fatal("the credential is in the messages")
+	}
 }
