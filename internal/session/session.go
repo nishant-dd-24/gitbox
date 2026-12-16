@@ -104,7 +104,16 @@ type Params struct {
 	// the sandbox gets the transfer repository as /workspace in place of a
 	// workspace, and the native repository's objects read-only.
 	Transfer *Transfer
+	// Courier makes this Trusted Mode's long-lived network sandbox
+	// (D-078): signed in once, it carries out fetches and uploads in
+	// transfer repositories under Courier.Area until Courier.Close.
+	Courier *Courier
 }
+
+// helperOnly says whether the sandbox runs only Gitbox's own helper, not
+// the user's command: no egress, no install-script notices, no periodic
+// snapshots.
+func (p *Params) helperOnly() bool { return p.GitOp != nil || p.Courier != nil }
 
 // Transfer is a transfer repository (trusted.Transfer) for one network
 // step: Dir is bound read-write as /workspace, Objects read-only at its
@@ -228,13 +237,20 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	if err := setNonDumpable(); err != nil {
 		return -1, err
 	}
-	// Take the workspace before asking the user to sign in, so a second
-	// session for the same repository stops here, not after sign-in.
-	release, err := mgr.Lock(wid)
-	if err != nil {
-		return -1, err
+	if p.Courier != nil && (p.GitOp != nil || p.Upload != nil || p.Transfer != nil || wid.IsDefault()) {
+		return -1, errors.New("a courier runs alone, for a repository")
 	}
-	cleanup.add("release workspace lock", func() error { release(); return nil })
+	// Take the workspace before asking the user to sign in, so a second
+	// session for the same repository stops here, not after sign-in. A
+	// Trusted Mode step works on the user's own repository, which Trusted
+	// Mode locks itself (D-074), not on a workspace.
+	if p.Transfer == nil && p.Courier == nil {
+		release, err := mgr.Lock(wid)
+		if err != nil {
+			return -1, err
+		}
+		cleanup.add("release workspace lock", func() error { release(); return nil })
+	}
 	// The journal is ended last, before the lock is released, so its end
 	// record says whether every other step finished (PLAN 9.10).
 	journal := openJournal(p, mgr.StateDir, id, wid, log)
@@ -271,7 +287,13 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	_ = m.To(Preparing, "")
 	ws := &workspace.Workspace{}
-	if p.Transfer != nil {
+	if p.Courier != nil {
+		if err := p.Courier.check(); err != nil {
+			return -1, err
+		}
+		ws.Path = p.Courier.Area
+		log.Infof("courier for %s, transfer area %s", wid, ws.Path)
+	} else if p.Transfer != nil {
 		if p.GitOp == nil || !p.GitOp.Network || p.Upload != nil || wid.IsDefault() {
 			return -1, errors.New("a transfer repository is only for a network Git operation on a repository")
 		}
@@ -353,7 +375,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	var forward []string
 	env := map[string]string{}
 	var proxy *egress.Proxy
-	if p.GitOp == nil {
+	if !p.helperOnly() {
 		if proxy, err = startEgress(p.Config.Network, rt.Join(egressSocket), p.EgressResolve, log, failed("the egress proxy")); err != nil {
 			return -1, fmt.Errorf("egress proxy: %w", err)
 		}
@@ -400,6 +422,8 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		cmd = []string{shell}
 	}
 	switch {
+	case p.Courier != nil:
+		cmd = []string{insideBin, "__courier", remoteURL(wid)}
 	case p.Transfer != nil:
 		cmd = []string{insideBin, "__gitop", "--transfer", remoteURL(wid)}
 	case p.GitOp != nil && p.GitOp.Network:
@@ -416,11 +440,15 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	// workspace lock are released (cleanup runs last added first).
 	snap := newSnapshotter(p, mgr.StateDir, wid, ws.Path, id, rt.Path, cg, journal, log)
 	var started atomic.Bool
-	if snap != nil && p.GitOp == nil {
+	if snap != nil && !p.helperOnly() {
 		cleanup.addWithin("save recovery snapshot", snapshotStepTimeout, snapshotAtEnd(snap, started.Load, p.Stderr))
 	}
 	stdin, stdout := p.Stdin, p.Stdout
 	var op *gitOpIO
+	if p.Courier != nil {
+		cleanup.add("close courier pipes", p.Courier.sandboxClose)
+		stdin, stdout = p.Courier.inR, p.Courier.outW
+	}
 	if p.GitOp != nil {
 		if op, err = newGitOpIO(p.GitOp); err != nil {
 			return -1, err
@@ -432,7 +460,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	// that needed one, and explain after the session. Added before the
 	// terminal's own step, so it runs after the output has drained.
 	var hints *scriptHints
-	if !p.InstallScripts && p.GitOp == nil && p.Upload == nil {
+	if !p.InstallScripts && !p.helperOnly() && p.Upload == nil {
 		hints = &scriptHints{}
 		cleanup.add("explain skipped install scripts", func() error {
 			if sign := hints.seen(); sign != "" {
@@ -457,6 +485,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	if p.Transfer != nil {
 		extraRO = append(append([]string(nil), extraRO...), p.Transfer.Objects)
 	}
+	if p.Courier != nil {
+		extraRO = append(append([]string(nil), extraRO...), p.Courier.Objects)
+	}
 	launch := backend.Launch{
 		ID: id, RunDir: rt.Path, Workspace: ws.Path, WorkspaceReadOnly: p.Upload != nil || (p.GitOp != nil && !p.GitOp.Write), Etc: etc,
 		ExtraRO: extraRO, Sockets: sockets, Forward: forward,
@@ -470,7 +501,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		log.Infof("debugging allowed: ptrace and process_vm_readv/writev reach the kernel")
 		fmt.Fprintln(p.Stderr, "gitbox: debugging is allowed in this session: debuggers can attach to its processes (--allow-debugging).")
 	}
-	if p.GitOp == nil {
+	if !p.helperOnly() {
 		installScriptsNotice(p, log)
 	}
 	if cg != nil {
@@ -540,7 +571,7 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return -1, err
 	}
 	_ = m.To(Running, "")
-	if snap != nil && p.GitOp == nil {
+	if snap != nil && !p.helperOnly() {
 		// The configuration's recovery.snapshot_interval (D-046, D-060).
 		every := periodicSnapshotEvery
 		if p.Config != nil {
@@ -553,8 +584,13 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	if err := term.attach(sb, func(t *Terminated) { cancel(t) }); err != nil {
 		return -1, err
 	}
-	stopTimeouts := watchTimeouts(time.Duration(lim.TimeoutMinutes)*time.Minute,
-		time.Duration(lim.IdleTimeoutMinutes)*time.Minute, term.activity(), func(t *Terminated) { cancel(t) })
+	// A courier lasts as long as the Trusted session that started it
+	// (D-078) and is idle by design between operations.
+	total, idle := time.Duration(lim.TimeoutMinutes)*time.Minute, time.Duration(lim.IdleTimeoutMinutes)*time.Minute
+	if p.Courier != nil {
+		total, idle = 0, 0
+	}
+	stopTimeouts := watchTimeouts(total, idle, term.activity(), func(t *Terminated) { cancel(t) })
 	code, err = sb.Wait()
 	stopTimeouts()
 	term.detach()

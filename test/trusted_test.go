@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/session"
@@ -192,7 +193,7 @@ func TestTrustedNetworkStep(t *testing.T) {
 
 	// Upload.
 	reset()
-	tr, err := trusted.NewTransfer(t.TempDir(), objects, format)
+	tr, err := trusted.NewTransfer(filepath.Join(t.TempDir(), "transfer"), objects, format)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestTrustedNetworkStep(t *testing.T) {
 	gh.git(other, "push", "-q", "origin", "main")
 	theirs := gh.git(other, "rev-parse", "HEAD")
 	reset()
-	tr, err = trusted.NewTransfer(t.TempDir(), objects, format)
+	tr, err = trusted.NewTransfer(filepath.Join(t.TempDir(), "transfer"), objects, format)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +247,7 @@ func TestTrustedNetworkStep(t *testing.T) {
 	// repository either.
 	hostGitIn(t, nat, "branch", "gitbox/recovery/x")
 	reset()
-	tr2, err := trusted.NewTransfer(t.TempDir(), objects, format)
+	tr2, err := trusted.NewTransfer(filepath.Join(t.TempDir(), "transfer"), objects, format)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,4 +293,148 @@ func TestTrustedTransferRefusals(t *testing.T) {
 	if _, err := session.Run(context.Background(), p); err == nil {
 		t.Fatal("a relative transfer repository")
 	}
+}
+
+// TestTrustedCourier: one sign-in for the whole session (D-078). The
+// courier stays up between operations, uploads and fetches in fresh
+// transfer repositories, runs nothing of a hostile native repository,
+// and its session ends, credential wiped, when it is closed.
+func TestTrustedCourier(t *testing.T) {
+	ctx := context.Background()
+	p, msgs, _, gh := sessionParamsGH(t, "octo/courier")
+	p.SignIn = gh.flow(t)
+	bare := filepath.Join(gh.projects, "octo/courier.git")
+	root := t.TempDir()
+	nat := filepath.Join(root, "native")
+	hostGitIn(t, root, "clone", "-q", bare, nat)
+	os.WriteFile(filepath.Join(nat, "ours.txt"), []byte("ours\n"), 0o644)
+	hostGitIn(t, nat, "add", "ours.txt")
+	hostGitIn(t, nat, "commit", "-q", "-m", "ours")
+	ours := hostGitIn(t, nat, "rev-parse", "HEAD")
+	marks := filepath.Join(root, "marks")
+	makeHostile(t, nat, marks)
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	objects, format, err := trusted.ObjectsOf(ctx, nat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	area := filepath.Join(root, "area")
+	if err := os.Mkdir(area, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c, err := session.NewCourier(area, objects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Courier = c
+	type ended struct {
+		code int
+		err  error
+	}
+	done := make(chan ended, 1)
+	go func() { code, err := session.Run(ctx, p); done <- ended{code, err} }()
+	t.Cleanup(func() { c.Close() })
+
+	n := 0
+	ask := func(prep func(*trusted.Transfer), req gitop.Request) (*gitop.Result, *trusted.Transfer) {
+		t.Helper()
+		n++
+		dir := "t" + string(rune('0'+n))
+		tr, err := trusted.NewTransfer(filepath.Join(area, dir), objects, format)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prep(tr)
+		os.RemoveAll(marks)
+		os.Mkdir(marks, 0o755)
+		before := treeHash(t, objects)
+		req.Version = gitop.Version
+		b, _ := json.Marshal(req)
+		out, err := c.Do(dir, b)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", req.Op, err, msgs)
+		}
+		if treeHash(t, objects) != before {
+			t.Fatalf("%s changed the native objects", req.Op)
+		}
+		if m, _ := filepath.Glob(filepath.Join(tr.Dir, "mark-*")); len(m) != 0 {
+			t.Fatalf("%s ran repository programs in the sandbox: %v", req.Op, m)
+		}
+		if got := listMarks(t, marks); len(got) != 0 {
+			t.Fatalf("%s ran repository programs: %v", req.Op, got)
+		}
+		grepTree(t, tr.Dir, fakeToken)
+		r, err := gitop.ParseResult(&req, out)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", req.Op, err, msgs)
+		}
+		return r, tr
+	}
+
+	r, tr := ask(func(tr *trusted.Transfer) {
+		if err := trusted.Stage(ctx, nat, tr, "main"); err != nil {
+			t.Fatal(err)
+		}
+	}, gitop.Request{Op: gitop.OpPush, Branch: "main"})
+	if r.Moved.New != ours {
+		t.Fatalf("upload: %+v", r.Moved)
+	}
+	if err := trusted.Collect(ctx, nat, tr, false); err != nil {
+		t.Fatal(err)
+	}
+	tr.Remove()
+	if got := gh.git(bare, "rev-parse", "main"); got != ours {
+		t.Fatalf("GitHub main %s, want %s", got, ours)
+	}
+
+	// Idle, then someone else uploads; the same sign-in fetches it.
+	time.Sleep(2 * time.Second)
+	other := t.TempDir()
+	gh.git(other, "clone", "-q", bare, ".")
+	os.WriteFile(filepath.Join(other, "theirs.txt"), []byte("theirs\n"), 0o644)
+	gh.git(other, "add", "theirs.txt")
+	gh.git(other, "commit", "-q", "-m", "theirs")
+	gh.git(other, "push", "-q", "origin", "main")
+	theirs := gh.git(other, "rev-parse", "HEAD")
+	_, tr = ask(func(tr *trusted.Transfer) {
+		if err := trusted.SeedRemotes(ctx, nat, tr); err != nil {
+			t.Fatal(err)
+		}
+	}, gitop.Request{Op: gitop.OpFetch})
+	if err := trusted.Collect(ctx, nat, tr, true); err != nil {
+		t.Fatal(err)
+	}
+	tr.Remove()
+	if got := hostGitIn(t, nat, "rev-parse", "origin/main"); got != theirs {
+		t.Fatalf("native origin/main %s, want %s", got, theirs)
+	}
+	select {
+	case e := <-done:
+		t.Fatalf("the courier's session ended early: %d %v\n%s", e.code, e.err, msgs)
+	default:
+	}
+
+	c.Close()
+	select {
+	case e := <-done:
+		if e.err != nil || e.code != 0 {
+			t.Fatalf("courier session: %d %v\n%s", e.code, e.err, msgs)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the courier's session did not end after Close")
+	}
+	if _, err := c.Do("t9", []byte(`{}`)); err == nil {
+		t.Fatal("a request after Close")
+	}
+	out := msgs.String()
+	if k := strings.Count(out, "signed in to GitHub"); k != 1 {
+		t.Fatalf("signed in %d times, want once\n%s", k, out)
+	}
+	if !strings.Contains(out, "cleanup: wipe GitHub credential: done") {
+		t.Fatalf("credential not wiped\n%s", out)
+	}
+	grepTree(t, marks, fakeToken)
+	grepTree(t, filepath.Join(nat, ".git"), fakeToken)
+	hostGitIn(t, nat, "fsck", "--strict", "--no-progress")
 }

@@ -63,7 +63,7 @@ func newTransfer(t *testing.T, nat string) *Transfer {
 	if format != "sha1" || obj != filepath.Join(nat, ".git", "objects") {
 		t.Fatalf("ObjectsOf: %q %q", obj, format)
 	}
-	tr, err := NewTransfer(t.TempDir(), obj, format)
+	tr, err := NewTransfer(filepath.Join(t.TempDir(), "transfer"), obj, format)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,17 +199,17 @@ func TestTransferRefuses(t *testing.T) {
 		"relative":          {"rel", obj, "sha1"},
 		"no objects":        {parent, filepath.Join(nat, "missing"), "sha1"},
 		"inside objects":    {obj, obj, "sha1"},
-		"objects not a dir": {parent, filepath.Join(nat, "a.txt"), "sha1"},
+		"objects not a dir": {filepath.Join(parent, "transfer"), filepath.Join(nat, "a.txt"), "sha1"},
 	} {
 		if _, err := NewTransfer(args[0], args[1], args[2]); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}
-	tr, err := NewTransfer(parent, obj, "sha1")
+	tr, err := NewTransfer(filepath.Join(parent, "transfer"), obj, "sha1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewTransfer(parent, obj, "sha1"); err == nil {
+	if _, err := NewTransfer(filepath.Join(parent, "transfer"), obj, "sha1"); err == nil {
 		t.Error("a second transfer repository in the same place")
 	}
 	for _, refs := range []map[string]string{
@@ -235,6 +235,9 @@ func TestTransferRefuses(t *testing.T) {
 		t.Fatal("not removed")
 	}
 	if err := (&Transfer{Dir: parent}).Remove(); err == nil {
-		t.Fatal("Remove of a directory not named transfer")
+		t.Fatal("Remove of a directory that is not a transfer repository")
+	}
+	if err := (&Transfer{Dir: nat}).Remove(); err == nil {
+		t.Fatal("Remove of a work tree")
 	}
 }

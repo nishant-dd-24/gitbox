@@ -36,6 +36,8 @@ func main() {
 			os.Exit(recovery.PushMain(os.Args[2:]))
 		case "__gitop":
 			os.Exit(gitop.Main(os.Args[2:]))
+		case "__courier":
+			os.Exit(gitop.CourierMain(os.Args[2:]))
 		case "__probe":
 			args := os.Args[2:]
 			// Probes take the same system call filter as sessions

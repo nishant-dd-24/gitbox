@@ -28,14 +28,15 @@ type Transfer struct {
 // ObjectFormats are the object formats a transfer repository can take.
 var ObjectFormats = map[string]bool{"sha1": true, "sha256": true}
 
-// NewTransfer makes a transfer repository named transfer in parent, for
-// the native repository whose objects directory is objects and whose
-// object format is format (git rev-parse --show-object-format).
-func NewTransfer(parent, objects, format string) (*Transfer, error) {
+// NewTransfer makes a transfer repository at dir, a directory that must
+// not exist yet, for the native repository whose objects directory is
+// objects and whose object format is format (git rev-parse
+// --show-object-format).
+func NewTransfer(dir, objects, format string) (*Transfer, error) {
 	if !ObjectFormats[format] {
 		return nil, fmt.Errorf("transfer repository: unknown object format %q", format)
 	}
-	if !filepath.IsAbs(parent) || !filepath.IsAbs(objects) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || !filepath.IsAbs(objects) {
 		return nil, errors.New("transfer repository: paths must be absolute")
 	}
 	obj, err := filepath.EvalSymlinks(objects)
@@ -48,7 +49,6 @@ func NewTransfer(parent, objects, format string) (*Transfer, error) {
 	if strings.ContainsAny(obj, "\n\r") || filepath.Clean(obj) != obj {
 		return nil, fmt.Errorf("transfer repository: unusable path %q", obj)
 	}
-	dir := filepath.Join(parent, "transfer")
 	if within(obj, dir) || within(dir, obj) {
 		return nil, errors.New("transfer repository: overlaps the native objects")
 	}
@@ -142,8 +142,16 @@ func validRef(name string) bool {
 
 // Remove deletes the transfer repository.
 func (t *Transfer) Remove() error {
-	if t == nil || t.Dir == "" || filepath.Base(t.Dir) != "transfer" {
+	if t == nil || t.Dir == "" {
 		return errors.New("transfer repository: nothing to remove")
+	}
+	// Only a directory Gitbox made: a transfer repository has an
+	// alternates file it wrote, and no work tree.
+	if _, err := os.Lstat(filepath.Join(t.Dir, "objects", "info", "alternates")); err != nil {
+		return fmt.Errorf("transfer repository: %s is not one", t.Dir)
+	}
+	if _, err := os.Lstat(filepath.Join(t.Dir, ".git")); err == nil {
+		return fmt.Errorf("transfer repository: %s is not one", t.Dir)
 	}
 	return os.RemoveAll(t.Dir)
 }

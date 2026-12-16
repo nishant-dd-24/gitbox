@@ -1,8 +1,10 @@
 package trusted
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http/cgi"
 	"net/http/httptest"
 	"os"
@@ -222,5 +224,89 @@ func TestRunTransferRefuses(t *testing.T) {
 	gh := filepath.Join(t.TempDir(), "gh.git")
 	if r := gitop.RunTransfer(tr.Dir, gh, strings.NewReader(`{"version":1,"op":"fetch"}`)); r.Error == nil {
 		t.Error("fetch from a path")
+	}
+}
+
+// The courier (D-078) serves one request per line, in order, each in its
+// own transfer repository, and ends when its input does.
+func TestCourierLoop(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	projects := filepath.Join(root, "projects")
+	gh := filepath.Join(projects, "octo", "c.git")
+	os.MkdirAll(filepath.Dir(gh), 0o755)
+	hostGit(t, root, "init", "-q", "--bare", "-b", "main", gh)
+	hostGit(t, gh, "config", "http.receivepack", "true")
+	remote := serve(t, projects, "c")
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	nat := filepath.Join(root, "native")
+	hostGit(t, root, "clone", "-q", gh, nat)
+	ours := commit(t, nat, "a.txt")
+	obj, format, err := ObjectsOf(ctx, nat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	area := filepath.Join(root, "area")
+	os.Mkdir(area, 0o700)
+	t1, err := NewTransfer(filepath.Join(area, "t1"), obj, format)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Stage(ctx, nat, t1, "main"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewTransfer(filepath.Join(area, "t2"), obj, format)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	done := make(chan int, 1)
+	go func() { done <- gitop.Courier(area, remote, inR, outW); outW.Close() }()
+	rd := bufio.NewReader(outR)
+	ask := func(dir string, req gitop.Request) (*gitop.Result, error) {
+		t.Helper()
+		req.Version = gitop.Version
+		b, _ := json.Marshal(req)
+		line, _ := json.Marshal(gitop.CourierRequest{Dir: dir, Request: b})
+		if _, err := inW.Write(append(line, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		out, err := gitop.ReadLine(rd, gitop.MaxResultBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gitop.ParseResult(&req, out)
+	}
+	if r, err := ask("t1", gitop.Request{Op: gitop.OpPush, Branch: "main"}); err != nil || r.Moved.New != ours {
+		t.Fatalf("push: %+v %v", r, err)
+	}
+	for _, dir := range []string{"../t1", "t1/..", "x", "", "t1\x00"} {
+		if _, err := ask(dir, gitop.Request{Op: gitop.OpFetch}); err == nil {
+			t.Fatalf("dir %q accepted", dir)
+		}
+	}
+	if _, err := ask("t2", gitop.Request{Op: gitop.OpStatus}); err == nil {
+		t.Fatal("status through the courier")
+	}
+	if r, err := ask("t2", gitop.Request{Op: gitop.OpFetch}); err != nil || len(r.Branches.Branches) != 1 || r.Branches.Branches[0].Head != ours {
+		t.Fatalf("fetch: %+v %v", r, err)
+	}
+	inW.Close()
+	if code := <-done; code != 0 {
+		t.Fatalf("courier exit %d", code)
+	}
+	if got := hostGit(t, gh, "rev-parse", "main"); got != ours {
+		t.Fatalf("GitHub main %s", got)
+	}
+
+	// A line that is not a request ends the courier: the supervisor never
+	// sends one.
+	inR2, inW2 := io.Pipe()
+	go func() { inW2.Write([]byte(strings.Repeat("x", gitop.MaxCourierLine+10) + "\n")); inW2.Close() }()
+	if code := gitop.Courier(area, remote, inR2, io.Discard); code != 125 {
+		t.Fatalf("an overlong line: exit %d", code)
 	}
 }
