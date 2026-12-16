@@ -1528,3 +1528,43 @@ func TestKeptRequests(t *testing.T) {
 		}
 	}
 }
+
+// RunNative (D-072): fetch and upload are refused, and get latest only
+// fast-forwards to the remote-tracking branch already fetched; it never
+// reaches the remote itself.
+func TestRunNative(t *testing.T) {
+	dir, remote := repo(t)
+	native := func(req Request) (*Result, error) {
+		t.Helper()
+		req.Version = Version
+		b, _ := json.Marshal(req)
+		out, err := json.Marshal(RunNative(dir, strings.NewReader(string(b))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ParseResult(&req, out)
+	}
+	for _, op := range []string{OpFetch, OpPush} {
+		if _, err := native(Request{Op: op, Branch: map[string]string{OpPush: "main"}[op]}); !isKind(err, ErrBadRequest) {
+			t.Fatalf("%s: %v", op, err)
+		}
+	}
+	other := clone(t, remote)
+	write(t, other, "b.txt", "theirs\n")
+	git(t, other, "add", "b.txt")
+	git(t, other, "commit", "-q", "-m", "theirs")
+	git(t, other, "push", "-q", "origin", "main")
+	theirs := git(t, other, "rev-parse", "HEAD")
+	git(t, dir, "reset", "-q", "--hard", "HEAD~1")
+	head := git(t, dir, "rev-parse", "HEAD")
+	// Not fetched yet: nothing new, and the remote was not reached.
+	r, err := native(Request{Op: OpPull, Branch: "main"})
+	if err != nil || r.Moved.New != head {
+		t.Fatalf("pull before fetch: %+v %v", r, err)
+	}
+	git(t, dir, "fetch", "-q", "origin")
+	r, err = native(Request{Op: OpPull, Branch: "main"})
+	if err != nil || r.Moved.Old != head || r.Moved.New != theirs {
+		t.Fatalf("pull: %+v %v", r, err)
+	}
+}

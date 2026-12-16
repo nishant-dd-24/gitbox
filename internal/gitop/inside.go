@@ -37,7 +37,7 @@ var gitConfig = []string{
 // repository, given only to network operations. `--transfer URL` runs
 // the request in a transfer repository instead (RunTransfer).
 func Main(args []string) int {
-	remote, transfer := "", false
+	remote, transfer, native := "", false, false
 	dir := "/workspace"
 	switch {
 	case len(args) == 2 && args[0] == "--native":
@@ -52,7 +52,7 @@ func Main(args []string) int {
 			fmt.Fprintln(os.Stderr, "gitbox __gitop:", err)
 			return 125
 		}
-		dir = args[1]
+		dir, native = args[1], true
 	case len(args) == 1 && RemoteOK(args[0]):
 		remote = args[0]
 	case len(args) == 2 && args[0] == "--transfer" && RemoteOK(args[1]):
@@ -62,9 +62,12 @@ func Main(args []string) int {
 		return 125
 	}
 	var res *Result
-	if transfer {
+	switch {
+	case transfer:
 		res = RunTransfer(dir, remote, os.Stdin)
-	} else {
+	case native:
+		res = RunNative(dir, os.Stdin)
+	default:
 		res = Run(dir, remote, os.Stdin)
 	}
 	w := bufio.NewWriter(os.Stdout)
@@ -81,11 +84,23 @@ func Main(args []string) int {
 // remote is where network operations fetch from and push to; "" refuses
 // them.
 func Run(dir, remote string, in io.Reader) *Result {
+	return run(dir, remote, false, in)
+}
+
+// RunNative is Run for Trusted Mode's native repository (D-072). Fetch
+// and upload are refused: they happen in a transfer repository. Get
+// latest is only its local half, a fast-forward to the remote-tracking
+// branch that the network step brought back.
+func RunNative(dir string, in io.Reader) *Result {
+	return run(dir, "", true, in)
+}
+
+func run(dir, remote string, native bool, in io.Reader) *Result {
 	req, err := ParseRequest(in)
 	if err != nil {
 		return fail(ErrBadRequest, err.Error())
 	}
-	if Network(req.Op) && remote == "" {
+	if Network(req.Op) && remote == "" && !(native && req.Op == OpPull) {
 		return fail(ErrBadRequest, req.Op+" needs the broker")
 	}
 	g, res := open(dir)
@@ -816,8 +831,11 @@ func pushLine(out []byte, ref string) (rune, string, bool) {
 // with work of its own is refused with ErrDiverged, and local changes git
 // would overwrite with ErrLocalChanges. Nothing is ever merged here.
 func (g *gitRunner) pull(remote, branch string) (*Moved, *Error) {
-	if _, err := g.fetch(remote); err != nil {
-		return nil, err
+	// From RunNative, remote is "": the network step has already fetched.
+	if remote != "" {
+		if _, err := g.fetch(remote); err != nil {
+			return nil, err
+		}
 	}
 	local := "refs/heads/" + branch
 	old, err := g.revID(local)
