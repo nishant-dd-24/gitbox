@@ -114,6 +114,10 @@ supervisor (user's namespaces, non-dumpable, holds the token in the broker)
 
 The courier dies with the session through `--die-with-parent`, the parent-death signal on the backend process and the session cgroup; `--cleanup` and the next start sweep what a dead session left.
 
+### 2c. When Gitbox crashes (D-080, 16 Dec)
+
+The courier is killed with Gitbox. The token is not revoked: it exists only in Gitbox's memory, and Nishant chose not to have a separate guard process hold a copy. A GitHub App token stops working when it expires (8 h); an OAuth App token from the fallback sign-in works until the user removes it in GitHub's settings.
+
 ### 2b. Sign-in for every operation, opt-in (D-079, 16 Dec)
 
 Nishant asked for a stricter choice for people who would rather sign in for every upload and fetch than keep a sign-in for the session. `--sign-in-every-time`, or `"trusted": {"sign_in": "every-operation"}` in the configuration, selects the per-step design of §2: no courier, a fresh sandbox, sign-in and transfer repository per operation, the token revoked as soon as the step ends. The default is `session` (§2a). The interfaces show the policy beside the mode, and Docker always uses every-operation.
