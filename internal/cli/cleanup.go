@@ -75,7 +75,7 @@ func runPanic(env Env) int {
 	}
 	sayf(env.Stdout, "removed the runtime state of %d session(s)\n", len(stale)-countErr(stale))
 	if len(killed) > 0 {
-		sayln(env.Stdout, "Workspaces and recovery snapshots were not touched. The next start of each workspace keeps the interrupted work (see 'gitbox recover list').")
+		sayln(env.Stdout, "Workspaces, Trusted Mode repositories and recovery snapshots were not touched. The next start of each workspace keeps the interrupted work (see 'gitbox recover list').")
 	}
 	if failed > 0 {
 		return ExitFailure
@@ -89,6 +89,9 @@ func sayAdvice(env Env, stale []runtimedir.Stale) {
 	now := time.Now()
 	for _, st := range stale {
 		if a := session.CrashAdvice(st, now); a != "" {
+			sayf(env.Stderr, "gitbox: %s\n", a)
+		}
+		if a := session.TrustedAdvice(st); a != "" {
 			sayf(env.Stderr, "gitbox: %s\n", a)
 		}
 	}

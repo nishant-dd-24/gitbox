@@ -39,6 +39,9 @@ type Meta struct {
 	// Mode is ModeIsolated or ModeTrusted (D-071); empty in a file
 	// written before modes existed, which was Isolated.
 	Mode string `json:"mode,omitempty"`
+	// Repo is a Trusted Mode session's repository, by its path, for the
+	// report after a crash.
+	Repo string `json:"repo,omitempty"`
 	// SignIn is a Trusted session's sign-in policy, "session" or
 	// "every-operation" (D-079).
 	SignIn string `json:"sign_in,omitempty"`

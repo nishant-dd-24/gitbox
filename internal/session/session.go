@@ -668,6 +668,9 @@ func sweepStale(base string, removers map[string]backend.StaleRemover, out io.Wr
 		if a := CrashAdvice(st, time.Now()); a != "" {
 			fmt.Fprintln(out, "gitbox: "+a)
 		}
+		if a := TrustedAdvice(st); a != "" {
+			fmt.Fprintln(out, "gitbox: "+a)
+		}
 	}
 }
 

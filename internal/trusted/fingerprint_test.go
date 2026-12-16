@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
@@ -138,5 +139,21 @@ func TestStateOfReplacedFolder(t *testing.T) {
 	}
 	if _, err := r.Files(&gitop.Status{}); !errors.Is(err, ErrReplaced) {
 		t.Fatalf("Files = %v, want ErrReplaced", err)
+	}
+}
+
+// TestInProgress: Git's markers in plain words, each once, and nothing
+// when Git is between operations.
+func TestInProgress(t *testing.T) {
+	g := t.TempDir()
+	if got, err := InProgress(g); err != nil || len(got) != 0 {
+		t.Fatalf("clean: %v %v", got, err)
+	}
+	os.WriteFile(filepath.Join(g, "MERGE_HEAD"), nil, 0o600)
+	os.Mkdir(filepath.Join(g, "rebase-merge"), 0o700)
+	os.Mkdir(filepath.Join(g, "rebase-apply"), 0o700)
+	got, err := InProgress(g)
+	if err != nil || strings.Join(got, "|") != "a merge|a rebase" {
+		t.Fatalf("got %q %v", got, err)
 	}
 }

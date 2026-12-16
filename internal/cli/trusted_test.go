@@ -6,9 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
+	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/trusted"
 )
 
@@ -21,6 +23,8 @@ func TestMain(m *testing.M) {
 			os.Exit(gitop.Main(os.Args[2:]))
 		case "__snaplist":
 			os.Exit(recovery.ListMain(os.Args[2:]))
+		case "__main":
+			os.Exit(Main(os.Args[2:], Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}))
 		}
 	}
 	os.Exit(m.Run())
@@ -303,5 +307,163 @@ func TestTrustedPlanRefusedAfterOutsideChange(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(a); string(b) != "one\n" {
 		t.Fatalf("not discarded: %q", b)
+	}
+}
+
+// memoryRuntime points the runtime base at a fresh private directory in
+// memory, so that a sweep or --panic in the test sees only the test's own
+// sessions.
+func memoryRuntime(t *testing.T) string {
+	t.Helper()
+	x, err := os.MkdirTemp("/dev/shm", "gitbox-test-")
+	if err != nil {
+		t.Skip("no /dev/shm: ", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(x) })
+	t.Setenv("XDG_RUNTIME_DIR", x)
+	base, _, err := runtimedir.Base()
+	if err != nil || filepath.Dir(base) != x {
+		t.Skipf("the test runtime directory is not usable: %v", err)
+	}
+	return base
+}
+
+// staleTrusted leaves behind what a Trusted session that crashed leaves:
+// its runtime directory, its record and its transfer area.
+func staleTrusted(t *testing.T, base, id, repo string) string {
+	t.Helper()
+	d, err := runtimedir.Create(base, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := runtimedir.NewMeta(id, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SupervisorStart++ // not this process: a supervisor that is gone
+	m.Mode, m.Repo = runtimedir.ModeTrusted, repo
+	if err := d.WriteMeta(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(d.Join("transfer", "objects"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return d.Path
+}
+
+// TestTrustedCrashSweep (PLAN 18.10): what a crashed Trusted session
+// left in memory, its transfer area included, goes at the next Trusted
+// start and at --cleanup; the repository is left as Git left it, and the
+// report names Git's lock file, the unfinished merge and where the
+// snapshots are listed. A session that ends normally leaves nothing.
+func TestTrustedCrashSweep(t *testing.T) {
+	dir, cfg, _ := trustedSetup(t)
+	base := memoryRuntime(t)
+	if code, _, errb := runTrusted(t, "y\n", cfg, dir, "status"); code != ExitOK {
+		t.Fatalf("first open: %d\n%s", code, errb)
+	}
+	if ids, _ := runtimedir.List(base); len(ids) != 0 {
+		t.Fatalf("a session that ended left %v", ids)
+	}
+
+	gone := staleTrusted(t, base, "00000000000000a1", dir)
+	code, _, errb := runTrusted(t, "", cfg, dir, "status")
+	if code != ExitOK {
+		t.Fatalf("status: %d\n%s", code, errb)
+	}
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Fatalf("the crashed session's directory is still there: %v", err)
+	}
+	if !strings.Contains(errb, "Trusted Mode session 00000000000000a1 on "+dir+" ended without finishing") ||
+		!strings.Contains(errb, "gitbox recover list --mode trusted "+dir) || strings.Contains(errb, "lock file") {
+		t.Fatalf("report at the next start:\n%s", errb)
+	}
+
+	gitDir := filepath.Join(dir, ".git")
+	lock, merge := filepath.Join(gitDir, "index.lock"), filepath.Join(gitDir, "MERGE_HEAD")
+	head := trustedGit(t, dir, "rev-parse", "HEAD")
+	os.WriteFile(lock, nil, 0o644)
+	os.WriteFile(merge, []byte(head+"\n"), 0o644)
+	gone = staleTrusted(t, base, "00000000000000a2", dir)
+	var out, eb strings.Builder
+	if code := Main([]string{"--cleanup"}, Env{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &eb}); code != ExitOK {
+		t.Fatalf("--cleanup: %d\n%s\n%s", code, out.String(), eb.String())
+	}
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Fatalf("--cleanup left the crashed session's directory: %v", err)
+	}
+	if r := eb.String(); !strings.Contains(r, "Git's lock file index.lock is still there; Gitbox does not remove it") ||
+		!strings.Contains(r, "Git says a merge is unfinished there") {
+		t.Fatalf("--cleanup report:\n%s\n%s", out.String(), r)
+	}
+	for _, f := range []string{lock, merge} {
+		if _, err := os.Stat(f); err != nil {
+			t.Fatalf("Gitbox touched %s: %v", f, err)
+		}
+	}
+}
+
+// TestTrustedPanic (PLAN 18.10): --panic finds a running Trusted
+// session by its record, kills its supervisor and removes its runtime
+// directory, and leaves the repository and its uncommitted work alone.
+func TestTrustedPanic(t *testing.T) {
+	dir, cfg, _ := trustedSetup(t)
+	base := memoryRuntime(t)
+	if code, _, errb := runTrusted(t, "y\n", cfg, dir, "status"); code != ExitOK {
+		t.Fatalf("first open: %d\n%s", code, errb)
+	}
+	edited := filepath.Join(dir, "a.txt")
+	os.WriteFile(edited, []byte("unsaved\n"), 0o644)
+	// The session waits at the discard question, with its record written.
+	c := exec.Command(os.Args[0], "__main", "git", "--config", cfg, "--mode", "trusted", dir, "discard")
+	in, err := c.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	cerr := &syncBuf{}
+	c.Stdout, c.Stderr = cerr, cerr
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		ids, _ := runtimedir.List(base)
+		if len(ids) == 1 {
+			if m, err := runtimedir.ReadMeta(base, ids[0]); err == nil && m.Repo == dir && m.SupervisorPID == c.Process.Pid {
+				if strings.Contains(cerr.String(), "?") {
+					break
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			c.Process.Kill()
+			t.Fatalf("the session never got to its question:\n%s", cerr.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var out, eb strings.Builder
+	if code := Main([]string{"--panic"}, Env{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &eb}); code != ExitOK {
+		t.Fatalf("--panic: %d\n%s\n%s", code, out.String(), eb.String())
+	}
+	if !strings.Contains(out.String(), "killed session") {
+		t.Fatalf("--panic did not stop the Trusted session:\n%s\n%s", out.String(), eb.String())
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the session ended normally instead of being killed")
+		}
+	case <-time.After(10 * time.Second):
+		c.Process.Kill()
+		t.Fatal("the session is still running after --panic")
+	}
+	if ids, _ := runtimedir.List(base); len(ids) != 0 {
+		t.Fatalf("--panic left %v", ids)
+	}
+	if b, _ := os.ReadFile(edited); string(b) != "unsaved\n" {
+		t.Fatalf("the uncommitted edit is %q", b)
 	}
 }

@@ -274,3 +274,33 @@ func OriginOf(ctx context.Context, r *Repo) (Origin, error) {
 	}
 	return o, nil
 }
+
+// operationNames says in plain words what each of Git's in-progress
+// markers means.
+var operationNames = map[string]string{
+	"MERGE_HEAD":       "a merge",
+	"CHERRY_PICK_HEAD": "a cherry-pick",
+	"REVERT_HEAD":      "a revert",
+	"rebase-merge":     "a rebase",
+	"rebase-apply":     "a rebase",
+	"sequencer":        "a series of cherry-picks or reverts",
+}
+
+// InProgress lists, in plain words and without duplicates, the Git
+// operations that the repository's Git directory says are unfinished.
+// It only looks; it never reads or changes Git's files.
+func InProgress(gitDir string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	for _, n := range gitMarkers {
+		if _, err := os.Lstat(filepath.Join(gitDir, n)); err == nil {
+			if w := operationNames[n]; !seen[w] {
+				seen[w] = true
+				out = append(out, w)
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return out, nil
+}

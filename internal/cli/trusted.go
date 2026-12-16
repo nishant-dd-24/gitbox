@@ -48,6 +48,10 @@ type trustedSession struct {
 	sel   *backend.Selected
 	done  func()
 	area  string
+	// rt is the session's runtime directory: its record lets --panic end
+	// this session and the next start sweep what a crash left, the
+	// transfer area included (D-076).
+	rt *runtimedir.Dir
 }
 
 // trustedConfirm asks before Gitbox uses a repository it has not used,
@@ -156,6 +160,22 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 	if s.journal == nil {
 		sayln(env.Stderr, "gitbox: if this session is interrupted, the next start will not notice it (no session journal).")
 	}
+	// What a crashed session left, Trusted or Isolated, goes before this
+	// one starts, as an Isolated start does (DESIGN §7).
+	if base, _, err := runtimedir.Base(); err == nil {
+		if stale, err := session.SweepStale(base, StaleRemovers()); err == nil {
+			sayAdvice(env, stale)
+		}
+	}
+	if s.rt, err = trustedRuntime(id, r.Path); err != nil {
+		if s.github != "" {
+			// Transfer repositories live only in memory (D-073).
+			sayf(env.Stderr, "gitbox: no private runtime directory in memory for the transfer area: %s\n", textsafe.Line(err.Error(), 300))
+			return fail(ExitFailure)
+		}
+		sayf(env.Stderr, "gitbox: 'gitbox --panic' will not find this session (no runtime directory: %s).\n", textsafe.Line(err.Error(), 300))
+		s.rt = nil
+	}
 	// Recovery copies are not optional here: Gitbox works on the user's
 	// only copy, so without a store nothing that writes runs (D-075).
 	if !cfg.Recovery.Enabled {
@@ -191,7 +211,8 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		return fail(code)
 	}
 	s.done, s.sel = done, sel
-	if s.area, err = os.MkdirTemp(p.RuntimeBase, "gitbox-transfer-"); err != nil {
+	s.area = s.rt.Join("transfer")
+	if err = os.Mkdir(s.area, 0o700); err != nil {
 		sayf(env.Stderr, "gitbox: %v\n", err)
 		return fail(ExitFailure)
 	}
@@ -212,6 +233,29 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 	sayf(env.Stderr, "gitbox: Trusted Mode: %s, as your own Git; uploads and fetches with github.com/%s, signing in %s.\n",
 		textsafe.Line(r.Path, 300), s.github, map[string]string{SignInSession: "once for this session", SignInEveryOperation: "for every upload and fetch"}[s.policy])
 	return s, -1
+}
+
+// trustedRuntime makes the session's runtime directory and records the
+// session in it.
+func trustedRuntime(id, repo string) (*runtimedir.Dir, error) {
+	base, _, err := runtimedir.Base()
+	if err != nil {
+		return nil, err
+	}
+	d, err := runtimedir.Create(base, id)
+	if err != nil {
+		return nil, err
+	}
+	m, err := runtimedir.NewMeta(id, "", "")
+	if err == nil {
+		m.Mode, m.Repo = runtimedir.ModeTrusted, repo
+		err = d.WriteMeta(m)
+	}
+	if err != nil {
+		d.Remove()
+		return nil, err
+	}
+	return d, nil
 }
 
 // view is what the interfaces show of this session.
@@ -257,6 +301,12 @@ func (s *trustedSession) close(ctx context.Context, end bool) int {
 	}
 	if s.area != "" {
 		if err := os.RemoveAll(s.area); err != nil {
+			sayf(s.env.Stderr, "gitbox: %v\n", err)
+			code = ExitGitbox
+		}
+	}
+	if s.rt != nil {
+		if err := s.rt.Remove(); err != nil {
 			sayf(s.env.Stderr, "gitbox: %v\n", err)
 			code = ExitGitbox
 		}
