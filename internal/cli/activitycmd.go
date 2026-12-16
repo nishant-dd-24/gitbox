@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/activity"
+	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
@@ -58,24 +59,9 @@ func showActivity(env Env, repo string, entries []activity.Entry, bad int) {
 	for _, e := range entries {
 		sayln(w, "")
 		sayf(w, "%s  %s\n", e.Time.Local().Format("2006-01-02 15:04"), oneLine(e.Summary))
-		var facts []string
-		if e.Branch != "" {
-			facts = append(facts, "branch "+oneLine(e.Branch))
-		}
-		if e.Where == activity.GitHub {
-			facts = append(facts, "reached GitHub")
-		} else {
-			facts = append(facts, "on this computer only")
-		}
-		switch {
-		case e.Stopped:
-			facts = append(facts, "stopped part-way, still in progress")
-		case e.Reversible == activity.Reversible:
-			facts = append(facts, "can be undone")
-		case e.Reversible == activity.Partly:
-			facts = append(facts, "can be partly undone")
-		default:
-			facts = append(facts, "cannot be fully undone")
+		facts := app.ActivityFacts(e)
+		for i, f := range facts {
+			facts[i] = oneLine(f)
 		}
 		sayln(w, wrap(strings.Join(facts, " · "), "    ", 78))
 		if len(e.Files) > 0 {

@@ -216,3 +216,28 @@ func count(n int, what string) string {
 	}
 	return fmt.Sprintf("%d %ss", n, what)
 }
+
+// ActivityFacts says where an entry of the history happened and how far
+// it can be undone, in words, for every interface to show alike.
+func ActivityFacts(e activity.Entry) []string {
+	var facts []string
+	if e.Branch != "" {
+		facts = append(facts, "branch "+e.Branch)
+	}
+	if e.Where == activity.GitHub {
+		facts = append(facts, "reached GitHub")
+	} else {
+		facts = append(facts, "on this computer only")
+	}
+	switch {
+	case e.Stopped:
+		facts = append(facts, "stopped part-way, still in progress")
+	case e.Reversible == activity.Reversible:
+		facts = append(facts, "can be undone")
+	case e.Reversible == activity.Partly:
+		facts = append(facts, "can be partly undone")
+	default:
+		facts = append(facts, "cannot be fully undone")
+	}
+	return facts
+}
