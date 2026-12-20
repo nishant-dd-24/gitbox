@@ -32,6 +32,12 @@ const (
 	PodmanInit = "/run/podman-init"
 )
 
+// dockerInits are the places where the mount at DockerInit is seen: in
+// most of today's images /sbin is a link, to usr/sbin (Debian, Ubuntu)
+// or usr/bin (Arch, Fedora from 42), and the kernel reports the path
+// behind it.
+var dockerInits = []string{DockerInit, "/usr/sbin/docker-init", "/usr/bin/docker-init"}
+
 // WritableTmpfs are the only writable locations besides /workspace.
 var WritableTmpfs = []string{"/tmp", "/run", sandboxfs.HomeDir}
 

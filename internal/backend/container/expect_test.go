@@ -149,6 +149,42 @@ func TestExpectPodmanInit(t *testing.T) {
 	}
 }
 
+// Docker mounts its init at /sbin/docker-init. Where the image's /sbin is
+// a link, as in the image contrib/container builds, the mount is seen
+// behind it (F-19). It is accepted there read-only, and only for Docker.
+func TestExpectDockerInitBehindALink(t *testing.T) {
+	check := func(kind, point, options string) error {
+		s := testSpec(t, kind)
+		e, err := Expect(s, 1024, nil, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms := containerMounts(t, s)
+		for i := range ms {
+			if ms[i].Point == DockerInit {
+				ms[i].Point, ms[i].Options = point, options
+			}
+		}
+		return verify.CheckMounts(&verify.Report{Mounts: ms}, e.Policy).Err()
+	}
+	for _, p := range []string{"/sbin/docker-init", "/usr/sbin/docker-init", "/usr/bin/docker-init"} {
+		if err := check(Docker, p, "ro,relatime"); err != nil {
+			t.Errorf("%s refused: %v", p, err)
+		}
+		if check(Docker, p, "rw,relatime") == nil {
+			t.Errorf("writable %s accepted", p)
+		}
+		if check(Podman, p, "ro,relatime") == nil {
+			t.Errorf("%s accepted under Podman", p)
+		}
+	}
+	for _, p := range []string{"/usr/sbin", "/usr/sbin/docker-init2", "/usr/local/sbin/docker-init"} {
+		if check(Docker, p, "ro,relatime") == nil {
+			t.Errorf("%s accepted", p)
+		}
+	}
+}
+
 // The engine-added paths seen on the first run against real rootless
 // Podman: accepted read-only, refused writable, and .containerenv only
 // under Podman.

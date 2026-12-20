@@ -62,14 +62,14 @@ func Expect(spec Spec, nofile uint64, env []string, rootAs int) (*Expectation, e
 	for _, k := range env {
 		e.Env[k] = true
 	}
-	init := DockerInit
+	inits := dockerInits
 	// engineRO are read-only paths the engine adds beyond the OCI
 	// defaults: /sys/dev/block is masked by the containers/common
 	// default mask list, and Podman binds /run/.containerenv (read-only
 	// under --read-only) to tell programs they run in a container.
 	engineRO := []string{"/sys/dev/block"}
 	if spec.Kind == Podman {
-		init = PodmanInit
+		inits = []string{PodmanInit}
 		engineRO = append(engineRO, "/run/.containerenv")
 	}
 	p := verify.MountPolicy{
@@ -79,11 +79,11 @@ func Expect(spec Spec, nofile uint64, env []string, rootAs int) (*Expectation, e
 		// "/proc/" and "/sys/" allow the read-only masks and read-only
 		// paths directly below them.
 		ReadOnly: []string{"/", "/etc/", "/proc/", "/sys", "/sys/", "/sys/fs/cgroup",
-			"/sys/devices/virtual/powercap", InsideBinary, EnvFile, init},
+			"/sys/devices/virtual/powercap", InsideBinary, EnvFile},
 		Binds:    map[string]verify.BindExpect{},
 		Required: []string{"/", "/proc", "/dev", InsideBinary, ControlDir},
 	}
-	p.ReadOnly = append(p.ReadOnly, engineRO...)
+	p.ReadOnly = append(append(p.ReadOnly, inits...), engineRO...)
 	for _, f := range maskedFiles {
 		p.Writable[f] = "devtmpfs"
 	}
