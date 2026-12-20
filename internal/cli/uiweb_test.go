@@ -18,8 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/backend"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
+	"github.com/nishant-dd-24/gitbox/internal/session"
 )
 
 // needRuntimeBase skips where the host has no private directory in
@@ -61,6 +63,35 @@ func TestWebFixedPortFailsClosed(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Errorf("printed a way in although nothing listens: %q", out.String())
+	}
+}
+
+// TestWebRestartLeavesNoDirectory: getting the sandbox ready can restart
+// Gitbox in a systemd scope, which replaces the process without any
+// cleanup, so the interface's private directory may not exist by then.
+func TestWebRestartLeavesNoDirectory(t *testing.T) {
+	base := memoryRuntime(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	old := prepareSandbox
+	t.Cleanup(func() { prepareSandbox = old })
+	restarts := 0
+	prepareSandbox = func(context.Context, *Options, *config.Config, Env) (*session.Params, *backend.Selected, func(), int) {
+		restarts++
+		if ids, err := runtimedir.List(base); err != nil || len(ids) != 0 {
+			t.Errorf("runtime directories at the restart: %v %v", ids, err)
+		}
+		cancel() // the interface starts without a sandbox, and stops
+		return nil, nil, nil, ExitFailure
+	}
+	var out, errb bytes.Buffer
+	opts := &Options{Command: CmdUI, Repo: "octo/hello", Web: true, NoOpen: true}
+	code := runUI(ctx, opts, webConfig(t, "tui"), Env{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb})
+	if code != ExitOK || restarts != 1 || !launchLine.MatchString(out.String()) {
+		t.Fatalf("exit %d, %d restarts\n%s\n%s", code, restarts, out.String(), errb.String())
+	}
+	if ids, _ := runtimedir.List(base); len(ids) != 0 {
+		t.Errorf("the interface left %v", ids)
 	}
 }
 

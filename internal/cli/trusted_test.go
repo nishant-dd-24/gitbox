@@ -462,10 +462,10 @@ func TestTrustedRestartIsNoInterruption(t *testing.T) {
 	dir, cfg, state := trustedSetup(t)
 	base := memoryRuntime(t)
 	trustedGit(t, dir, "remote", "add", "origin", "https://github.com/ada/app.git")
-	old := prepareNetworkStep
-	t.Cleanup(func() { prepareNetworkStep = old })
+	old := prepareSandbox
+	t.Cleanup(func() { prepareSandbox = old })
 	restarts := 0
-	prepareNetworkStep = func(_ context.Context, o *Options, _ *config.Config, _ Env) (*session.Params, *backend.Selected, func(), int) {
+	prepareSandbox = func(_ context.Context, o *Options, _ *config.Config, _ Env) (*session.Params, *backend.Selected, func(), int) {
 		restarts++
 		if o.Repo != "ada/app" {
 			t.Errorf("prepared for %q", o.Repo)

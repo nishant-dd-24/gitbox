@@ -39,6 +39,12 @@ func prepareSession(ctx context.Context, opts *Options, cfg *config.Config, env 
 	return p, done, code
 }
 
+// prepareSandbox is prepareSessionSel for callers that keep files of
+// their own while they run. It may restart Gitbox in a systemd scope, in
+// which case it does not return and nothing they made is cleaned up, so
+// they call it before they make anything. It is replaced in tests.
+var prepareSandbox = prepareSessionSel
+
 // prepareSessionSel is prepareSession that also says which backend was
 // chosen and what it enforces here, for the Inspector (PLAN 15.5).
 func prepareSessionSel(ctx context.Context, opts *Options, cfg *config.Config, env Env) (p *session.Params, sel *backend.Selected, done func(), code int) {

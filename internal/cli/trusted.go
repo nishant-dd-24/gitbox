@@ -59,11 +59,6 @@ type trustedSession struct {
 // replaced in tests.
 var trustedConfirm = func(env Env, question string) bool { return confirm(env, question) }
 
-// prepareNetworkStep readies the network step's sandbox. It may restart
-// Gitbox in a systemd scope, in which case it does not return. It is
-// replaced in tests.
-var prepareNetworkStep = prepareSessionSel
-
 // openTrusted opens opts.TrustedPath for a Trusted session. On failure it
 // has said why and returns the exit status.
 func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env) (*trustedSession, int) {
@@ -149,7 +144,7 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		o := *opts
 		o.Repo = s.github
 		var code int
-		if p, s.sel, s.done, code = prepareNetworkStep(ctx, &o, cfg, env); p == nil {
+		if p, s.sel, s.done, code = prepareSandbox(ctx, &o, cfg, env); p == nil {
 			return fail(code)
 		}
 	}

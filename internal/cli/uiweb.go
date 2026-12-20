@@ -148,27 +148,6 @@ func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set
 		sayf(env.Stderr, "gitbox: the web interface needs a private directory in memory for its sign-in file, and none is available: %v\n", err)
 		return ExitFailure
 	}
-	id, err := session.NewID()
-	if err != nil {
-		sayf(env.Stderr, "gitbox: %v\n", err)
-		return ExitFailure
-	}
-	rt, err := runtimedir.Create(base, id)
-	if err != nil {
-		sayf(env.Stderr, "gitbox: the web interface's private directory: %v\n", err)
-		return ExitFailure
-	}
-	defer rt.Remove()
-	// With the supervisor recorded, --cleanup and the next session remove
-	// the directory if this process is killed.
-	meta, err := runtimedir.NewMeta(id, "", webRuntimeBackend)
-	if err == nil {
-		err = rt.WriteMeta(meta)
-	}
-	if err != nil {
-		sayf(env.Stderr, "gitbox: the web interface's private directory: %v\n", err)
-		return ExitFailure
-	}
 	// What the sessions write goes to the page as notes; while Gitbox
 	// prepares, it is kept for the preflight view.
 	notes := &lineSink{}
@@ -203,7 +182,7 @@ func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set
 		}
 		var sel *backend.Selected
 		var done func()
-		p, sel, done, _ = prepareSessionSel(ctx, opts, cfg, senv)
+		p, sel, done, _ = prepareSandbox(ctx, opts, cfg, senv)
 		if p == nil {
 			wo.Blocked = notes.take()
 			if len(wo.Blocked) == 0 {
@@ -239,6 +218,29 @@ func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set
 				wo.Recovery = &uiRecovery{mgr: mgr, key: key, env: senv}
 			}
 		}
+	}
+	// Made only now: preparing the sandbox can restart Gitbox, which
+	// would leave the directory behind.
+	id, err := session.NewID()
+	if err != nil {
+		sayf(env.Stderr, "gitbox: %v\n", err)
+		return ExitFailure
+	}
+	rt, err := runtimedir.Create(base, id)
+	if err != nil {
+		sayf(env.Stderr, "gitbox: the web interface's private directory: %v\n", err)
+		return ExitFailure
+	}
+	defer rt.Remove()
+	// With the supervisor recorded, --cleanup and the next session remove
+	// the directory if this process is killed.
+	meta, err := runtimedir.NewMeta(id, "", webRuntimeBackend)
+	if err == nil {
+		err = rt.WriteMeta(meta)
+	}
+	if err != nil {
+		sayf(env.Stderr, "gitbox: the web interface's private directory: %v\n", err)
+		return ExitFailure
 	}
 	// Operations run on their own context: stopping the interface ends
 	// them, and waits for their sandboxes to be taken apart.
