@@ -137,7 +137,8 @@ func hasDesktop() bool {
 
 // runWeb implements `gitbox ui --web` (PLAN 16.1, D-032, D-049, D-068):
 // a server on 127.0.0.1 that only the person at this terminal can sign
-// in to. It runs until ctx ends or the process is interrupted.
+// in to. It runs until ctx ends (runUI ends it when the terminal is
+// closed) or the process is interrupted.
 //
 // With ts set it serves that Trusted session instead of a workspace.
 func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set webSettings, ts *trustedSession) int {
@@ -290,6 +291,7 @@ func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set
 	sayf(env.Stdout, "Gitbox for %s is at http://127.0.0.1:%d/ on this computer only.\n", name, srv.Port())
 	sayf(env.Stdout, "To sign in, open this file in a browser on this computer:\n  %s\n", srv.LaunchPath())
 	sayf(env.Stdout, "or open the address above and type the code %s. Either works once, for %d minutes.\n", code, int(web.TokenTTL/time.Minute))
+	sayln(env.Stdout, "A browser installed as a snap or Flatpak (Ubuntu's Firefox is one) may not be allowed to open the file; use the address and the code then.")
 	sayln(env.Stdout, "Press Ctrl-C here to stop the web interface.")
 	mu.Unlock()
 	// The browser opens beside the loop below, so a slow one never keeps

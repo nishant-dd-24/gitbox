@@ -78,7 +78,7 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
 | Memory, process and CPU limits (cgroup v2) | Memory and process limits verified in CI by exceeding them, on Bubblewrap under a delegated cgroup and on rootless Podman; the CPU limit is checked as set, not measured. The strict profile refuses to start without them |
 | Remote token revocation | At the end of each signed-in session Gitbox asks GitHub to revoke the credential (`POST /credentials/revoke`, which needs no client secret; GitHub emails you each time) and calls it confirmed only when GitHub then refuses it. Verified against a test GitHub server; **Unverified** against real GitHub. If GitHub does not confirm, Gitbox says so and when the credential stops working |
 | Podman backend (rootless) | Verified in CI: the whole session conformance suite passes, including a killed supervisor (its container is removed at the next start) |
-| Docker backend (rootless) | Implemented; **Unverified**: no rootless Docker on the test hosts |
+| Docker backend (rootless) | The whole session conformance suite passes on rootless Docker in a virtual machine (Ubuntu 24.04); it is not run in CI |
 | System call filter (seccomp, amd64 and arm64) | Verified on amd64 for both backends: every refused call is tried each session and the filter's hash is checked. arm64 tables are checked at build time only |
 | Push policy in the broker | Verified against a test server: deletions, tag changes and other namespaces refused. **Not enforced**: force pushes of a branch |
 | Recovery snapshots and `gitbox recover` | Verified: snapshots at session end and every 5 minutes, kept through a closed terminal, a crashed sandbox, a killed supervisor and a refused push; restore writes a verified copy into a new directory. **Unverified**: power loss |
@@ -224,6 +224,9 @@ never accepted here):
 }
 ```
 
+The folders in `toolchain.extra_ro_paths` must be real folders, not
+symbolic links.
+
 `gitbox ui OWNER/REPO` opens the terminal interface: the changed files
 and their diffs, checkpoints, upload and get latest, branches, recovery
 snapshots, activity and what the sandbox enforces. `gitbox ui OWNER/REPO
@@ -291,7 +294,7 @@ owner.
 | Phase | Scope | State |
 |-------|-------|-------|
 | 0–5 | Threat model, CLI, Bubblewrap sandbox, lifecycle, network and limits, GitHub sign-in and broker (v0.1) | Done |
-| 6 | Rootless Docker and Podman backends, same conformance suite | Done (Docker unverified) |
+| 6 | Rootless Docker and Podman backends, same conformance suite | Done (Docker not in CI) |
 | 7 | Hardening: seccomp, push policy, repository-limited sign-in, AppArmor, git version floor, limits, parser review | Done |
 | 8 | Fallbacks that never weaken a control | Done |
 | 9 | Failure handling: bounded cleanup, crash detection, recovery snapshots, `gitbox recover` | Done (power loss unverified) |

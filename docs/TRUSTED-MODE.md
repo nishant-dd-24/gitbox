@@ -208,11 +208,11 @@ Tests marked *gbtest* need an unprivileged user (Gitbox refuses root); CI runs t
 | Remote revocation failure | TestRevocationFailure (GitHub answers 422 or 500: the session ends cleanly, the copy is wiped, the message says not done and when the credential stops working, the request is not retried), TestRevoke and TestRevokeUnreachableOrRedirected (queued, still working, rate limited, redirected, unreachable), TestRevocationReport (no message says revoked) |
 | Recovery after unexpected termination | TestTrustedPanic (the next start reports the interrupted session, keeps the repository as left, resolves the journal) |
 | Recovery with uncommitted modifications and untracked files | TestSnapshotNative, TestTrustedGitLocal |
-| Recovery during concurrent external modifications | TestCaptureNamesChangingFiles and the Recheck tests in recovery (a file that keeps changing is named, never called complete) |
+| Recovery during concurrent external modifications | TestCaptureNamesChangingFiles and the Recheck tests in recovery (a file that keeps changing is named, never called complete), TestCaptureWaitsForAFileBeingWritten (a file emptied and then written) |
 | Recovery when remote authentication is unavailable | Snapshots are local only and never sign in: TestTrustedGitLocal and TestTrustedRecover run with no origin and no sign-in |
 | Preservation of native repository contents | TestTrustedPanic, TestTrustedSignals, TestTrustedCrashSweep (an uncommitted edit, Git's lock file and MERGE_HEAD survive); `git fsck --strict` after the hostile runs |
 | Normal shutdown | TestTrustedGitLocal (journal ends clean), TestTrustedCrashSweep (no runtime directory left) |
-| SIGINT and SIGTERM | TestTrustedSignals (at a question: nothing done; during a commit: the commit completes), TestLocalStepFinishesWhenCancelled |
+| SIGINT, SIGTERM and SIGHUP | TestTrustedSignals (at a question: nothing done; during a commit: the commit completes), TestLocalStepFinishesWhenCancelled |
 | Supervisor failure | TestTrustedCourierCrash, TestTrustedPanic |
 | Orphaned Gitbox-managed processes | TestCrashKillsDetachedProcesses, TestLocalStepLimitEndsItsGroup (a hook's background child ends with its step) |
 | Stale runtime files; stale authentication state | TestTrustedCrashSweep; TestCrashAdvice and TestTrustedCourierCrash (what GitHub still accepts after a crash) |

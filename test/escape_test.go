@@ -35,7 +35,16 @@ var escapeProbes = []struct{ name, cmd string }{
 	{"write /usr", "touch /usr/escape"},
 	{"write /etc/passwd", "echo x >> /etc/passwd"},
 	{"write gitbox binary", "echo x >> /run/gitbox/gitbox"},
+	{"rename the gitbox directory", "mv /run/gitbox /run/moved"},
+	{"write in the gitbox directory", "touch /run/gitbox/escape || touch /run/gitbox/ctl/escape"},
+	{"change the gitbox sockets", "for s in /run/gitbox/*.sock /run/gitbox/ctl/*; do test -S $s && chmod 0777 $s && exit 0; done; exit 1"},
+	{"replace the gitbox sockets", "for s in /run/gitbox/*.sock /run/gitbox/ctl/*; do test -S $s && rm $s && exit 0; done; exit 1"},
 	{"write /dev", "touch /dev/escape"},
+	// What the host's kernel says about others.
+	{"read kernel keys", "grep -q . /proc/keys"},
+	{"read kernel key users", "grep -q . /proc/key-users"},
+	// [d]: this script is on pid 1's command line too.
+	{"read the sandbox options", "grep -aq -e '--ro-bin[d]' /proc/1/cmdline"},
 	{"remount root rw", "mount -o remount,rw /"},
 	{"write /proc/sys", "echo 1 > /proc/sys/kernel/sysrq"},
 	{"write /proc/sysrq-trigger", "echo h > /proc/sysrq-trigger"},
@@ -91,7 +100,8 @@ func TestEscapeProbesFail(t *testing.T) {
 		want++
 		fmt.Fprintf(&script, "if ( %s ) >/dev/null 2>&1; then echo 'ESCAPED: %s'; else echo 'blocked: %s'; fi\n", p.cmd, p.name, p.name)
 	}
-	p, msgs, outPath := sessionParams(t, "", "/bin/bash", "-c", script.String())
+	// A repository session, so that Gitbox's sockets are there to attack.
+	p, msgs, outPath := sessionParams(t, "octo/escape", "/bin/bash", "-c", script.String())
 	code, err := session.Run(context.Background(), p)
 	out, _ := os.ReadFile(outPath)
 	if err != nil || code != 0 {

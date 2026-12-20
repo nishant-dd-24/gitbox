@@ -10,7 +10,7 @@ import (
 // stepCommand makes the process of a local step that may write: the
 // user's git, or Gitbox's Git helper running it. It runs in its own
 // process group and is not stopped when ctx is cancelled (a quit, or
-// SIGINT or SIGTERM to Gitbox), so that Git never stops part way through
+// SIGINT, SIGTERM or SIGHUP to Gitbox), so that Git never stops part way through
 // a change to the user's only copy and leaves its lock files behind
 // (PLAN 18.10). Only the step's own time limit ends it, and then the
 // whole group, so no process of the step outlives it (D-076). The

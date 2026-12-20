@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
 	"time"
@@ -92,7 +93,15 @@ func parseUI(args []string) (*Options, error) {
 // PATH`, and `gitbox --mode trusted PATH`, which has no shell to open)
 // the repository is opened first, at the terminal, where its question is
 // asked, and closed when the interface ends.
+//
+// A closed terminal (SIGHUP) ends the interface as quitting does, and
+// cannot cut the cleanup short, also when the shell sends it again.
 func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) (code int) {
+	if sigs := hangup(); len(sigs) > 0 {
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(ctx, sigs...)
+		defer stop() // last, after the session's own cleanup
+	}
 	if opts.ModeName() == ModeTrusted {
 		if !opts.Web && cfg.UI.Interface == "cli" {
 			sayf(env.Stdout, "ui.interface is cli: the commands are the interface. 'gitbox git --mode trusted %s status' shows where the repository stands; set ui.interface to tui or auto to use the terminal interface.\n", textsafe.ShellQuote(opts.TrustedPath))

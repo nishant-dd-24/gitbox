@@ -79,9 +79,9 @@ func Expect(spec Spec, nofile uint64, env []string, rootAs int) (*Expectation, e
 		// "/proc/" and "/sys/" allow the read-only masks and read-only
 		// paths directly below them.
 		ReadOnly: []string{"/", "/etc/", "/proc/", "/sys", "/sys/", "/sys/fs/cgroup",
-			"/sys/devices/virtual/powercap", InsideBinary, EnvFile},
+			"/sys/devices/virtual/powercap", runDir, InsideBinary, EnvFile},
 		Binds:    map[string]verify.BindExpect{},
-		Required: []string{"/", "/proc", "/dev", InsideBinary, ControlDir},
+		Required: []string{"/", "/proc", "/dev", runDir, InsideBinary, ControlDir},
 	}
 	p.ReadOnly = append(append(p.ReadOnly, inits...), engineRO...)
 	for _, f := range maskedFiles {
@@ -112,7 +112,7 @@ func Expect(spec Spec, nofile uint64, env []string, rootAs int) (*Expectation, e
 		return nil, err
 	}
 	if spec.Control != "" {
-		if err := bind(ControlDir, spec.Control, true); err != nil {
+		if err := bind(ControlDir, spec.Control, false); err != nil {
 			return nil, err
 		}
 	}
@@ -140,9 +140,10 @@ func Expect(spec Spec, nofile uint64, env []string, rootAs int) (*Expectation, e
 		}
 	}
 	for in, host := range spec.Sockets {
-		if err := bind(in, host, true); err != nil {
+		if err := bind(in, host, false); err != nil {
 			return nil, err
 		}
+		p.Required = append(p.Required, in)
 	}
 	e.Policy = p
 	return e, nil

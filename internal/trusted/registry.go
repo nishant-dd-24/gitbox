@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
 // The registry of native repositories opened in Trusted Mode (D-074):
@@ -116,9 +118,22 @@ func (g Registry) Entries() ([]Entry, error) {
 	return rf.Repos, nil
 }
 
-func (g Registry) withLock(how int, fn func() error) error {
-	if err := ensurePrivateDir(g.StateDir); err != nil {
+// checkStateDir creates the state directory if needed, and makes sure
+// that only the user can write in it or put another in its place.
+func (g Registry) checkStateDir() error {
+	err := ensurePrivateDir(g.StateDir)
+	if err == nil {
+		err = workspace.CheckAncestors(g.StateDir)
+	}
+	if err != nil {
 		return fmt.Errorf("state directory: %w", err)
+	}
+	return nil
+}
+
+func (g Registry) withLock(how int, fn func() error) error {
+	if err := g.checkStateDir(); err != nil {
+		return err
 	}
 	f, err := os.OpenFile(filepath.Join(g.StateDir, ".trusted.lock"), os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -210,8 +225,8 @@ func (g Registry) LockEntry(e Entry) (*Lock, error) { return g.lock(e.Dev, e.Ino
 
 func (g Registry) lock(dev, ino uint64, path string) (*Lock, error) {
 	dir := filepath.Join(g.StateDir, "trusted-locks")
-	if err := ensurePrivateDir(g.StateDir); err != nil {
-		return nil, fmt.Errorf("state directory: %w", err)
+	if err := g.checkStateDir(); err != nil {
+		return nil, err
 	}
 	if err := ensurePrivateDir(dir); err != nil {
 		return nil, fmt.Errorf("lock directory: %w", err)

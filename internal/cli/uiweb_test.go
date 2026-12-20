@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -92,6 +93,56 @@ func TestWebRestartLeavesNoDirectory(t *testing.T) {
 	}
 	if ids, _ := runtimedir.List(base); len(ids) != 0 {
 		t.Errorf("the interface left %v", ids)
+	}
+}
+
+// TestWebHangUp: a closed terminal (F-12) ended the interface without any
+// cleanup and left its private directory. Started with nohup, it stays.
+func TestWebHangUp(t *testing.T) {
+	base := memoryRuntime(t)
+	cfg := filepath.Join(t.TempDir(), "c.json")
+	root := filepath.Join(t.TempDir(), "gitbox", "workspaces")
+	if err := os.WriteFile(cfg, []byte(`{"profile":"standard","workspace_root":"`+root+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(scopeEnv, "1") // a restart in a scope would lose "__main"
+	for _, ignored := range []bool{false, true} {
+		cmd := `exec "$0" __main ui default --web --no-open --config "$1"`
+		if ignored {
+			cmd = `trap "" HUP; ` + cmd
+		}
+		out := &syncBuf{}
+		c := exec.Command("/bin/sh", "-c", cmd, os.Args[0], cfg)
+		c.Stdout, c.Stderr = out, out
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Process.Kill() })
+		done := make(chan error, 1)
+		go func() { done <- c.Wait() }()
+		waitFor(t, "the interface", out, func() bool { return strings.Contains(out.String(), "Ctrl-C") })
+		// Twice, as the kernel and the shell each send one.
+		c.Process.Signal(syscall.SIGHUP)
+		c.Process.Signal(syscall.SIGHUP)
+		if ignored {
+			select {
+			case err := <-done:
+				t.Fatalf("a hang-up that was to be ignored ended it: %v\n%s", err, out.String())
+			case <-time.After(300 * time.Millisecond):
+			}
+			c.Process.Signal(os.Interrupt)
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("ended with %v\n%s", err, out.String())
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatalf("still running:\n%s", out.String())
+		}
+		if ids, err := runtimedir.List(base); err != nil || len(ids) != 0 {
+			t.Errorf("the interface left %v %v", ids, err)
+		}
 	}
 }
 

@@ -296,6 +296,36 @@ func TestShortCode(t *testing.T) {
 	}
 }
 
+// A page of another site, or one in a sandboxed frame, cannot use up the
+// tries of the code, nor sign in with it.
+func TestOtherPagesCannotUseUpTheCode(t *testing.T) {
+	r := newRig(t)
+	code := r.codes[0]
+	for name, hdr := range map[string]map[string]string{
+		"null origin":    {"Origin": "null"},
+		"null, same":     {"Origin": "null", "Sec-Fetch-Site": "same-origin"},
+		"other site":     {"Origin": "null", "Sec-Fetch-Site": "cross-site"},
+		"same site":      {"Sec-Fetch-Site": "same-site"},
+		"another origin": {"Origin": "https://evil.example"},
+	} {
+		for i := 0; i <= codeTries; i++ {
+			if resp, _ := r.do("POST", "/auth", hdr, "code=AAAA-AAAA"); resp.StatusCode != http.StatusForbidden {
+				t.Errorf("%s: wrong code %d", name, resp.StatusCode)
+			}
+		}
+		if resp, _ := r.do("POST", "/auth", hdr, "code="+code); resp.StatusCode != http.StatusForbidden || len(resp.Cookies()) != 0 {
+			t.Errorf("%s: the right code %d", name, resp.StatusCode)
+		}
+	}
+	// The sign-in page lets the browser name it as the origin.
+	if resp, _ := r.do("GET", "/login", nil, ""); resp.Header.Get("Referrer-Policy") != "same-origin" {
+		t.Errorf("sign-in page: Referrer-Policy %q", resp.Header.Get("Referrer-Policy"))
+	}
+	if resp, _ := r.do("POST", "/auth", map[string]string{"Origin": r.base, "Sec-Fetch-Site": "same-origin"}, "code="+code); resp.StatusCode != 200 || len(resp.Cookies()) != 1 {
+		t.Errorf("the user's own try: %d", resp.StatusCode)
+	}
+}
+
 func TestChangesNeedOriginAndCSRF(t *testing.T) {
 	r := newRig(t)
 	r.signIn()

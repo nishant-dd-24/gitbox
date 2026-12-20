@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/auth"
@@ -75,6 +76,9 @@ func signIn(ctx context.Context, cfg *config.Config, given *auth.Flow, shown fun
 	if err != nil {
 		return nil, nil, fmt.Errorf("GitHub sign-in: %w", err)
 	}
+	if w := widerScopes(flow.Scopes); w != "" {
+		fmt.Fprintln(out, "gitbox: "+w)
+	}
 	fmt.Fprint(out, code.Describe())
 	if shown != nil {
 		shown(code)
@@ -89,6 +93,23 @@ func signIn(ctx context.Context, cfg *config.Config, given *auth.Flow, shown fun
 	}
 	fmt.Fprintln(out, "gitbox: signed in to GitHub. "+textsafe.Line(describeCredential(ctx, &flow, tok, id, unbound, log), textsafe.MaxText))
 	return tok, &flow, nil
+}
+
+// widerScopes says what the sign-in asks for when the configuration asks
+// for anything but what Gitbox needs, which is repo. A GitHub App has its
+// own permissions and GitHub ignores scopes for it.
+func widerScopes(scopes []string) string {
+	var extra []string
+	for _, s := range scopes {
+		if s != "repo" && s != "public_repo" {
+			extra = append(extra, s)
+		}
+	}
+	if len(extra) == 0 {
+		return ""
+	}
+	return textsafe.Line("auth.scopes in your configuration asks GitHub for more than Gitbox needs: "+strings.Join(extra, ", ")+
+		". With an OAuth app, signing in grants all of it; Gitbox itself needs only repo.", textsafe.MaxText)
 }
 
 // describeCredential says what the credential reaches and until when,

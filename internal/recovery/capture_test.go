@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, p, data string, mode os.FileMode) {
@@ -220,6 +222,74 @@ func TestCaptureRecheckReplaced(t *testing.T) {
 	defer func() { afterCopy = nil }()
 	if _, err := Capture(s, ws, []string{"a.txt"}, CaptureOptions{Recheck: true}); err != nil || n != 2 {
 		t.Fatalf("copies %d %v", n, err)
+	}
+}
+
+// F-18: a program that saves by emptying the file and then writing it
+// leaves an empty file for a moment, and a copy made then sees nothing
+// change. The copy made after the file settled is the one kept; a file
+// that never settles is listed.
+func TestCaptureWaitsForAFileBeingWritten(t *testing.T) {
+	s := newStore(t)
+	ws := t.TempDir()
+	write(t, filepath.Join(ws, "saved.txt"), "", 0o644)
+	write(t, filepath.Join(ws, "never.txt"), "0", 0o644)
+	write(t, filepath.Join(ws, "gone.txt"), "last words", 0o644)
+	old := filepath.Join(ws, "old.txt")
+	write(t, old, "old", 0o644)
+	copies := map[string]int{}
+	var wg sync.WaitGroup
+	afterCopy = func(p string) {
+		copies[p]++
+		if p == "old.txt" {
+			return
+		}
+		n := copies[p]
+		wg.Add(1)
+		go func() { // the writer goes on after the copy was made
+			defer wg.Done()
+			time.Sleep(60 * time.Millisecond)
+			switch {
+			case p == "saved.txt" && n == 1:
+				os.WriteFile(filepath.Join(ws, p), []byte("the whole document"), 0o644)
+			case p == "never.txt":
+				os.WriteFile(filepath.Join(ws, p), []byte(strings.Repeat("x", n+1)), 0o644)
+			case p == "gone.txt":
+				os.Remove(filepath.Join(ws, p))
+			}
+		}()
+	}
+	defer func() { afterCopy = nil }()
+	start := time.Now()
+	m, err := Capture(s, ws, []string{"saved.txt", "never.txt", "gone.txt", "old.txt"}, CaptureOptions{Recheck: true})
+	wg.Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 10*copyAttempts*settleTime {
+		t.Errorf("took %v", d)
+	}
+	got := map[string]string{}
+	for _, e := range m.Files {
+		r, err := s.OpenBlob(e.Blob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(r)
+		r.Close()
+		if int64(len(b)) != e.Size {
+			t.Errorf("%s: size %d recorded, %d kept", e.Path, e.Size, len(b))
+		}
+		got[e.Path] = string(b)
+	}
+	if got["saved.txt"] != "the whole document" || got["gone.txt"] != "last words" || got["old.txt"] != "old" {
+		t.Errorf("kept %q", got)
+	}
+	if len(m.Changing) != 1 || m.Changing[0] != "never.txt" {
+		t.Errorf("changing %q", m.Changing)
+	}
+	if copies["saved.txt"] != 2 || copies["never.txt"] != copyAttempts || copies["gone.txt"] != 1 || copies["old.txt"] != 1 {
+		t.Errorf("copies %v", copies)
 	}
 }
 

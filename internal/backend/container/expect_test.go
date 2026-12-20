@@ -68,9 +68,10 @@ func containerMounts(t *testing.T, s Spec) []verify.Mount {
 		{Point: "/proc/keys", FSType: "devtmpfs", Options: "rw,nosuid"},
 		{Point: "/dev/null", FSType: "devtmpfs", Options: "rw,nosuid"},
 		{Point: DockerInit, FSType: "ext4", Options: "ro,relatime"},
+		{Point: runDir, FSType: "tmpfs", Options: "ro,nosuid,nodev"},
 		{Point: InsideBinary, Root: s.Self, Dev: dev(s.Self), FSType: "ext4", Options: "ro"},
 		{Point: EnvFile, Root: s.EnvFile, Dev: dev(s.EnvFile), FSType: "ext4", Options: "ro"},
-		{Point: ControlDir, Root: s.Control, Dev: dev(s.Control), FSType: "ext4", Options: "rw"},
+		{Point: ControlDir, Root: s.Control, Dev: dev(s.Control), FSType: "ext4", Options: "ro"},
 		{Point: WorkspaceDir, Root: s.Workspace, Dev: dev(s.Workspace), FSType: "ext4", Options: "rw"},
 		{Point: "/etc/passwd", Root: s.Etc[0].Source, Dev: dev(s.Etc[0].Source), FSType: "ext4", Options: "ro"},
 	}
@@ -119,6 +120,18 @@ func TestExpectRefusesUnexpectedMounts(t *testing.T) {
 	}
 	if verify.CheckMounts(&verify.Report{Mounts: ms}, e.Policy).Err() == nil {
 		t.Error("foreign workspace accepted")
+	}
+	// What holds Gitbox's own files must be read-only (F-06).
+	for _, p := range []string{runDir, ControlDir} {
+		ms := containerMounts(t, s)
+		for i := range ms {
+			if ms[i].Point == p {
+				ms[i].Options = "rw"
+			}
+		}
+		if verify.CheckMounts(&verify.Report{Mounts: ms}, e.Policy).Err() == nil {
+			t.Errorf("writable %s accepted", p)
+		}
 	}
 	// The control directory must be present.
 	var noCtl []verify.Mount

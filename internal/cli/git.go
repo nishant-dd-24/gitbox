@@ -59,7 +59,7 @@ func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int
 // operation in its own Trusted session.
 func runTrustedGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int {
 	sig := make(chan os.Signal, 2)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(sig, append(hangup(), os.Interrupt, syscall.SIGTERM)...)
 	defer signal.Stop(sig)
 	s, code := openTrusted(ctx, opts, cfg, env)
 	if s == nil {
@@ -73,8 +73,17 @@ func runTrustedGit(ctx context.Context, opts *Options, cfg *config.Config, env E
 	return code
 }
 
+// hangup is SIGHUP, which a closed terminal sends, unless Gitbox was
+// started with it ignored (nohup), which then stays so.
+func hangup() []os.Signal {
+	if signal.Ignored(syscall.SIGHUP) {
+		return nil
+	}
+	return []os.Signal{syscall.SIGHUP}
+}
+
 // untilSignal runs one operation of a Trusted session (PLAN 18.10). On
-// SIGINT or SIGTERM nothing new starts: a question being asked is
+// SIGINT, SIGTERM or SIGHUP nothing new starts: a question being asked is
 // treated as unanswered, and a Git step under way is left to finish,
 // since stopping Git part way leaves its lock files and half-done work
 // in the user's only copy. The session then ends normally, and the exit
@@ -122,8 +131,11 @@ func untilSignal(sig <-chan os.Signal, env Env, op func(Env) int) int {
 }
 
 func sigName(s os.Signal) string {
-	if s == syscall.SIGTERM {
+	switch s {
+	case syscall.SIGTERM:
 		return "SIGTERM"
+	case syscall.SIGHUP:
+		return "SIGHUP"
 	}
 	return "SIGINT"
 }

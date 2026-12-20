@@ -268,8 +268,16 @@ this too.
 
 **Time limits:** `limits.timeout_minutes` and
 `limits.idle_timeout_minutes` end a session after that long, or after that
-long without terminal activity (0 means no limit). Such a session exits
-with status 124.
+long without terminal activity (0 means no limit, and a year, 527040, is
+the most). Such a session exits with status 124.
+
+**Memory:** a session may use `limits.memory_mib`. When it reaches that the
+kernel ends it, with status 137, and Gitbox says so; files in the workspace
+are kept. Raise the limit in the configuration if the work needs more.
+
+**Who else can write:** Gitbox refuses a `workspace_root` below a directory
+in which other users can write, since they could put their own directory in
+its place. The message names the directory and the command that fixes it.
 
 ## Trusted Mode
 
@@ -284,6 +292,8 @@ for you, and a failed Isolated start never falls back to it.
 ```sh
 gitbox --mode trusted ~/src/app              # the interface ui.interface names
 gitbox ui --mode trusted ~/src/app --web     # the web interface
+                                             # (a browser from a snap or Flatpak, such as Ubuntu's
+                                             #  Firefox, may not open the sign-in file: use the code)
 gitbox git --mode trusted ~/src/app status   # any git operation, as above
 gitbox git --mode trusted ~/src/app upload
 gitbox recover list --mode trusted ~/src/app
@@ -356,7 +366,7 @@ the last check and before Git does its work is not seen. Gitbox never
 removes or waits out Git's own lock files; if one is there it names the
 file and stops.
 
-**Ending a session** with Ctrl-C or a signal lets a Git step that has
+**Ending a session** with Ctrl-C, a signal or by closing the terminal lets a Git step that has
 started finish (a checkpoint is never left half made), then cleans up. It
 never stops your editor or any process Gitbox did not start, and it never
 changes your repository on the way out. A merge or rebase left unfinished,
@@ -399,8 +409,10 @@ Each entry is a line `gitbox --check` can mark `FAIL`.
   strict profile cannot run; use `--profile standard`, which runs and
   states that the limits are not enforced.
 - **podman / docker.** Only rootless engines on this machine are used; a
-  rootful or remote engine is refused, with the reason. Docker support is
-  not yet tested on a real rootless Docker.
+  rootful or remote engine is refused, with the reason. Docker has
+  been tested by hand, not in CI. Ubuntu's own `docker.io` package lacks
+  `dockerd-rootless.sh`, which rootless Docker is started with; Docker's
+  packages have it in `docker-ce-rootless-extras`.
 - **upstream proxy (info).** If this machine reaches the internet only
   through a proxy, set `network.upstream_proxy`; Gitbox does not read
   `HTTPS_PROXY`, so the path your credential takes is decided by your

@@ -80,9 +80,25 @@ type Sandbox struct {
 }
 
 // Descriptor numbers inside bwrap: ExtraFiles start at 3 (report, go-ahead,
-// pty socket); bwrap's info descriptor comes last and is not inherited by
-// the sandbox.
+// pty socket); bwrap closes its info descriptor and the one its options
+// come on itself, so the sandbox inherits neither. The options come after
+// the optional control socket (sandboxinit.BrokerFD).
 const infoFDNum = 6
+
+// closers are descriptors to close when Start fails.
+type closers []io.Closer
+
+func (c *closers) add(fs ...*os.File) {
+	for _, f := range fs {
+		*c = append(*c, f)
+	}
+}
+
+func (c closers) close() {
+	for _, f := range c {
+		f.Close()
+	}
+}
 
 // Start launches bwrap. The command inside does not run until Proceed is
 // called after a successful Verify.
@@ -110,28 +126,46 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 		NoFile: cfg.NoFile, PTY: cfg.PTY, Tmpfs: writableTmpfs, Forward: cfg.Forward,
 		Debugging: cfg.Debugging, Command: cfg.Spec.Command,
 	})
-	args, err := Args(spec)
+	spec.ArgsFD = infoFDNum + 1
+	if cfg.Broker != nil {
+		spec.ArgsFD = sandboxinit.BrokerFD + 1
+	}
+	args, options, err := CommandLine(spec)
 	if err != nil {
+		return nil, err
+	}
+	// Ends given to bwrap are closed here once it runs, ours only when it
+	// does not.
+	var theirs, ours closers
+	fail := func(err error) (*Sandbox, error) {
+		theirs.close()
+		ours.close()
 		return nil, err
 	}
 	reportR, reportW, err := os.Pipe()
 	if err != nil {
-		return nil, err
+		return fail(err)
 	}
+	ours.add(reportR)
+	theirs.add(reportW)
 	proceedR, proceedW, err := os.Pipe()
 	if err != nil {
-		reportR.Close()
-		reportW.Close()
-		return nil, err
+		return fail(err)
 	}
+	ours.add(proceedW)
+	theirs.add(proceedR)
 	infoR, infoW, err := os.Pipe()
 	if err != nil {
-		reportR.Close()
-		reportW.Close()
-		proceedR.Close()
-		proceedW.Close()
-		return nil, err
+		return fail(err)
 	}
+	ours.add(infoR)
+	theirs.add(infoW)
+	argsR, argsW, err := os.Pipe()
+	if err != nil {
+		return fail(err)
+	}
+	ours.add(argsW)
+	theirs.add(argsR)
 	cmd := exec.CommandContext(ctx, cfg.Bwrap, args...)
 	cmd.Env = []string{} // bwrap itself needs nothing; --clearenv/--setenv build the sandbox env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = cfg.Stdin, cfg.Stdout, cfg.Stderr
@@ -141,28 +175,19 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 	if cfg.PTY {
 		fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 		if err != nil {
-			reportR.Close()
-			reportW.Close()
-			proceedR.Close()
-			proceedW.Close()
-			infoR.Close()
-			infoW.Close()
-			return nil, err
+			return fail(err)
 		}
 		ptyParent, ptyChild = os.NewFile(uintptr(fds[0]), "pty-parent"), os.NewFile(uintptr(fds[1]), "pty-child")
+		ours.add(ptyParent)
 	} else if ptyChild, err = os.Open(os.DevNull); err != nil {
-		reportR.Close()
-		reportW.Close()
-		proceedR.Close()
-		proceedW.Close()
-		infoR.Close()
-		infoW.Close()
-		return nil, err
+		return fail(err)
 	}
+	theirs.add(ptyChild)
 	cmd.ExtraFiles = []*os.File{reportW, proceedR, ptyChild, infoW} // 3, 4, 5, 6
 	if cfg.Broker != nil {
 		cmd.ExtraFiles = append(cmd.ExtraFiles, cfg.Broker) // 7 = sandboxinit.BrokerFD
 	}
+	cmd.ExtraFiles = append(cmd.ExtraFiles, argsR) // spec.ArgsFD
 	// If the supervisor dies, the kernel kills bwrap, which kills the
 	// whole sandbox (--die-with-parent inside).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
@@ -173,17 +198,7 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 	becomeSubreaper()
 	// Nothing the supervisor inherited may reach the sandbox.
 	if err := fdguard.CloseOnExecAbove(2); err != nil {
-		reportR.Close()
-		reportW.Close()
-		proceedR.Close()
-		proceedW.Close()
-		infoR.Close()
-		infoW.Close()
-		ptyChild.Close()
-		if ptyParent != nil {
-			ptyParent.Close()
-		}
-		return nil, fmt.Errorf("descriptors: %w", err)
+		return fail(fmt.Errorf("descriptors: %w", err))
 	}
 	// PDEATHSIG fires when the *thread* that forked bwrap exits, not only
 	// the process. Fork from a locked OS thread that stays alive (waiting)
@@ -200,20 +215,16 @@ func Start(ctx context.Context, cfg StartConfig) (*Sandbox, error) {
 		started <- nil
 		waitErr <- cmd.Wait()
 	}()
-	err = <-started
-	reportW.Close()
-	proceedR.Close()
-	infoW.Close()
-	ptyChild.Close()
-	if err != nil {
-		reportR.Close()
-		proceedW.Close()
-		infoR.Close()
-		if ptyParent != nil {
-			ptyParent.Close()
-		}
-		return nil, fmt.Errorf("start bwrap: %w", err)
+	if err := <-started; err != nil {
+		return fail(fmt.Errorf("start bwrap: %w", err))
 	}
+	theirs.close()
+	// A pipe may hold less than all options. The write ends with an error
+	// if bwrap is gone, and then there is nothing to tell.
+	go func() {
+		_, _ = argsW.Write(options)
+		argsW.Close()
+	}()
 	return &Sandbox{cmd: cmd, cfg: cfg, info: infoR, report: reportR, proceed: proceedW, ptySock: ptyParent, waitErr: waitErr}, nil
 }
 
@@ -260,10 +271,13 @@ func Expect(spec Spec, nofile uint64) (*Expectation, error) {
 	}
 	p := verify.MountPolicy{
 		Writable: map[string]string{"/proc": "proc", "/dev/pts": "devpts"},
-		ReadOnly: []string{"/", "/usr", "/dev", "/etc/", InsideBinary},
+		ReadOnly: []string{"/", "/usr", "/dev", "/etc/", sandboxRun, InsideBinary},
 		Binds:    map[string]verify.BindExpect{},
-		Required: []string{"/", "/usr", "/proc", "/dev", WorkspaceDir, InsideBinary},
+		Required: []string{"/", "/usr", "/proc", "/dev", WorkspaceDir, sandboxRun, InsideBinary},
 	}
+	hidden := masked(spec.HostRoot)
+	p.ReadOnly = append(p.ReadOnly, hidden...)
+	p.Required = append(p.Required, hidden...)
 	for _, t := range writableTmpfs {
 		p.Writable[t] = "tmpfs"
 		p.Required = append(p.Required, t)
@@ -273,7 +287,8 @@ func Expect(spec Spec, nofile uint64) (*Expectation, error) {
 		p.Writable["/dev/"+d] = "devtmpfs"
 	}
 	for in := range spec.Sockets {
-		p.Writable[in] = ""
+		p.ReadOnly = append(p.ReadOnly, in)
+		p.Required = append(p.Required, in)
 	}
 	bind := func(point, host string, writable bool) error {
 		dev, err := devOf(host)
@@ -315,7 +330,7 @@ func Expect(spec Spec, nofile uint64) (*Expectation, error) {
 		}
 	}
 	for in, host := range spec.Sockets {
-		if err := bind(in, host, true); err != nil {
+		if err := bind(in, host, false); err != nil {
 			return nil, err
 		}
 	}

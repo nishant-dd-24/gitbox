@@ -14,12 +14,14 @@ import (
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/backend"
+	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/session"
 	"github.com/nishant-dd-24/gitbox/internal/trusted"
+	"github.com/nishant-dd-24/gitbox/internal/verify"
 )
 
 // TestMain lets this test binary stand in for gitbox's own helpers, which
@@ -27,6 +29,10 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "__noop":
+			return
+		case "__probe": // what Gitbox runs in a sandbox to see if one works here
+			os.Exit(verify.ProbeMain(os.Args[2:], bwrap.InsideBinary))
 		case "__gitop":
 			os.Exit(gitop.Main(os.Args[2:]))
 		case "__snaplist":
@@ -627,7 +633,8 @@ func exitedWith(t *testing.T, done chan error, out *syncBuf, want int) {
 
 // TestTrustedSignals (PLAN 18.10, addendum §10): SIGTERM while Gitbox
 // asks a question does nothing and ends the session normally; SIGINT
-// while a Git step runs lets that step finish, then ends normally. Each
+// while a Git step runs lets that step finish, then ends normally, and so
+// does the SIGHUP of a closed terminal (F-12). Each
 // time the runtime directory goes, the journal records a clean end, and
 // the exit code is 128 plus the signal.
 func TestTrustedSignals(t *testing.T) {
@@ -657,6 +664,15 @@ func TestTrustedSignals(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(edited); string(b) != "unsaved\n" {
 		t.Fatalf("the edit is %q", b)
+	}
+	clean(t)
+
+	c, _, out, done = startTrusted(t, cfg, dir, "discard")
+	waitFor(t, "the discard question", out, func() bool { return strings.Contains(out.String(), "[y/N]") })
+	c.Process.Signal(syscall.SIGHUP)
+	exitedWith(t, done, out, 128+int(syscall.SIGHUP))
+	if b, _ := os.ReadFile(edited); string(b) != "unsaved\n" {
+		t.Fatalf("after SIGHUP the edit is %q", b)
 	}
 	clean(t)
 

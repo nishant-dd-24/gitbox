@@ -192,6 +192,10 @@ func (f *Flow) post(ctx context.Context, endpoint string, form url.Values) (int,
 	return resp.StatusCode, body, nil
 }
 
+// errUnknownClient is what GitHub's 404 means here: there is no app with
+// this client ID.
+var errUnknownClient = errors.New("GitHub knows no app with the client ID in auth.client_id; check it in the configuration")
+
 // Start requests a device code.
 func (f *Flow) Start(ctx context.Context) (*Code, error) {
 	if f.ClientID == "" {
@@ -218,7 +222,13 @@ func (f *Flow) Start(ctx context.Context) (*Code, error) {
 		return nil, fmt.Errorf("GitHub's device-code response (HTTP %d) is not valid JSON", status)
 	}
 	if r.Error != "" {
+		if status == http.StatusNotFound || r.Error == "Not Found" {
+			return nil, errUnknownClient // a page for people, not a code
+		}
 		return nil, githubError(r.Error)
+	}
+	if status == http.StatusNotFound {
+		return nil, errUnknownClient
 	}
 	if status != http.StatusOK {
 		return nil, fmt.Errorf("GitHub refused the device-code request (HTTP %d)", status)
@@ -358,7 +368,7 @@ func githubError(code string) error {
 	switch code {
 	case "device_flow_disabled":
 		return errors.New("the configured GitHub app does not allow device sign-in (enable Device Flow in its settings)")
-	case "incorrect_client_credentials":
+	case "incorrect_client_credentials", "invalid_client", "unauthorized_client":
 		return errors.New("GitHub does not recognise auth.client_id")
 	case "unsupported_grant_type", "incorrect_device_code":
 		return fmt.Errorf("GitHub rejected the sign-in request (%s)", code)
@@ -366,7 +376,7 @@ func githubError(code string) error {
 	if errCodeRE.MatchString(code) {
 		return fmt.Errorf("GitHub returned error %s", code)
 	}
-	return errors.New("GitHub returned an error")
+	return errors.New("GitHub returned an error that Gitbox does not know")
 }
 
 // Describe returns the lines to show the user for c.

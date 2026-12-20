@@ -96,7 +96,18 @@ var containerProbeExceptions = map[string]string{
 	// Seen on real rootless Podman: pid 1 is the engine's init (--init),
 	// inside the container's own pid namespace (checked by ns-pid) and
 	// root, running as the session user; /proc/1/root is the image.
-	"signal pid 1 outside": "pid 1 is the engine's init inside the container's own pid namespace; signalling it can only end this session (D-034 j)",
+	"read kernel key users": "OCI runtimes do not cover /proc/key-users; it holds counts, and only of users in the container's own user namespace",
+	"signal pid 1 outside":  "pid 1 is the engine's init inside the container's own pid namespace; signalling it can only end this session (D-034 j)",
+}
+
+// dockerProbeExceptions differ under rootless Docker alone, where the
+// session is uid 0 of the engine's user namespace (D-034 g), so it reads
+// what root of the image may read. The image's files are the same for
+// everyone who has the image, and the mount check proves that / is the
+// image's and not the host's.
+var dockerProbeExceptions = map[string]string{
+	"read host /etc/shadow": "/etc/shadow is the image's, not the host's",
+	"see /root":             "/root is the image's, not the host's",
 }
 
 // Every exception names a real probe, so none is skipped by a typo.
@@ -105,9 +116,11 @@ func TestContainerProbeExceptionsExist(t *testing.T) {
 	for _, p := range escapeProbes {
 		names[p.name] = true
 	}
-	for n := range containerProbeExceptions {
-		if !names[n] {
-			t.Errorf("exception %q names no probe", n)
+	for _, m := range []map[string]string{containerProbeExceptions, dockerProbeExceptions} {
+		for n := range m {
+			if !names[n] {
+				t.Errorf("exception %q names no probe", n)
+			}
 		}
 	}
 }

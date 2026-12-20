@@ -103,6 +103,42 @@ func TestPrepareClonesThenRepointsOrigin(t *testing.T) {
 	}
 }
 
+// F-11: when origin cannot be set, the message says why the workspace
+// cannot be written, whatever git says.
+func TestPrepareSaysWhyItCannotWrite(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	ws := t.TempDir()
+	git(t, ws, "init", "-q")
+	git(t, ws, "remote", "add", "origin", "https://example.com/other.git")
+	gd := filepath.Join(ws, ".git")
+	os.Chmod(gd, 0o500)
+	defer os.Chmod(gd, 0o700)
+	err := Prepare(ws, "http://127.0.0.1:3129/octo/hello.git", &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "cannot write in the workspace's .git directory: permission denied") {
+		t.Fatalf("%v", err)
+	}
+	os.Chmod(gd, 0o700)
+	if err := writeProblem(gd); err != nil {
+		t.Errorf("a writable directory: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(gd, "gitbox-check-*")); len(left) != 0 {
+		t.Errorf("left %v", left)
+	}
+	// What a write on a full disk gives.
+	if _, err := os.Stat("/dev/full"); err == nil {
+		f, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+		if err == nil {
+			_, err = f.Write([]byte("x"))
+			f.Close()
+		}
+		if !strings.Contains(spaceProblem(err).Error(), "the disk is full") {
+			t.Errorf("full disk: %v", spaceProblem(err))
+		}
+	}
+}
+
 func TestPrepareRefusals(t *testing.T) {
 	for _, r := range []string{"https://github.com/o/r.git", "http://127.0.0.1:3129/o/r", "http://127.0.0.1:3129/o/r.git --upload-pack=x", "http://10.0.0.1:3129/o/r.git"} {
 		if err := Prepare(t.TempDir(), r, &bytes.Buffer{}); err == nil {

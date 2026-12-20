@@ -35,8 +35,8 @@ func fakeEngine(mode string, args []string) int {
 	}
 	var ctl string
 	for i, a := range args {
-		if a == "--volume" && i+1 < len(args) && strings.HasSuffix(args[i+1], ":"+ControlDir) {
-			ctl = strings.TrimSuffix(args[i+1], ":"+ControlDir)
+		if a == "--volume" && i+1 < len(args) && strings.HasSuffix(args[i+1], ":"+ControlDir+":ro") {
+			ctl = strings.TrimSuffix(args[i+1], ":"+ControlDir+":ro")
 		}
 	}
 	if ctl == "" {

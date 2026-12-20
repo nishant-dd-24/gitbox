@@ -98,12 +98,49 @@ func Prepare(dir, remote string, stderr io.Writer) error {
 			err = run("remote", "add", "origin", remote)
 		}
 		if err != nil {
+			if why := writeProblem(filepath.Join(dir, ".git")); why != nil {
+				return fmt.Errorf("pointing origin at the broker: Gitbox cannot write in the workspace's .git directory: %w", why)
+			}
 			return fmt.Errorf("pointing origin at the broker: %w", err)
 		}
 	case Leave:
 		fmt.Fprintln(stderr, "gitbox: /workspace has files but no Git repository; not cloning into it")
 	}
 	return nil
+}
+
+// writeProblem says why a file cannot be written in dir, or nil when one
+// can: git's own message does not always name a full disk.
+func writeProblem(dir string) error {
+	f, err := os.CreateTemp(dir, "gitbox-check-*")
+	if err == nil {
+		// More than a file system keeps inside an inode.
+		_, err = f.Write(make([]byte, 8192))
+		if serr := f.Sync(); err == nil {
+			err = serr
+		}
+		f.Close()
+		os.Remove(f.Name())
+	}
+	if err == nil {
+		return nil
+	}
+	return spaceProblem(err)
+}
+
+// spaceProblem is err in words that say what to do about it.
+func spaceProblem(err error) error {
+	switch {
+	case errors.Is(err, syscall.ENOSPC):
+		return errors.New("the disk is full; free some space and start again")
+	case errors.Is(err, syscall.EDQUOT):
+		return errors.New("your disk quota is used up; free some space and start again")
+	}
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		err = pe.Err // without the name of the test file
+	}
+	return err
 }
 
 // Main is `__gitprep REMOTE -- COMMAND...`. A failed preparation ends the

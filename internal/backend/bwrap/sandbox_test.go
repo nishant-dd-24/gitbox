@@ -3,6 +3,7 @@ package bwrap
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/nishant-dd-24/gitbox/internal/sandboxfs"
@@ -53,7 +54,20 @@ func TestExpect(t *testing.T) {
 	if e.Policy.Binds["/run/gitbox/git.sock"].HostPath != sock {
 		t.Fatal("socket bind not identified")
 	}
-	if _, ok := e.Policy.Writable["/run/gitbox/git.sock"]; !ok || e.Tmpfs["/tmp"] != 1<<20 || !e.Env["HOME"] || e.NoFile != 512 {
+	if _, ok := e.Policy.Writable["/run/gitbox/git.sock"]; ok || e.Policy.Binds["/run/gitbox/git.sock"].Writable {
+		t.Fatal("socket may be writable")
+	}
+	for _, want := range []string{"/run/gitbox", "/run/gitbox/git.sock"} {
+		if !slices.Contains(e.Policy.ReadOnly, want) || !slices.Contains(e.Policy.Required, want) {
+			t.Errorf("%s not required read-only", want)
+		}
+	}
+	for _, want := range masked("/") {
+		if !slices.Contains(e.Policy.ReadOnly, want) || !slices.Contains(e.Policy.Required, want) {
+			t.Errorf("%s not required masked", want)
+		}
+	}
+	if e.Tmpfs["/tmp"] != 1<<20 || !e.Env["HOME"] || e.NoFile != 512 {
 		t.Fatalf("%+v", e)
 	}
 	if _, err := Expect(Spec{Self: filepath.Join(dir, "missing"), Workspace: ws}, 1); err == nil {

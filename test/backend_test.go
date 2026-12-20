@@ -3,6 +3,7 @@
 package test
 
 import (
+	"maps"
 	"os"
 	"testing"
 
@@ -50,8 +51,13 @@ func testBackend(t *testing.T, e env) backend.SessionBackend {
 // probeExceptions are the escape probes whose outcome is expected to
 // differ for the backend under test, with the reason.
 func probeExceptions() map[string]string {
-	if isContainer() {
+	switch backendKind() {
+	case container.Podman:
 		return containerProbeExceptions
+	case container.Docker:
+		all := maps.Clone(containerProbeExceptions)
+		maps.Copy(all, dockerProbeExceptions)
+		return all
 	}
 	return nil
 }

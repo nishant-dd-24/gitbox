@@ -27,6 +27,7 @@ type Spec struct {
 	TmpfsBytes  int64               // size of each writable tmpfs
 	Env         map[string]string   // complete environment of the sandbox
 	InfoFD      int                 // bwrap --info-fd, or -1
+	ArgsFD      int                 // descriptor CommandLine has bwrap read its options from
 	Command     []string            // argv inside the sandbox
 	// Broker is set when descriptor 7 carries a service's control socket
 	// (sandboxinit.BrokerFD, D-078 b); the verification then expects it.
@@ -38,6 +39,27 @@ const (
 	WorkspaceDir = "/workspace"
 	sandboxRun   = "/run/gitbox"
 )
+
+// runSize bounds the small tmpfs at sandboxRun, which holds nothing but
+// mount points and is read-only.
+const runSize = 1 << 20
+
+// maskedProc are files of /proc that name things of the host's: the keys
+// of the user's kernel keyrings, and how many each user has. They are
+// covered by /dev/null on a mount without devices, so they cannot be
+// opened at all.
+var maskedProc = []string{"/proc/key-users", "/proc/keys"}
+
+// masked returns the files of maskedProc this kernel has.
+func masked(hostRoot string) []string {
+	var out []string
+	for _, p := range maskedProc {
+		if _, err := os.Lstat(filepath.Join(hostRoot, p)); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
 
 // writableTmpfs are the only writable locations besides /workspace.
 var writableTmpfs = []string{"/tmp", "/run", sandboxfs.HomeDir}
@@ -98,6 +120,25 @@ func (s *Spec) validate() error {
 	return nil
 }
 
+// CommandLine returns what bwrap is started with and the options it reads
+// from descriptor s.ArgsFD, each ended by a NUL. Everyone on the computer
+// may read a command line, and bwrap's stays visible as pid 1 inside the
+// sandbox too, so host paths do not go there (F-05).
+func CommandLine(s Spec) (argv []string, options []byte, err error) {
+	all, err := Args(s)
+	if err != nil {
+		return nil, nil, err
+	}
+	n := len(all) - len(s.Command) - 1 // "--" and the command stay
+	for _, a := range all[:n] {
+		if strings.ContainsRune(a, 0) {
+			return nil, nil, fmt.Errorf("bwrap option %q contains a NUL", a)
+		}
+		options = append(append(options, a...), 0)
+	}
+	return append([]string{"--args", strconv.Itoa(s.ArgsFD)}, all[n:]...), options, nil
+}
+
 // Args returns the complete bwrap argument list for the sandbox described
 // by s (DESIGN §5). The root is bwrap's private tmpfs, remounted read-only
 // once every mount is in place; the only writable places are the
@@ -130,6 +171,9 @@ func Args(s Spec) ([]string, error) {
 	// bwrap's /dev is an unbounded tmpfs; make it read-only. The device
 	// nodes and /dev/pts are separate mounts and stay usable.
 	args = append(args, "--proc", "/proc", "--dev", "/dev", "--remount-ro", "/dev")
+	for _, p := range masked(s.HostRoot) {
+		args = append(args, "--ro-bind", "/dev/null", p)
+	}
 	size := strconv.FormatInt(s.TmpfsBytes, 10)
 	for _, t := range writableTmpfs {
 		args = append(args, "--size", size, "--perms", "0700", "--tmpfs", t)
@@ -139,6 +183,10 @@ func Args(s Spec) ([]string, error) {
 	for _, p := range s.ExtraRO {
 		args = append(args, "--ro-bind", p, p)
 	}
+	// Gitbox's own binary and sockets lie on a mount of their own that is
+	// read-only at the end, so the session cannot rename the directory or
+	// put something else in place of them.
+	args = append(args, "--size", strconv.Itoa(runSize), "--perms", "0755", "--tmpfs", sandboxRun)
 	args = append(args, "--ro-bind", s.Self, InsideBinary)
 	sockets := make([]string, 0, len(s.Sockets))
 	for in := range s.Sockets {
@@ -146,8 +194,11 @@ func Args(s Spec) ([]string, error) {
 	}
 	sort.Strings(sockets)
 	for _, in := range sockets {
-		args = append(args, "--bind", s.Sockets[in], in)
+		// Connecting needs no writable mount; changing the mode of the
+		// host's socket file would.
+		args = append(args, "--ro-bind", s.Sockets[in], in)
 	}
+	args = append(args, "--remount-ro", sandboxRun)
 	if s.WorkspaceRO {
 		args = append(args, "--ro-bind", s.Workspace, WorkspaceDir)
 	} else {

@@ -275,18 +275,31 @@ func (s *Session) WaitEmpty(timeout time.Duration) error {
 }
 
 func (s *Session) populated() (bool, error) {
-	f, err := os.Open(filepath.Join(s.Path, "cgroup.events"))
+	v, err := s.event("cgroup.events", "populated")
+	return v != "0", err
+}
+
+// OutOfMemory reports whether the kernel killed anything in the session
+// for reaching its memory limit.
+func (s *Session) OutOfMemory() (bool, error) {
+	v, err := s.event("memory.events", "oom_kill")
+	return err == nil && v != "0", err
+}
+
+// event returns one field of an events file of the cgroup.
+func (s *Session) event(file, field string) (string, error) {
+	f, err := os.Open(filepath.Join(s.Path, file))
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		if v, ok := strings.CutPrefix(sc.Text(), "populated "); ok {
-			return v != "0", nil
+		if v, ok := strings.CutPrefix(sc.Text(), field+" "); ok {
+			return v, nil
 		}
 	}
-	return false, errors.New("cgroup.events has no populated field")
+	return "", fmt.Errorf("%s has no %s field", file, field)
 }
 
 // Remove closes the descriptor and removes the (empty) cgroup. A cgroup

@@ -83,15 +83,35 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// stateDir is a state directory as Gitbox makes it, private whatever the
+// umask is.
+func stateDir(t *testing.T) string {
+	t.Helper()
+	d := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func mustOpen(t *testing.T, state, key string) *Log {
+	t.Helper()
+	l, err := Open(state, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
 func TestOpenRefuses(t *testing.T) {
-	state := t.TempDir()
+	state := stateDir(t)
 	for _, k := range []string{"", ".", "..", "a/b", "../x"} {
 		if _, err := Open(state, k); err == nil {
 			t.Errorf("%q accepted", k)
 		}
 	}
 	// A history someone else could write is not used.
-	l, _ := Open(state, "w")
+	l := mustOpen(t, state, "w")
 	l.Add(entry(0))
 	os.Chmod(l.Path(), 0o666)
 	if err := l.Add(entry(1)); err == nil {
@@ -115,7 +135,7 @@ func TestOpenRefuses(t *testing.T) {
 func TestTrimAndConcurrency(t *testing.T) {
 	defer func(b int64, k int) { maxBytes, keep = b, k }(maxBytes, keep)
 	maxBytes, keep = 64<<10, 100
-	l, _ := Open(t.TempDir(), "big")
+	l := mustOpen(t, stateDir(t), "big")
 	e := entry(0)
 	e.Summary = strings.Repeat("x", maxField)
 	trimmed := false
@@ -139,7 +159,7 @@ func TestTrimAndConcurrency(t *testing.T) {
 		t.Fatalf("trimmed %v, %d entries, %d bad", trimmed, len(got), bad)
 	}
 	// Small entries: the count limit holds.
-	l2, _ := Open(t.TempDir(), "many")
+	l2 := mustOpen(t, stateDir(t), "many")
 	for n := 0; n < 1200; n++ {
 		l2.Add(entry(n))
 	}
@@ -156,7 +176,7 @@ func TestTrimAndConcurrency(t *testing.T) {
 
 // Writers running at once lose nothing.
 func TestConcurrentAdd(t *testing.T) {
-	l, _ := Open(t.TempDir(), "c")
+	l := mustOpen(t, stateDir(t), "c")
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)

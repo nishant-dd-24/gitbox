@@ -195,6 +195,9 @@ func (m *Manager) Open(id ID) (*Workspace, error) {
 	if err := ensureDir(m.StateDir); err != nil {
 		return nil, fmt.Errorf("state dir: %w", err)
 	}
+	if err := CheckAncestors(m.Root); err != nil {
+		return nil, fmt.Errorf("workspace root: %w", err)
+	}
 	var ws *Workspace
 	err := m.withStateLock(func() error {
 		var err error
@@ -264,6 +267,9 @@ func (m *Manager) Existing(id ID) (*Workspace, error) {
 	if _, err := os.Lstat(p); err != nil {
 		return nil, err
 	}
+	if err := CheckAncestors(m.Root); err != nil {
+		return nil, fmt.Errorf("workspace root: %w", err)
+	}
 	st, err := m.loadState()
 	if err != nil {
 		return nil, err
@@ -305,6 +311,9 @@ func (m *Manager) Existing(id ID) (*Workspace, error) {
 func (m *Manager) Lock(id ID) (release func(), err error) {
 	if err := ensureDir(m.StateDir); err != nil {
 		return nil, err
+	}
+	if err := CheckAncestors(m.StateDir); err != nil {
+		return nil, fmt.Errorf("state dir: %w", err)
 	}
 	f, err := os.OpenFile(filepath.Join(m.StateDir, id.Repo+".lock"), os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {

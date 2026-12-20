@@ -260,8 +260,11 @@ func (c *Config) Validate() error {
 	if l.OpenFiles < 64 || l.OpenFiles > 1<<20 {
 		add("limits.open_files %d out of range 64..1048576", l.OpenFiles)
 	}
-	if l.TimeoutMinutes < 0 || l.IdleTimeoutMinutes < 0 {
-		add("limits timeouts must not be negative")
+	if l.TimeoutMinutes < 0 || l.TimeoutMinutes > maxTimeoutMinutes {
+		add("limits.timeout_minutes %d out of range 0..%d (0: no limit)", l.TimeoutMinutes, maxTimeoutMinutes)
+	}
+	if l.IdleTimeoutMinutes < 0 || l.IdleTimeoutMinutes > maxTimeoutMinutes {
+		add("limits.idle_timeout_minutes %d out of range 0..%d (0: no limit)", l.IdleTimeoutMinutes, maxTimeoutMinutes)
 	}
 	for _, a := range c.Network.Allow {
 		if _, _, err := ParseAllow(a); err != nil {
@@ -295,6 +298,10 @@ func (c *Config) Validate() error {
 	}
 	return nil
 }
+
+// maxTimeoutMinutes is a year. A number too large for a duration would
+// otherwise wrap around and end a session at once, or never.
+const maxTimeoutMinutes = 366 * 24 * 60
 
 var hostLabel = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 

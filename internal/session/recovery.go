@@ -179,9 +179,8 @@ func (s *snapshotter) runLister(ctx context.Context, sb backend.Sandbox) (int, e
 			return -1, fmt.Errorf("the lister's sandbox did not start in the session cgroup (%v)", err)
 		}
 	}
-	findings, err := sb.Verify()
-	if err != nil {
-		return -1, fmt.Errorf("the lister's sandbox did not pass verification: %w\n%s", err, backend.Describe(findings))
+	if _, err := sb.Verify(); err != nil {
+		return -1, fmt.Errorf("checking the lister's sandbox: %w", err)
 	}
 	if err := sb.Proceed(); err != nil {
 		return -1, err

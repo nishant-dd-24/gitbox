@@ -11,7 +11,7 @@ test that fails without the fix.
 
 | Input | Where | Bounds | Tests |
 |---|---|---|---|
-| CONNECT request on the egress socket | `egress.readConnect` | 8 KiB and 10 s for the request; host must pass `config.ParseAllow`; IP literals refused; 64 tunnels; 100 new connections then 20/s; idle tunnels closed after 10 min | `FuzzReadConnect` (45 s, 1.6M inputs), refusal table |
+| CONNECT request on the egress socket | `egress.readConnect` | 8 KiB and 10 s for the request; host must pass `config.ParseAllow`; IP literals refused; 64 tunnels, and 64 more connections still sending their request; 100 new connections then 20/s; idle tunnels closed after 10 min | `FuzzReadConnect` (45 s, 1.6M inputs), refusal table |
 | Bytes inside an egress tunnel | `egress.splice` | not parsed, copied as is (TLS between the sandbox and the server) | tunnel tests |
 | HTTP request on the git socket | `broker.parse` and `net/http` | 16 KiB headers in 10 s; exact path, method, query and content type; 16 at once; 60 then 5/s | `FuzzParseRoute` (60 s, 2.3M inputs), broker tests |
 | Push request body (pkt-lines) | `broker.ReadCommands` | 65520-byte packets, 1000 commands, push certificates refused, compressed pushes refused; 2 GiB body | `FuzzReadCommands` (7.5) |

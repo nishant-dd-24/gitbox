@@ -143,6 +143,22 @@ func TestCheckLimitsDetectsMismatch(t *testing.T) {
 	}
 }
 
+func TestOutOfMemory(t *testing.T) {
+	s := &Session{Path: t.TempDir()}
+	if oom, err := s.OutOfMemory(); oom || err == nil {
+		t.Errorf("without the file: %v %v", oom, err)
+	}
+	for text, want := range map[string]bool{
+		"low 0\nhigh 0\nmax 12\noom 1\noom_kill 0\noom_group_kill 0\n": false,
+		"low 0\nhigh 0\nmax 12\noom 1\noom_kill 3\noom_group_kill 1\n": true,
+	} {
+		os.WriteFile(filepath.Join(s.Path, "memory.events"), []byte(text), 0o644)
+		if oom, err := s.OutOfMemory(); oom != want || err != nil {
+			t.Errorf("%q: %v %v", text, oom, err)
+		}
+	}
+}
+
 func TestWaitEmpty(t *testing.T) {
 	dir := t.TempDir()
 	s := &Session{Path: dir}

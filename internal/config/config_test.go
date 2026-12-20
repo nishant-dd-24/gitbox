@@ -66,6 +66,9 @@ func TestLoadRejects(t *testing.T) {
 		"bad backend":        `{"backend":"lxc"}`,
 		"bad profile":        `{"profile":"loose"}`,
 		"low memory":         `{"limits":{"memory_mib":1,"cpus":2,"pids":256,"tmpfs_mib":512,"open_files":1024}}`,
+		"negative timeout":   `{"limits":{"memory_mib":2048,"cpus":2,"pids":256,"tmpfs_mib":512,"open_files":1024,"timeout_minutes":-1}}`,
+		"endless timeout":    `{"limits":{"memory_mib":2048,"cpus":2,"pids":256,"tmpfs_mib":512,"open_files":1024,"timeout_minutes":153722868}}`,
+		"endless idle":       `{"limits":{"memory_mib":2048,"cpus":2,"pids":256,"tmpfs_mib":512,"open_files":1024,"idle_timeout_minutes":153722868}}`,
 		"ip allow":           `{"network":{"allow":["10.0.0.1"]}}`,
 		"mid wildcard":       `{"network":{"allow":["a.*.com"]}}`,
 		"single label":       `{"network":{"allow":["localhost"]}}`,
@@ -92,6 +95,13 @@ func TestLoadRejects(t *testing.T) {
 		if _, err := Load(p, true); err == nil {
 			t.Errorf("%s: Load succeeded, want error", name)
 		}
+	}
+}
+
+func TestLongestTimeout(t *testing.T) {
+	p := write(t, `{"limits":{"memory_mib":2048,"cpus":2,"pids":256,"tmpfs_mib":512,"open_files":1024,"timeout_minutes":525600,"idle_timeout_minutes":525600}}`, 0o600)
+	if _, err := Load(p, true); err != nil {
+		t.Fatalf("a year: %v", err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -29,7 +30,10 @@ type CaptureOptions struct {
 	// Recheck copies a file again, up to three times in all, when its
 	// size, modification time or inode changed while it was copied, and
 	// lists the files that never held still in Manifest.Changing (D-075:
-	// in Trusted Mode the user's own tools may write at any moment).
+	// in Trusted Mode the user's own tools may write at any moment). A
+	// file written just before its copy is looked at once more when it
+	// has had a moment to settle: a program that empties a file and then
+	// writes it leaves a file that holds still, empty, in between.
 	Recheck bool
 }
 
@@ -38,6 +42,11 @@ var afterCopy func(p string)
 
 // copyAttempts is how many times Recheck copies a changing file.
 const copyAttempts = 3
+
+// settleTime is how long a file must have been left alone for its copy to
+// count as finished work, and so at most how long each of the last looks
+// of Recheck waits.
+const settleTime = 250 * time.Millisecond
 
 // Capture copies the listed files from the workspace directory into the
 // store and returns a manifest for them, not yet committed. The list comes
@@ -66,6 +75,7 @@ func Capture(s *Store, workspace string, list []string, o CaptureOptions) (*Mani
 	sort.Strings(paths)
 	m := &Manifest{}
 	var total int64
+	var fresh []freshCopy // files written just before they were copied
 	seen := map[string]bool{}
 	for _, p := range paths {
 		if seen[p] {
@@ -78,9 +88,11 @@ func Capture(s *Store, workspace string, list []string, o CaptureOptions) (*Mani
 		}
 		var e *Entry
 		var why string
+		var st syscall.Stat_t
+		moving := false
 		for try := 1; ; try++ {
 			var changed bool
-			e, why, changed, err = captureOne(s, root, p, o.MaxFileBytes, o.MaxSnapshotBytes-total)
+			e, why, changed, err = captureOne(s, root, p, o.MaxFileBytes, o.MaxSnapshotBytes-total, &st)
 			if err != nil {
 				return nil, err // the store failed; the snapshot cannot be trusted
 			}
@@ -89,6 +101,7 @@ func Capture(s *Store, workspace string, list []string, o CaptureOptions) (*Mani
 			}
 			if try == copyAttempts {
 				m.Changing = append(m.Changing, p)
+				moving = true
 				break
 			}
 		}
@@ -101,6 +114,12 @@ func Capture(s *Store, workspace string, list []string, o CaptureOptions) (*Mani
 		e.Sensitive = Sensitive(p)
 		total += e.Size
 		m.Files = append(m.Files, *e)
+		if o.Recheck && !moving && e.Type == "file" && isFresh(&st) {
+			fresh = append(fresh, freshCopy{len(m.Files) - 1, st})
+		}
+	}
+	if err := settle(s, root, m, fresh, o, total); err != nil {
+		return nil, err
 	}
 	// Drop entries that would sit inside another (a file replaced by a
 	// directory while the list was made); the manifest forbids them.
@@ -108,10 +127,94 @@ func Capture(s *Store, workspace string, list []string, o CaptureOptions) (*Mani
 	return m, nil
 }
 
+// freshCopy is a file of the manifest that was written so shortly before
+// its copy that its writer may not have been done.
+type freshCopy struct {
+	at int            // index in Manifest.Files
+	st syscall.Stat_t // the file as it was copied
+}
+
+// isFresh is whether the file changed within settleTime before now. The
+// change time is used, which no program can set.
+func isFresh(st *syscall.Stat_t) bool {
+	age := time.Since(time.Unix(st.Ctim.Unix()))
+	return age < settleTime && age > -settleTime
+}
+
+// settle looks at the fresh files again once they have had time to settle
+// and copies those that changed. It waits at most copyAttempts times for
+// all of them together; what still moves then is kept as last copied and
+// listed in m.Changing.
+func settle(s *Store, root int, m *Manifest, fresh []freshCopy, o CaptureOptions, total int64) error {
+	for try := 1; len(fresh) > 0; try++ {
+		time.Sleep(settleTime)
+		var again []freshCopy
+		for _, f := range fresh {
+			e := &m.Files[f.at]
+			same, gone := unchanged(root, e.Path, &f.st)
+			if same || gone {
+				continue // gone: what was last there is in the copy
+			}
+			if try > copyAttempts-1 {
+				m.Changing = append(m.Changing, e.Path)
+				continue
+			}
+			var st syscall.Stat_t
+			n, why, changed, err := captureOne(s, root, e.Path, o.MaxFileBytes, o.MaxSnapshotBytes-total+e.Size, &st)
+			switch {
+			case err != nil:
+				return err
+			case why == "gone":
+				continue
+			case why != "":
+				// It cannot be copied any more; the earlier copy may be
+				// half written, so it is not called complete.
+				m.Changing = append(m.Changing, e.Path)
+				continue
+			}
+			total += n.Size - e.Size
+			n.Sensitive = e.Sensitive
+			*e = *n
+			if n.Type == "file" && (changed || isFresh(&st)) {
+				if changed {
+					st = syscall.Stat_t{} // never the same: look again
+				}
+				again = append(again, freshCopy{f.at, st})
+			}
+		}
+		fresh = again
+	}
+	return nil
+}
+
+// unchanged is whether p is still the file st describes, untouched since,
+// or is gone.
+func unchanged(root int, p string, st *syscall.Stat_t) (same, gone bool) {
+	dir, name := path.Split(p)
+	dfd, why := openDir(root, strings.TrimSuffix(dir, "/"))
+	if why != "" {
+		return false, why == "gone"
+	}
+	if dfd != root {
+		defer syscall.Close(dfd)
+	}
+	fd, err := syscall.Openat(dfd, name, oPath|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return false, errors.Is(err, syscall.ENOENT)
+	}
+	defer syscall.Close(fd)
+	var now syscall.Stat_t
+	if err := syscall.Fstat(fd, &now); err != nil {
+		return false, false
+	}
+	return now.Ino == st.Ino && now.Dev == st.Dev && now.Size == st.Size && now.Mtim == st.Mtim, false
+}
+
 // captureOne returns the entry for p, or why it was skipped ("gone" for a
 // file that no longer exists, which is not worth reporting). err is a
-// failure of the store.
-func captureOne(s *Store, root int, p string, maxFile, budget int64) (*Entry, string, bool, error) {
+// failure of the store. at receives what a regular file was like when its
+// copy began.
+func captureOne(s *Store, root int, p string, maxFile, budget int64, at *syscall.Stat_t) (*Entry, string, bool, error) {
 	dir, name := path.Split(p)
 	dfd, why := openDir(root, strings.TrimSuffix(dir, "/"))
 	if why != "" {
@@ -140,6 +243,9 @@ func captureOne(s *Store, root int, p string, maxFile, budget int64) (*Entry, st
 	}
 	if !fi.Mode().IsRegular() {
 		return nil, "not a regular file", false, nil
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		*at = *st
 	}
 	switch {
 	case fi.Size() > maxFile:

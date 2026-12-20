@@ -87,7 +87,12 @@ type Proxy struct {
 	// session ends: a proxy in an unknown state is not used further.
 	OnFailure func(error)
 
-	MaxConns      int           // concurrent tunnels; default 64
+	// MaxConns bounds the concurrent tunnels, and apart from them the
+	// connections still sending their request; default 64. One more of
+	// the latter ends the one that has been sending for the longest, so
+	// slow requests never keep others out (they are bounded by Rate, so
+	// each still has seconds to finish).
+	MaxConns      int
 	HeaderTimeout time.Duration // to receive the CONNECT request; default 10 s
 	DialTimeout   time.Duration // resolve + connect; default 15 s
 	// IdleTimeout closes a tunnel that has carried no bytes either way for
@@ -101,11 +106,13 @@ type Proxy struct {
 
 	mu     sync.Mutex
 	conns  map[net.Conn]bool
+	asking []net.Conn // still sending their request, oldest first
 	ln     net.Listener
 	done   bool
 	failed bool
 }
 
+// maxHeaderBytes bounds the whole request, and so also a single line.
 const maxHeaderBytes = 8 << 10
 
 // Serve accepts connections on l until Close. It returns nil after Close.
@@ -167,26 +174,20 @@ func (p *Proxy) Serve(l net.Listener) error {
 			refuseConn(c, 429, "too many new connections in a short time", refusing)
 			continue
 		}
-		select {
-		case sem <- struct{}{}:
-		default:
-			p.Log.Infof("egress: refused connection: %d tunnels already open", p.MaxConns)
-			refuseConn(c, 503, "too many connections", refusing)
-			continue
-		}
 		if !p.track(c) {
 			c.Close()
-			<-sem
 			continue
 		}
+		c.SetReadDeadline(time.Now().Add(p.HeaderTimeout))
+		p.startAsking(c)
 		go func() {
-			defer func() { p.untrack(c); c.Close(); <-sem }()
+			defer func() { p.untrack(c); c.Close() }()
 			defer func() {
 				if r := recover(); r != nil {
 					p.fail(fmt.Errorf("internal error: %v", r))
 				}
 			}()
-			p.handle(c)
+			p.handle(c, sem)
 		}()
 	}
 }
@@ -233,6 +234,33 @@ func (p *Proxy) untrack(c net.Conn) {
 	}
 }
 
+// startAsking records c as still sending its request. Past MaxConns the
+// oldest such connection is ended: its read fails at once.
+func (p *Proxy) startAsking(c net.Conn) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.asking = append(p.asking, c)
+	if len(p.asking) > p.MaxConns {
+		old := p.asking[0]
+		p.asking = append([]net.Conn(nil), p.asking[1:]...)
+		old.SetReadDeadline(time.Unix(1, 0))
+	}
+}
+
+// doneAsking reports whether c was still waited for, and not ended by
+// startAsking.
+func (p *Proxy) doneAsking(c net.Conn) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i, x := range p.asking {
+		if x == c {
+			p.asking = append(p.asking[:i:i], p.asking[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
 // Refusal is why a request was refused.
 type Refusal struct {
 	Status int
@@ -245,10 +273,22 @@ func refuse(status int, format string, args ...any) *Refusal {
 	return &Refusal{Status: status, Reason: fmt.Sprintf(format, args...)}
 }
 
-func (p *Proxy) handle(c net.Conn) {
-	c.SetReadDeadline(time.Now().Add(p.HeaderTimeout))
-	br := bufio.NewReaderSize(c, 4096)
+// handle serves one connection, whose read deadline is already set. The
+// tunnel takes a place in sem only once the request has arrived.
+func (p *Proxy) handle(c net.Conn, sem chan struct{}) {
+	br := bufio.NewReaderSize(c, maxHeaderBytes)
 	host, port, rerr := readConnect(br)
+	if waited := p.doneAsking(c); rerr != nil && !waited {
+		rerr = refuse(503, "too many connections are still sending their request")
+	}
+	if rerr == nil {
+		select {
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
+		default:
+			rerr = refuse(503, "too many connections")
+		}
+	}
 	if rerr != nil {
 		p.Log.Infof("egress: refused: %s", rerr.Reason)
 		reply(c, rerr.Status, rerr.Reason)

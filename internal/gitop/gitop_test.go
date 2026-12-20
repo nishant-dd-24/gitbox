@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -144,6 +145,31 @@ func TestLog(t *testing.T) {
 	git(t, empty, "init", "-q")
 	if r, err = do(t, empty, Request{Op: OpLog, Limit: 5}); err != nil || len(r.Log.Commits) != 0 {
 		t.Fatalf("empty log = %+v %v", r, err)
+	}
+}
+
+// A commit message may have one line of any length; the texts of a log
+// are cut like every other text in a result.
+func TestLogCutsLongTexts(t *testing.T) {
+	dir, _ := repo(t)
+	long := "x" + strings.Repeat("\u00e9", MaxTextBytes) // the cut falls inside a character
+	write(t, dir, "msg", long+"\n")
+	git(t, dir, "commit", "-q", "--allow-empty", "--author", strings.Repeat("N", 6000)+" <"+strings.Repeat("m", 6000)+"@example.com>", "-F", "msg")
+	r, err := do(t, dir, Request{Op: OpLog, Limit: 2})
+	if err != nil || len(r.Log.Commits) != 2 {
+		t.Fatalf("log = %+v %v", r, err)
+	}
+	c := r.Log.Commits[0]
+	for what, s := range map[string]string{"subject": c.Subject, "author": c.Author, "email": c.Email} {
+		if len(s) > MaxTextBytes || len(s) < MaxTextBytes-3 || !utf8.ValidString(s) {
+			t.Errorf("%s: %d bytes, valid %v", what, len(s), utf8.ValidString(s))
+		}
+	}
+	if !strings.HasPrefix(long, c.Subject) {
+		t.Errorf("the subject is not the start of the message")
+	}
+	if r.Log.Commits[1].Subject != "second\x1b[31m" {
+		t.Errorf("next commit %q", r.Log.Commits[1].Subject)
 	}
 }
 

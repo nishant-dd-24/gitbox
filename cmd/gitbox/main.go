@@ -2,8 +2,6 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
 	"os"
 
 	"github.com/nishant-dd-24/gitbox/internal/backend/bwrap"
@@ -13,7 +11,6 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/sandboxinit"
 	"github.com/nishant-dd-24/gitbox/internal/shim"
-	"github.com/nishant-dd-24/gitbox/internal/sysfilter"
 	"github.com/nishant-dd-24/gitbox/internal/verify"
 )
 
@@ -39,21 +36,7 @@ func main() {
 		case "__courier":
 			os.Exit(gitop.CourierMain(os.Args[2:]))
 		case "__probe":
-			args := os.Args[2:]
-			// Probes take the same system call filter as sessions
-			// (D-035), so --check reports what a session gets.
-			if len(args) > 0 && args[0] == "--filter" {
-				if err := sysfilter.Install(sysfilter.Options{}); err != nil {
-					fmt.Fprintln(os.Stderr, "gitbox __probe:", err)
-					os.Exit(1)
-				}
-				args = args[1:]
-			}
-			rep := verify.Collect(args, bwrap.InsideBinary)
-			if err := json.NewEncoder(os.Stdout).Encode(rep); err != nil {
-				os.Exit(1)
-			}
-			return
+			os.Exit(verify.ProbeMain(os.Args[2:], bwrap.InsideBinary))
 		}
 	}
 	os.Exit(cli.Main(os.Args[1:], cli.Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}))

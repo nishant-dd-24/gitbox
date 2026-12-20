@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/auth"
@@ -230,6 +231,9 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 
 	wid, err := workspace.ParseID(p.Repo)
 	if err != nil {
+		return -1, err
+	}
+	if err := checkToolchain(p.Config.Toolchain.ExtraROPaths); err != nil {
 		return -1, err
 	}
 	mgr, err := workspace.NewManager(p.Config.WorkspaceRoot)
@@ -605,6 +609,10 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 	}
 	if err != nil {
 		fmt.Fprintf(p.Stderr, "gitbox: the sandbox did not pass verification; nothing was run.\n%s", backend.Describe(findings))
+		if findings.Err() != nil {
+			log.Debugf("%v", err)
+			return -1, backend.ErrVerification // the report above has the details
+		}
 		return -1, err
 	}
 	log.Infof("sandbox verified: %d checks passed", len(findings))
@@ -642,10 +650,33 @@ func Run(ctx context.Context, p Params) (code int, err error) {
 		return t.Code, nil
 	}
 	log.Infof("command exited with status %d", code)
+	if why := memoryNotice(cg, ident.LimitsBy == backend.LimitsByBackend, code, lim.MemoryMiB); why != "" {
+		log.Infof("%s", why)
+		fmt.Fprintln(p.Stderr, "gitbox: "+why)
+	}
 	if op != nil && err == nil {
 		err = op.result()
 	}
 	return code, err
+}
+
+// memoryNotice says that the session ended because it reached its memory
+// limit, or "" when it did not. With a session cgroup the kernel's own
+// count tells. A container engine removes its cgroup with the container,
+// so there the exit status is all there is, and the text only says what
+// is likely.
+func memoryNotice(cg *cgroup.Session, byEngine bool, code, mib int) string {
+	const more = "Give it more with limits.memory_mib in the configuration, or run something that needs less."
+	if cg != nil {
+		if oom, err := cg.OutOfMemory(); err == nil && oom {
+			return fmt.Sprintf("the sandbox used all the memory it may have (%d MiB), so the kernel ended it. Files in /workspace are kept. %s", mib, more)
+		}
+		return ""
+	}
+	if byEngine && mib > 0 && code == 128+int(syscall.SIGKILL) {
+		return fmt.Sprintf("the command was killed (status 137). If nothing in the session did that itself, it most likely used all the memory it may have (%d MiB). %s", mib, more)
+	}
+	return ""
 }
 
 // sweepStale removes runtime directories left by crashed supervisors

@@ -19,6 +19,8 @@ func fakeRoot(t *testing.T) string {
 	os.Symlink("usr/bin", filepath.Join(r, "bin"))
 	os.Symlink("usr/lib", filepath.Join(r, "lib"))
 	os.WriteFile(filepath.Join(r, "etc/ld.so.cache"), nil, 0o644)
+	os.Mkdir(filepath.Join(r, "proc"), 0o755)
+	os.WriteFile(filepath.Join(r, "proc/keys"), nil, 0o444)
 	return r
 }
 
@@ -75,7 +77,9 @@ func TestArgsLayout(t *testing.T) {
 		{"--size", "536870912", "--perms", "0700", "--tmpfs", "/run"},
 		{"--size", "536870912", "--perms", "0700", "--tmpfs", "/home/gitbox"},
 		{"--ro-bind", "/opt/gitbox/bin/gitbox", InsideBinary},
-		{"--bind", "/dev/shm/gitbox-1/abc/egress.sock", "/run/gitbox/egress.sock"},
+		{"--size", "1048576", "--perms", "0755", "--tmpfs", "/run/gitbox", "--ro-bind", "/opt/gitbox/bin/gitbox", InsideBinary},
+		{"--ro-bind", "/dev/shm/gitbox-1/abc/egress.sock", "/run/gitbox/egress.sock", "--remount-ro", "/run/gitbox"},
+		{"--ro-bind", "/dev/null", "/proc/keys"},
 		{"--bind", "/home/u/gitbox/workspaces/hello", "/workspace"},
 		{"--setenv", "HOME", "/home/gitbox"},
 		{"--remount-ro", "/", "--chdir", "/workspace", "--", InsideBinary, "__init"},
@@ -86,7 +90,8 @@ func TestArgsLayout(t *testing.T) {
 		}
 	}
 	// Absent host trees are not bound; host /etc as a whole never is.
-	for _, bad := range [][]string{{"--ro-bind", root + "/etc", "/etc"}, {"--ro-bind", root + "/etc/localtime", "/etc/localtime"}, {"--share-net"}} {
+	for _, bad := range [][]string{{"--ro-bind", root + "/etc", "/etc"}, {"--ro-bind", root + "/etc/localtime", "/etc/localtime"}, {"--share-net"},
+		{"--ro-bind", "/dev/null", "/proc/key-users"}} { // not in the fake root
 		if indexOf(args, bad...) >= 0 {
 			t.Errorf("unexpected %q", bad)
 		}
@@ -101,12 +106,34 @@ func TestArgsLayout(t *testing.T) {
 	}
 	// Only the expected writable mounts exist.
 	for i, a := range args {
-		if a == "--bind" && args[i+2] != "/workspace" && !strings.HasPrefix(args[i+2], "/run/gitbox/") {
+		if a == "--bind" && args[i+2] != "/workspace" {
 			t.Errorf("unexpected writable bind %q", args[i+2])
 		}
 		if a == "--dev-bind" || a == "--bind-try" || a == "--dev-bind-try" {
 			t.Errorf("unexpected %s", a)
 		}
+	}
+}
+
+// F-05: the command line, which everyone can read, names no host path;
+// the options bwrap reads instead are the ones Args gives.
+func TestCommandLineNamesNoHostPath(t *testing.T) {
+	s := baseSpec(t)
+	s.ArgsFD = 8
+	argv, options, err := CommandLine(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(argv, " "); got != "--args 8 -- "+InsideBinary+" __init" {
+		t.Errorf("command line %q", got)
+	}
+	all, _ := Args(s)
+	if want := strings.Join(all[:len(all)-len(s.Command)-1], "\x00") + "\x00"; string(options) != want {
+		t.Errorf("options %q\nwant %q", options, want)
+	}
+	s.Workspace = "/home/u/a\x00--bind\x00/\x00/workspace"
+	if _, _, err := CommandLine(s); err == nil {
+		t.Error("a NUL in a path accepted")
 	}
 }
 

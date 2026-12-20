@@ -24,6 +24,7 @@ const (
 // that runs inside does not depend on the backend.
 const (
 	InsideBinary = "/run/gitbox/gitbox"
+	runDir       = "/run/gitbox"
 	WorkspaceDir = "/workspace"
 	ControlDir   = "/run/gitbox/ctl"
 	EnvFile      = "/run/gitbox/env"
@@ -55,7 +56,7 @@ type Spec struct {
 	ExtraRO     []string          // toolchain paths, bound ro at the same path
 	Sockets     map[string]string // container path -> host socket
 	EnvFile     string            // host file bound ro at EnvFile ("" for none)
-	Control     string            // host directory bound rw at ControlDir ("" for none)
+	Control     string            // host directory bound ro at ControlDir ("" for none)
 	TmpfsBytes  int64
 	UID, GID    int // the invoking user
 	MemoryMiB   int // 0: no limit (only when the profile allows it)
@@ -212,6 +213,12 @@ func Args(s Spec) ([]string, error) {
 		args = append(args, "--tmpfs", t+":rw,nosuid,nodev,size="+size+",mode="+tmpfsMode)
 	}
 	ro := func(host, in string) { args = append(args, "--volume", host+":"+in+":ro") }
+	// Gitbox's own files lie on a mount of their own, read-only, so the
+	// session cannot rename the directory or replace them. The sockets
+	// are bound read-only too: connecting needs no writable mount, and a
+	// writable one would let the session change the host's files' modes
+	// and fill the host's runtime directory.
+	args = append(args, "--tmpfs", runDir+":ro,nosuid,nodev,size=1048576,mode=0755")
 	ro(s.Self, InsideBinary)
 	for _, e := range s.Etc {
 		ro(e.Source, e.Target)
@@ -223,7 +230,7 @@ func Args(s Spec) ([]string, error) {
 		ro(s.EnvFile, EnvFile)
 	}
 	if s.Control != "" {
-		args = append(args, "--volume", s.Control+":"+ControlDir)
+		ro(s.Control, ControlDir)
 	}
 	ins := make([]string, 0, len(s.Sockets))
 	for in := range s.Sockets {
@@ -231,7 +238,7 @@ func Args(s Spec) ([]string, error) {
 	}
 	sort.Strings(ins)
 	for _, in := range ins {
-		args = append(args, "--volume", s.Sockets[in]+":"+in)
+		ro(s.Sockets[in], in)
 	}
 	if s.Workspace != "" {
 		vol := s.Workspace + ":" + WorkspaceDir

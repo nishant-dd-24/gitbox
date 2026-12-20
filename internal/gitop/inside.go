@@ -425,7 +425,7 @@ func parseLog(out []byte, limit int) (*Log, error) {
 		if err != nil {
 			return nil, errors.New("bad time")
 		}
-		c := Commit{ID: f[i], Parents: []string{}, Author: f[i+2], Email: f[i+3], When: when, Subject: f[i+5]}
+		c := Commit{ID: f[i], Parents: []string{}, Author: cutText(f[i+2]), Email: cutText(f[i+3]), When: when, Subject: cutText(f[i+5])}
 		if f[i+1] != "" {
 			c.Parents = strings.Split(f[i+1], " ")
 		}

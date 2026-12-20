@@ -29,16 +29,19 @@ func TestTotalTimeLimit(t *testing.T) {
 func TestIdleLimitResetByActivity(t *testing.T) {
 	ch := make(chan *Terminated, 1)
 	act := &activity{}
-	stop := watchTimeouts(0, 150*time.Millisecond, act, func(x *Terminated) { ch <- x })
+	// The limit is far above any pause of a busy computer, so activity
+	// every 50 ms always comes in time (F-03).
+	const limit = 1500 * time.Millisecond
+	stop := watchTimeouts(0, limit, act, func(x *Terminated) { ch <- x })
 	defer stop()
-	for i := 0; i < 6; i++ { // 300 ms of activity every 50 ms
+	for start := time.Now(); time.Since(start) < limit+500*time.Millisecond; {
 		time.Sleep(50 * time.Millisecond)
 		act.touch()
 	}
 	if x := waitEnd(t, ch, 0); x != nil {
 		t.Fatalf("ended despite activity: %+v", x)
 	}
-	x := waitEnd(t, ch, 2*time.Second)
+	x := waitEnd(t, ch, 10*time.Second)
 	if x == nil || !strings.Contains(x.Reason, "no terminal activity") {
 		t.Fatalf("%+v", x)
 	}

@@ -285,6 +285,24 @@ func TestDeviceStartRefusals(t *testing.T) {
 	}
 }
 
+// A client ID GitHub does not know gets its 404, with a text for people in
+// place of an error code; the message names the setting (F-23).
+func TestDeviceStartUnknownClient(t *testing.T) {
+	for _, body := range []string{`{"error":"Not Found"}`, `{}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, body)
+		}))
+		hc, _ := NewHTTPClient("")
+		fl := &Flow{ClientID: "Iv1.unknown", HTTP: hc, Endpoints: Endpoints{DeviceCode: srv.URL + "/code", AccessToken: srv.URL + "/token"}}
+		if _, err := fl.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "auth.client_id") {
+			t.Errorf("%s: %v", body, err)
+		}
+		srv.Close()
+	}
+}
+
 func TestNoRedirectsFollowed(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("redirect followed")

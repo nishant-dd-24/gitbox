@@ -249,6 +249,7 @@ func TestProxyRefusals(t *testing.T) {
 		{"CONNECT [fe80::1%25eth0]:443 HTTP/1.1\r\n\r\n", "403"},
 		{"\r\n", "400"},
 		{"CONNECT github.com:443 HTTP/1.1\r\nX: " + strings.Repeat("a", 9000) + "\r\n\r\n", "431"},
+		{oneLine(maxHeaderBytes + 1), "431"},
 	}
 	for _, c := range cases {
 		status, conn, _ := h.request(c.raw)
@@ -261,6 +262,65 @@ func TestProxyRefusals(t *testing.T) {
 	defer h.mu.Unlock()
 	if len(h.dialed) != 0 {
 		t.Fatalf("refused requests dialled %v", h.dialed)
+	}
+}
+
+// oneLine is a whole request of n bytes, nearly all of it one header line.
+func oneLine(n int) string {
+	head, tail := "CONNECT github.com:443 HTTP/1.1\r\nX: ", "\r\n\r\n"
+	return head + strings.Repeat("a", n-len(head)-len(tail)) + tail
+}
+
+// The documented limit is 8 KiB for the whole request, also when nearly
+// all of it is one line.
+func TestProxyLongHeaderLine(t *testing.T) {
+	for _, n := range []int{4096 + 60, maxHeaderBytes} {
+		host, port, err := readConnect(bufio.NewReaderSize(strings.NewReader(oneLine(n)), maxHeaderBytes))
+		if err != nil || host != "github.com" || port != 443 {
+			t.Errorf("%d bytes: %q %d %v", n, host, port, err)
+		}
+	}
+	h := newHarness(t, []string{"github.com:443"}, map[string][]string{"github.com": {"140.82.112.3"}})
+	status, c, _ := h.request(oneLine(6000))
+	defer c.Close()
+	if !strings.Contains(status, "200") {
+		t.Errorf("a 6000 byte header line: %q", status)
+	}
+}
+
+// Connections that never finish their request do not take the places of
+// the tunnels, and do not keep others out.
+func TestProxySlowRequestsKeepNobodyOut(t *testing.T) {
+	h := newHarness(t, []string{"github.com:443"}, map[string][]string{"github.com": {"140.82.112.3"}}, func(p *Proxy) {
+		p.MaxConns, p.HeaderTimeout = 4, time.Minute
+	})
+	var slow []net.Conn
+	for i := 0; i < 8; i++ {
+		c, err := net.Dial("unix", h.addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		io.WriteString(c, "CONNECT github.com:443 HTTP/1.1\r\nX: ")
+		slow = append(slow, c)
+	}
+	for i := 0; i < 4; i++ { // every tunnel is still free
+		status, c, _ := h.request("CONNECT github.com:443 HTTP/1.1\r\n\r\n")
+		defer c.Close()
+		if !strings.Contains(status, "200") {
+			t.Fatalf("request %d beside slow ones: %q", i, status)
+		}
+	}
+	status, c, _ := h.request("CONNECT github.com:443 HTTP/1.1\r\n\r\n")
+	defer c.Close()
+	if !strings.Contains(status, "503") {
+		t.Errorf("a tunnel past the limit: %q", status)
+	}
+	// The oldest slow one was ended, and told why.
+	slow[0].SetReadDeadline(time.Now().Add(5 * time.Second))
+	b, _ := io.ReadAll(slow[0])
+	if !strings.Contains(string(b), "503") || !strings.Contains(string(b), "still sending their request") {
+		t.Errorf("the oldest slow connection got %q", b)
 	}
 }
 

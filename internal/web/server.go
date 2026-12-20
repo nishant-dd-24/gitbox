@@ -298,7 +298,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			plain(w, http.StatusForbidden, "This request did not come from Gitbox's own page.")
 			return
 		}
-	} else if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+	} else if fromOtherSite(r) {
 		// A read the browser says another site started.
 		w.WriteHeader(http.StatusForbidden)
 		return
@@ -323,6 +323,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.asset(w, r)
+}
+
+// fromOtherSite is whether the browser says another site made this
+// request. Old browsers and other programs say nothing.
+func fromOtherSite(r *http.Request) bool {
+	site := r.Header.Get("Sec-Fetch-Site")
+	return site != "" && site != "same-origin" && site != "none"
 }
 
 func (s *Server) sameOrigin(r *http.Request) bool {
@@ -388,7 +395,7 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The launch file posts from file://, whose Origin is "null"; the
-	// code form posts from this page. Any other site is refused.
+	// code form posts from the sign-in page. Any other site is refused.
 	if o := r.Header.Get("Origin"); o != "" && o != "null" && o != "http://"+s.host {
 		plain(w, http.StatusForbidden, "This sign-in did not come from Gitbox.")
 		return
@@ -402,6 +409,14 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) {
 	code := strings.ToUpper(strings.TrimSpace(r.PostForm.Get("code")))
 	if len(code) == 8 {
 		code = code[:4] + "-" + code[4:]
+	}
+	// Only the launch file has a reason to post from a "null" origin, and
+	// it holds the token. A code from one, or one the browser says another
+	// site sent, is a page guessing or using up the tries: it is refused
+	// without counting, so it cannot lock the user out.
+	if tok == "" && (r.Header.Get("Origin") == "null" || fromOtherSite(r)) {
+		plain(w, http.StatusForbidden, "This sign-in did not come from Gitbox. Open http://"+s.host+"/ and type the code there.")
+		return
 	}
 	s.mu.Lock()
 	now := s.cfg.Now()
@@ -449,6 +464,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.reissued = now
 	}
 	s.mu.Unlock()
+	// With no-referrer the browser would send the form with Origin
+	// "null", as any sandboxed page can; this way it names this page.
+	w.Header().Set("Referrer-Policy", "same-origin")
 	if again {
 		// A new code goes to the terminal, which only the user sees.
 		s.issue()
