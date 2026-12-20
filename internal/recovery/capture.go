@@ -45,8 +45,11 @@ const copyAttempts = 3
 
 // settleTime is how long a file must have been left alone for its copy to
 // count as finished work, and so at most how long each of the last looks
-// of Recheck waits.
-const settleTime = 250 * time.Millisecond
+// of Recheck waits. Tests replace it and the wait.
+var (
+	settleTime = 250 * time.Millisecond
+	settleWait = time.Sleep
+)
 
 // Capture copies the listed files from the workspace directory into the
 // store and returns a manifest for them, not yet committed. The list comes
@@ -147,7 +150,7 @@ func isFresh(st *syscall.Stat_t) bool {
 // listed in m.Changing.
 func settle(s *Store, root int, m *Manifest, fresh []freshCopy, o CaptureOptions, total int64) error {
 	for try := 1; len(fresh) > 0; try++ {
-		time.Sleep(settleTime)
+		settleWait(settleTime)
 		var again []freshCopy
 		for _, f := range fresh {
 			e := &m.Files[f.at]

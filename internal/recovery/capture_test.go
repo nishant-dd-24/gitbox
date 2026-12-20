@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -238,36 +237,26 @@ func TestCaptureWaitsForAFileBeingWritten(t *testing.T) {
 	old := filepath.Join(ws, "old.txt")
 	write(t, old, "old", 0o644)
 	copies := map[string]int{}
-	var wg sync.WaitGroup
-	afterCopy = func(p string) {
-		copies[p]++
-		if p == "old.txt" {
-			return
+	afterCopy = func(p string) { copies[p]++ }
+	// The writers go on while Capture waits. No real time passes, and every
+	// file counts as just written, however slow the computer is.
+	waits, oldTime, oldWait := 0, settleTime, settleWait
+	settleTime = time.Hour
+	settleWait = func(time.Duration) {
+		waits++
+		write(t, filepath.Join(ws, "never.txt"), strings.Repeat("x", waits+1), 0o644)
+		if waits == 1 {
+			write(t, filepath.Join(ws, "saved.txt"), "the whole document", 0o644)
+			os.Remove(filepath.Join(ws, "gone.txt"))
 		}
-		n := copies[p]
-		wg.Add(1)
-		go func() { // the writer goes on after the copy was made
-			defer wg.Done()
-			time.Sleep(60 * time.Millisecond)
-			switch {
-			case p == "saved.txt" && n == 1:
-				os.WriteFile(filepath.Join(ws, p), []byte("the whole document"), 0o644)
-			case p == "never.txt":
-				os.WriteFile(filepath.Join(ws, p), []byte(strings.Repeat("x", n+1)), 0o644)
-			case p == "gone.txt":
-				os.Remove(filepath.Join(ws, p))
-			}
-		}()
 	}
-	defer func() { afterCopy = nil }()
-	start := time.Now()
+	defer func() { afterCopy, settleTime, settleWait = nil, oldTime, oldWait }()
 	m, err := Capture(s, ws, []string{"saved.txt", "never.txt", "gone.txt", "old.txt"}, CaptureOptions{Recheck: true})
-	wg.Wait()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d > 10*copyAttempts*settleTime {
-		t.Errorf("took %v", d)
+	if waits != copyAttempts {
+		t.Errorf("waited %d times", waits)
 	}
 	got := map[string]string{}
 	for _, e := range m.Files {
@@ -290,6 +279,19 @@ func TestCaptureWaitsForAFileBeingWritten(t *testing.T) {
 	}
 	if copies["saved.txt"] != 2 || copies["never.txt"] != copyAttempts || copies["gone.txt"] != 1 || copies["old.txt"] != 1 {
 		t.Errorf("copies %v", copies)
+	}
+}
+
+// Only a file changed shortly before now is looked at again.
+func TestIsFresh(t *testing.T) {
+	for age, want := range map[time.Duration]bool{
+		0: true, settleTime / 2: true, 2 * settleTime: false, time.Hour: false,
+		-time.Hour: false, // the clock was set back
+	} {
+		st := syscall.Stat_t{Ctim: syscall.NsecToTimespec(time.Now().Add(-age).UnixNano())}
+		if got := isFresh(&st); got != want {
+			t.Errorf("changed %v ago: %v", age, got)
+		}
 	}
 }
 
