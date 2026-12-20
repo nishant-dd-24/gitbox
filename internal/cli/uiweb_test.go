@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -109,6 +110,8 @@ func TestWebSignInFromTheTerminal(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Error("no browser was opened with a desktop present")
 			}
+			for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline) && !strings.Contains(errb.String(), "open the file above yourself"); time.Sleep(20 * time.Millisecond) {
+			}
 			if !strings.Contains(errb.String(), "open the file above yourself") {
 				t.Errorf("a browser that did not open was not said: %q", errb.String())
 			}
@@ -190,6 +193,65 @@ func TestWebSignInFromTheTerminal(t *testing.T) {
 			if _, err := http.Get(addr + "/login"); err == nil {
 				t.Error("still listening after it stopped")
 			}
+		})
+	}
+}
+
+// TestOpenBrowserDoesNotWaitForTheBrowser: xdg-open leaves the browser
+// running with the output it was given. Gitbox waits for xdg-open alone,
+// stops waiting when it is told to stop, and never stops the browser.
+func TestOpenBrowserDoesNotWaitForTheBrowser(t *testing.T) {
+	for _, c := range []struct {
+		name, script string
+		cancel       bool
+		wantErr      bool
+	}{
+		{name: "browser in the background", script: "sleep 8 &\necho $! > \"$PIDFILE\"\n"},
+		{name: "browser in the foreground", script: "echo $$ > \"$PIDFILE\"\nexec sleep 8\n", cancel: true},
+		{name: "no browser", script: "echo none >&2\nexit 3\n", wantErr: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			pidfile := filepath.Join(dir, "pid")
+			if err := os.WriteFile(filepath.Join(dir, "xdg-open"), []byte("#!/bin/sh\n"+c.script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+			t.Setenv("PIDFILE", pidfile)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			readPID := func() int {
+				b, _ := os.ReadFile(pidfile)
+				pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+				return pid
+			}
+			if c.cancel {
+				go func() {
+					for readPID() == 0 && ctx.Err() == nil {
+						time.Sleep(10 * time.Millisecond)
+					}
+					cancel()
+				}()
+			}
+			start := time.Now()
+			err := openBrowser(ctx, "/nonexistent")
+			if took := time.Since(start); took > 4*time.Second {
+				t.Errorf("waited %s for the browser", took)
+			}
+			if (err != nil) != c.wantErr {
+				t.Errorf("error %v", err)
+			}
+			if c.wantErr {
+				return
+			}
+			pid := readPID()
+			if pid <= 1 {
+				t.Fatal("the stand-in browser did not start")
+			}
+			if err := syscall.Kill(pid, 0); err != nil {
+				t.Errorf("the browser was stopped: %v", err)
+			}
+			syscall.Kill(pid, syscall.SIGKILL)
 		})
 	}
 }

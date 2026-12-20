@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -94,19 +93,40 @@ func (l *lineSink) attach(to func(string)) {
 	}
 }
 
-// openBrowser opens path in the desktop's browser. Tests replace it.
+// browserLimit is how long xdg-open has to say that it could not open a
+// browser. One still running after it is running the browser itself.
+const browserLimit = 15 * time.Second
+
+// openBrowser opens path in the desktop's browser, and returns when
+// xdg-open has ended, at browserLimit, or when ctx ends. The browser is
+// the user's: it gets a session of its own, so Ctrl-C here does not
+// reach it, and it is never stopped. Tests replace openBrowser.
 var openBrowser = func(ctx context.Context, path string) error {
 	xdg, err := exec.LookPath("xdg-open")
 	if err != nil {
 		return errors.New("xdg-open is not installed")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
 	// Only the launch file's path is on the command line, never the
 	// token (D-068).
-	c := exec.CommandContext(ctx, xdg, path)
-	c.Stdin, c.Stdout, c.Stderr = nil, io.Discard, io.Discard
-	return c.Run()
+	c := exec.Command(xdg, path)
+	// Stdin, Stdout and Stderr stay nil, which is /dev/null: any writer
+	// here would be a pipe that the browser inherits and Wait waits on.
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := c.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	limit := time.NewTimer(browserLimit)
+	defer limit.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-limit.C:
+		return nil
+	case <-ctx.Done():
+		return nil
+	}
 }
 
 // hasDesktop reports whether a graphical session is there to open a
@@ -270,20 +290,27 @@ func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set
 	sayf(env.Stdout, "or open the address above and type the code %s. Either works once, for %d minutes.\n", code, int(web.TokenTTL/time.Minute))
 	sayln(env.Stdout, "Press Ctrl-C here to stop the web interface.")
 	mu.Unlock()
+	// The browser opens beside the loop below, so a slow one never keeps
+	// Ctrl-C or the end of the session waiting.
+	opened := make(chan error, 1)
 	if !opts.NoOpen && hasDesktop() {
-		if err := openBrowser(ctx, srv.LaunchPath()); err != nil {
-			sayf(env.Stderr, "gitbox: could not open a browser (%v); open the file above yourself.\n", err)
-		}
+		go func(open func(context.Context, string) error, path string) { opened <- open(ctx, path) }(openBrowser, srv.LaunchPath())
 	}
-	select {
-	case <-ctx.Done():
-		sayln(env.Stdout, "The web interface has stopped, and its sign-in file is removed.")
-		return ExitOK
-	case err := <-served:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			sayf(env.Stderr, "gitbox: the web interface stopped: %v\n", err)
-			return ExitFailure
+	for {
+		select {
+		case err := <-opened:
+			if err != nil {
+				sayf(env.Stderr, "gitbox: could not open a browser (%v); open the file above yourself.\n", err)
+			}
+		case <-ctx.Done():
+			sayln(env.Stdout, "The web interface has stopped, and its sign-in file is removed.")
+			return ExitOK
+		case err := <-served:
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				sayf(env.Stderr, "gitbox: the web interface stopped: %v\n", err)
+				return ExitFailure
+			}
+			return ExitOK
 		}
-		return ExitOK
 	}
 }
