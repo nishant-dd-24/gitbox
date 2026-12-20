@@ -30,8 +30,9 @@ var ObjectFormats = map[string]bool{"sha1": true, "sha256": true}
 
 // NewTransfer makes a transfer repository at dir, a directory that must
 // not exist yet, for the native repository whose objects directory is
-// objects and whose object format is format (git rev-parse
-// --show-object-format).
+// objects and whose object format is format, both from ObjectsOf. It is
+// refused when objects has become, or is reached through, a symbolic
+// link since then.
 func NewTransfer(dir, objects, format string) (*Transfer, error) {
 	if !ObjectFormats[format] {
 		return nil, fmt.Errorf("transfer repository: unknown object format %q", format)
@@ -42,6 +43,9 @@ func NewTransfer(dir, objects, format string) (*Transfer, error) {
 	obj, err := filepath.EvalSymlinks(objects)
 	if err != nil {
 		return nil, fmt.Errorf("transfer repository: the native objects: %w", err)
+	}
+	if obj != objects {
+		return nil, refuse("%s now leads to %s; Gitbox does not show another folder to the sandbox that reaches GitHub", objects, obj)
 	}
 	if fi, err := os.Stat(obj); err != nil || !fi.IsDir() {
 		return nil, fmt.Errorf("transfer repository: %s is not a directory", obj)

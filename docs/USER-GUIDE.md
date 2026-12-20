@@ -304,8 +304,10 @@ refused with the reason. It asks again when the folder was moved,
 replaced or made again, or when its origin changed. Refused: a folder you
 do not own, one without a `.git` directory (worktrees and submodules,
 whose `.git` is a file, are not supported yet), a bare repository, your
-home folder, `/`, anything inside Gitbox's own directories, and a folder
-another Gitbox session already has open.
+home folder, `/`, anything inside Gitbox's own directories, a folder
+another Gitbox session already has open, and, when its origin is on
+GitHub, one whose `.git/objects` is a link or whose `.git/commondir`
+names another repository.
 
 **What runs where.** Every local step (status, save, combine, switch and
 the rest) runs as your own Git would: your configuration, your name and

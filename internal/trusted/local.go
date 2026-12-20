@@ -48,7 +48,10 @@ func native(ctx context.Context, dir string, args ...string) (string, error) {
 }
 
 // ObjectsOf returns the objects directory and object format of the
-// native repository at dir, as its git reports them.
+// native repository at dir, as its git reports them. The network sandbox
+// is given that directory, so it must be the repository's own
+// .git/objects: a link there, or a .git/commondir that names another
+// repository, would show the sandbox a folder the user never opened.
 func ObjectsOf(ctx context.Context, dir string) (objects, format string, err error) {
 	out, err := native(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", "objects", "--show-object-format")
 	if err != nil {
@@ -58,7 +61,17 @@ func ObjectsOf(ctx context.Context, dir string) (objects, format string, err err
 	if len(f) != 2 || !filepath.IsAbs(f[0]) {
 		return "", "", fmt.Errorf("unexpected git rev-parse output")
 	}
-	return f[0], f[1], nil
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", "", err
+	}
+	own := filepath.Join(root, ".git", "objects")
+	if got, err := filepath.EvalSymlinks(f[0]); err != nil {
+		return "", "", err
+	} else if got != own {
+		return "", "", refuse("the objects of %s are kept in %s, outside its own .git directory; Gitbox does not show another folder to the sandbox that reaches GitHub", root, got)
+	}
+	return own, f[1], nil
 }
 
 // SeedRemotes copies the native repository's remote-tracking branches

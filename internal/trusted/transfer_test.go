@@ -2,6 +2,7 @@ package trusted
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -190,6 +191,70 @@ func TestTransferConfig(t *testing.T) {
 	if !strings.Contains(Config("sha256"), "objectFormat = sha256") || !strings.Contains(Config("sha256"), "repositoryformatversion = 1") {
 		t.Fatal("sha256 configuration")
 	}
+}
+
+// TestObjectsOutsideTheRepository: only the opened repository's own
+// objects are ever shown to the network sandbox. A link in the place of
+// .git/objects, or a .git/commondir, names some other folder, at the
+// start of a session or later in it.
+func TestObjectsOutsideTheRepository(t *testing.T) {
+	ctx := context.Background()
+	for name, redirect := range map[string]func(t *testing.T, nat, other string){
+		"objects is a link": func(t *testing.T, nat, other string) {
+			obj := filepath.Join(nat, ".git", "objects")
+			if err := os.Rename(obj, obj+".old"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(other, ".git", "objects"), obj); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"commondir": func(t *testing.T, nat, other string) {
+			if err := os.WriteFile(filepath.Join(nat, ".git", "commondir"), []byte(filepath.Join(other, ".git")+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, nat := setup(t)
+			_, other := setup(t)
+			redirect(t, nat, other)
+			obj, _, err := ObjectsOf(ctx, nat)
+			if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), filepath.Join(other, ".git", "objects")) {
+				t.Errorf("ObjectsOf: %q, %v", obj, err)
+			}
+		})
+	}
+	t.Run("a link to the repository", func(t *testing.T) {
+		_, nat := setup(t)
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(nat, link); err != nil {
+			t.Fatal(err)
+		}
+		if obj, _, err := ObjectsOf(ctx, link); err != nil || obj != filepath.Join(nat, ".git", "objects") {
+			t.Errorf("ObjectsOf: %q, %v", obj, err)
+		}
+	})
+	t.Run("replaced during the session", func(t *testing.T) {
+		_, nat := setup(t)
+		obj, format, err := ObjectsOf(ctx, nat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(obj, obj+".old"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(t.TempDir(), obj); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(t.TempDir(), "transfer")
+		if _, err := NewTransfer(dir, obj, format); !errors.Is(err, ErrRefused) {
+			t.Errorf("NewTransfer: %v", err)
+		}
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			t.Error("a refused transfer repository was made")
+		}
+	})
 }
 
 func TestTransferRefuses(t *testing.T) {

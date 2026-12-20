@@ -56,6 +56,9 @@ The claim is exactly row 3 plus the absence of any copy of the token outside the
    │
    └─ network step: sandbox (bwrap or rootless Podman, same verification as Isolated Mode)
          binds: transfer repository rw, native objects/ ro, broker socket; nothing else from the host
+                (objects/ must be the repository's own .git/objects: a link there, or a .git/commondir,
+                would bind another folder, so the session is refused; checked at the start and again
+                before every network step)
          runs:  `git` with GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL=/dev/null, a config Gitbox wrote,
                 core.hooksPath=/dev/null, no network but the broker
          broker (supervisor) adds Authorization for OWNER/REPO only, applies D-039, exists only for this step
