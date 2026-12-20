@@ -59,6 +59,11 @@ type trustedSession struct {
 // replaced in tests.
 var trustedConfirm = func(env Env, question string) bool { return confirm(env, question) }
 
+// prepareNetworkStep readies the network step's sandbox. It may restart
+// Gitbox in a systemd scope, in which case it does not return. It is
+// replaced in tests.
+var prepareNetworkStep = prepareSessionSel
+
 // openTrusted opens opts.TrustedPath for a Trusted session. On failure it
 // has said why and returns the exit status.
 func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env) (*trustedSession, int) {
@@ -135,6 +140,20 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		return fail(ExitFailure)
 	}
 
+	// The network step needs a working sandbox. Preparing it may restart
+	// Gitbox in a systemd scope, so it comes before the session writes
+	// anything: a journal or a runtime directory made earlier would look
+	// to the restarted Gitbox like a session that was interrupted.
+	var p *session.Params
+	if s.github != "" {
+		o := *opts
+		o.Repo = s.github
+		var code int
+		if p, s.sel, s.done, code = prepareNetworkStep(ctx, &o, cfg, env); p == nil {
+			return fail(code)
+		}
+	}
+
 	self, err := os.Executable()
 	if err == nil {
 		self, err = filepath.EvalSymlinks(self)
@@ -209,15 +228,7 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		sayf(env.Stderr, "gitbox: %s: %s.\n", textsafe.Line(r.Path, 300), s.why)
 		return s, -1
 	}
-	// The network step needs a working sandbox and a place in memory for
-	// its transfer repositories.
-	o := *opts
-	o.Repo = s.github
-	p, sel, done, code := prepareSessionSel(ctx, &o, cfg, env)
-	if p == nil {
-		return fail(code)
-	}
-	s.done, s.sel = done, sel
+	// The network step's transfer repositories have a place in memory.
 	s.area = s.rt.Join("transfer")
 	if err = os.Mkdir(s.area, 0o700); err != nil {
 		sayf(env.Stderr, "gitbox: %v\n", err)
@@ -228,10 +239,10 @@ func openTrusted(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		sayf(env.Stderr, "gitbox: %s\n", textsafe.Line(err.Error(), 500))
 		return fail(ExitFailure)
 	}
-	if s.policy == SignInSession && sel.Backend.Name() != "bwrap" {
+	if s.policy == SignInSession && s.sel.Backend.Name() != "bwrap" {
 		// Only bwrap passes the broker's descriptor into a sandbox that
 		// stays up (D-078 b); containers sign in for every step (18.16).
-		sayf(env.Stderr, "gitbox: the %s backend cannot keep one sign-in for the whole session, so you will sign in to GitHub for each upload and fetch.\n", sel.Backend.Name())
+		sayf(env.Stderr, "gitbox: the %s backend cannot keep one sign-in for the whole session, so you will sign in to GitHub for each upload and fetch.\n", s.sel.Backend.Name())
 		s.policy = SignInEveryOperation
 	}
 	s.steps = &session.NetworkSteps{Params: *p, Area: s.area, Objects: objects, EveryOperation: s.policy == SignInEveryOperation,

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -12,9 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/backend"
+	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
+	"github.com/nishant-dd-24/gitbox/internal/session"
 	"github.com/nishant-dd-24/gitbox/internal/trusted"
 )
 
@@ -447,6 +451,43 @@ func TestTrustedCrashSweep(t *testing.T) {
 		if _, err := os.Stat(f); err != nil {
 			t.Fatalf("Gitbox touched %s: %v", f, err)
 		}
+	}
+}
+
+// TestTrustedRestartIsNoInterruption (D-076): getting the network step's
+// sandbox ready can restart Gitbox in a systemd scope, which replaces the
+// process without any cleanup. Nothing of the session may exist by then,
+// or the restarted Gitbox reports its own first half as interrupted.
+func TestTrustedRestartIsNoInterruption(t *testing.T) {
+	dir, cfg, state := trustedSetup(t)
+	base := memoryRuntime(t)
+	trustedGit(t, dir, "remote", "add", "origin", "https://github.com/ada/app.git")
+	old := prepareNetworkStep
+	t.Cleanup(func() { prepareNetworkStep = old })
+	restarts := 0
+	prepareNetworkStep = func(_ context.Context, o *Options, _ *config.Config, _ Env) (*session.Params, *backend.Selected, func(), int) {
+		restarts++
+		if o.Repo != "ada/app" {
+			t.Errorf("prepared for %q", o.Repo)
+		}
+		if ids, _ := runtimedir.List(base); len(ids) != 0 {
+			t.Errorf("runtime directories at the restart: %v", ids)
+		}
+		// Not ScanJournals: it passes over a journal that is still open.
+		if found, _ := os.ReadDir(recovery.JournalDir(state)); len(found) != 0 {
+			t.Errorf("journals at the restart: %v", found)
+		}
+		if _, err := os.Stat(filepath.Join(state, "recovery-trusted")); !os.IsNotExist(err) {
+			t.Errorf("a recovery copy was kept before the restart: %v", err)
+		}
+		return nil, nil, nil, ExitFailure
+	}
+	if code, _, errb := runTrusted(t, "y\n", cfg, dir, "status"); code != ExitFailure || restarts != 1 {
+		t.Fatalf("exit %d after %d restarts\n%s", code, restarts, errb)
+	}
+	// The question was answered before the restart and is not asked again.
+	if _, _, errb := runTrusted(t, "", cfg, dir, "status"); restarts != 2 || strings.Contains(errb, "interrupted") {
+		t.Fatalf("second start, %d restarts:\n%s", restarts, errb)
 	}
 }
 
