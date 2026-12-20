@@ -34,7 +34,8 @@
   const button = (text, onclick, cls) => el("button", { type: "button", class: cls, onclick }, text);
 
   // api calls /api/<path>; a body makes it a POST with the CSRF header.
-  // A refusal is thrown as the API's {what, safe, next, details}.
+  // A refusal, {"problem": {what, safe, next, details}}, is thrown as
+  // what is in it.
   async function api(path, body) {
     const opt = { credentials: "same-origin", headers: {} };
     if (body !== undefined) {
@@ -60,7 +61,7 @@
       data = null;
     }
     if (!res.ok) {
-      const p = data && data.what ? data : { what: "Gitbox refused that (" + res.status + ")." };
+      const p = data && data.problem && data.problem.what ? data.problem : { what: "Gitbox refused that (" + res.status + ")." };
       p.status = res.status;
       throw p;
     }

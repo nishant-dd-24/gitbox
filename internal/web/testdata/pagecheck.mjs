@@ -807,6 +807,32 @@ const scenarios = {
     audit("trusted, workbench");
   },
 
+  // Refusals say what happened, what is safe and what to do next, in the
+  // API's words.
+  async refused() {
+    const bare = () => has("Gitbox refused that (");
+    const save = () => doc.body.querySelectorAll("#pane button").find((b) => b.textContent === "Save checkpoint");
+    await press("Save checkpoint");
+    expect(has("A file has a control character in its name.") && has("Nothing was saved.") && has("Rename it, then try again.") && has("in dir/new.txt") && !bare(), "a refused review: " + shown());
+    audit("refused review");
+    await press("Back to changes");
+    doc.getElementById("pick-all").click();
+    await settle();
+    doc.body.querySelectorAll("li.file input")[0].click();
+    await settle();
+    await press("Save checkpoint");
+    doc.getElementById("review-msg").value = " ";
+    save().click();
+    await settle();
+    expect(has("A checkpoint needs a message.") && has("Say in a few words what changed.") && !bare(), "a missing message: " + shown());
+    expect(!save().disabled, "a review that only lacks its message cannot be tried again");
+    doc.getElementById("review-msg").value = "Update a.go";
+    save().click();
+    await settle();
+    expect(has("Gitbox could not do that.") && has("the disk is full") && !bare(), "a failed checkpoint: " + shown());
+    audit("failed checkpoint");
+  },
+
   async signin() {
     expect(has("Sign in to GitHub on your phone, not on this computer") && has("ABCD-1234") && /Expires in 1[34]:\d\d/.test(shown()), "the device sign-in");
     await press("Copy code");

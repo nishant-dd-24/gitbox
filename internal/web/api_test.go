@@ -29,6 +29,8 @@ type fakeWS struct {
 	block   chan struct{} // when set, Checkpoint waits on it
 	hist    *gitop.Log    // when set, History returns it
 	ctxs    []context.Context
+	planErr func(paths []string) error // when set, PlanCheckpoint asks it
+	saveErr error                      // when set, Checkpoint fails with it
 }
 
 func (f *fakeWS) Status(ctx context.Context) (*gitop.Status, error) {
@@ -47,6 +49,11 @@ func (f *fakeWS) PlanCheckpoint(ctx context.Context, paths []string) (*app.Check
 	if len(paths) == 1 && paths[0] == "nope" {
 		return nil, &app.Problem{Kind: app.ProblemInput, What: "nope has no changes to save.", Next: "Choose from the changed files."}
 	}
+	if f.planErr != nil {
+		if err := f.planErr(paths); err != nil {
+			return nil, err
+		}
+	}
 	return &app.CheckpointPlan{Branch: "main", Files: f.st.Files, New: []string{"n.txt"}, Suggestion: "Update a.go"}, nil
 }
 
@@ -56,6 +63,9 @@ func (f *fakeWS) Checkpoint(ctx context.Context, p *app.CheckpointPlan, message 
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.saveErr != nil {
+		return nil, f.saveErr
+	}
 	f.ctxs = append(f.ctxs, ctx)
 	f.saved = append(f.saved, message)
 	return &gitop.Saved{ID: "0123456789abcdef0123456789abcdef01234567", Branch: "main"}, nil

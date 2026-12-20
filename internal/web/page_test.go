@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/uiview"
 )
@@ -73,6 +75,21 @@ func TestPageDrawsEveryView(t *testing.T) {
 		{name: "trusted", mod: func(o *Options) {
 			o.Trusted = &uiview.Trusted{Path: "/home/ada/proj", Facts: []string{"First fact.", "Second fact.", "Third fact."}}
 			o.EditCommand = ""
+		}},
+		// A review and a checkpoint fail in the API's words, not with a
+		// bare status number (F-17).
+		{name: "refused", ws: func(ws *fakeWS) {
+			ws.planErr = func(paths []string) error {
+				if len(paths) < 2 {
+					return nil
+				}
+				return &app.Problem{What: "A file has a control character in its name.", Safe: "Nothing was saved.", Next: "Rename it, then try again.", Details: "in dir/new.txt"}
+			}
+			ws.saveErr = errors.New("the disk is full")
+		}, after: func(t *testing.T, r *apiRig) {
+			if len(r.ws.saved) != 0 {
+				t.Errorf("checkpoints saved: %q", r.ws.saved)
+			}
 		}},
 		{name: "signin", after: nil},
 		{name: "teardown", after: nil},
