@@ -21,7 +21,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash"
@@ -69,7 +68,8 @@ const (
 	BestEffort = "best-effort"
 )
 
-// Entry is one file in a snapshot.
+// Entry is one file in a snapshot. Path and Link may hold any bytes a
+// Linux name can; manifest.json keeps them exactly (see jsonName).
 type Entry struct {
 	Path string `json:"path"` // relative, slash-separated, clean
 	Type string `json:"type"` // "file" or "symlink"
@@ -324,7 +324,7 @@ func (s *Store) Commit(m *Manifest) error {
 			}
 		}
 	}
-	b, err := json.MarshalIndent(m, "", " ")
+	b, err := encodeManifest(m)
 	if err != nil {
 		return err
 	}
@@ -492,14 +492,9 @@ func (s *Store) Load(session, id string) (*Manifest, error) {
 	if len(b) > maxManifestBytes {
 		return nil, fmt.Errorf("%w: manifest too large", ErrCorrupt)
 	}
-	var m Manifest
-	dec := json.NewDecoder(strings.NewReader(string(b)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
+	m, err := decodeManifest(b)
+	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCorrupt, err)
-	}
-	if dec.More() {
-		return nil, fmt.Errorf("%w: data after the manifest", ErrCorrupt)
 	}
 	if err := m.validate(); err != nil {
 		return nil, err
@@ -507,7 +502,7 @@ func (s *Store) Load(session, id string) (*Manifest, error) {
 	if m.Session != session || m.ID != id {
 		return nil, fmt.Errorf("%w: manifest names another snapshot", ErrCorrupt)
 	}
-	return &m, nil
+	return m, nil
 }
 
 // Verify reads every blob of m and checks it against its hash.

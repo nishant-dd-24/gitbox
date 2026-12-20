@@ -1,1 +1,5 @@
 bin/
+
+# Local tooling (not part of the project)
+.serena/
+.claude/settings.local.json

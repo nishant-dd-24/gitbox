@@ -73,7 +73,7 @@ func readPlan(dir string) (*uploadPlan, error) {
 	ok := p.Version == 1 && recoveryRefRe.MatchString(p.Ref) && gitobj.Valid(p.Tree) && gitobj.Valid(p.Commit) &&
 		(p.Base == "" || gitobj.Valid(p.Base)) && len(p.Files) > 0 && strings.HasSuffix(p.Message, "\n")
 	for _, f := range p.Files {
-		ok = ok && gitobj.Valid(f.ID) && f.Path != "" && !strings.ContainsAny(f.Path, "\x00\n") &&
+		ok = ok && gitobj.Valid(f.ID) && f.Path != "" && !strings.ContainsAny(string(f.Path), "\x00\n") &&
 			(f.Mode == gitobj.ModeFile || f.Mode == gitobj.ModeExec || f.Mode == gitobj.ModeSymlink)
 	}
 	if !ok {

@@ -220,9 +220,9 @@ type uploadPlan struct {
 }
 
 type uploadPlanFE struct {
-	Path string `json:"path"`
-	Mode string `json:"mode"`
-	ID   string `json:"id"`
+	Path jsonName `json:"path"`
+	Mode string   `json:"mode"`
+	ID   string   `json:"id"`
 }
 
 // Stage writes the upload into dir, which must not exist: plan.json and
@@ -237,7 +237,7 @@ func (u *Upload) Stage(s *Store, dir string) error {
 	}
 	p := uploadPlan{Version: 1, Ref: u.Ref, Base: u.Base, Tree: string(u.Tree), Commit: string(u.Commit), Message: u.Message, Time: u.When.Unix()}
 	for _, f := range u.Files {
-		p.Files = append(p.Files, uploadPlanFE{f.Path, f.Mode, string(f.ID)})
+		p.Files = append(p.Files, uploadPlanFE{jsonName(f.Path), f.Mode, string(f.ID)})
 		var data []byte
 		if f.Type == "symlink" {
 			data = []byte(f.Link)
