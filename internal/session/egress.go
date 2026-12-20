@@ -37,10 +37,6 @@ func startEgress(n config.Network, path string, resolve func(context.Context, st
 	if err != nil {
 		return nil, err
 	}
-	local, err := egress.LocalAddrs()
-	if err != nil {
-		return nil, err
-	}
 	l, err := net.Listen("unix", path)
 	if err != nil {
 		return nil, err
@@ -48,7 +44,6 @@ func startEgress(n config.Network, path string, resolve func(context.Context, st
 	p := &egress.Proxy{
 		Rules:     rules,
 		Upstream:  strings.TrimPrefix(n.UpstreamProxy, "http://"),
-		Local:     local,
 		Log:       log,
 		Resolve:   resolve,
 		OnFailure: onFailure,

@@ -157,7 +157,9 @@ func newHarness(t *testing.T, rules []string, dns map[string][]string, configure
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", echo.Addr().String())
 		},
-		Local:         map[netip.Addr]bool{netip.MustParseAddr("93.184.216.1"): true},
+		Local: func() (map[netip.Addr]bool, error) {
+			return map[netip.Addr]bool{netip.MustParseAddr("93.184.216.1"): true}, nil
+		},
 		HeaderTimeout: 2 * time.Second,
 	}
 	for _, f := range configure {
@@ -259,6 +261,44 @@ func TestProxyRefusals(t *testing.T) {
 	defer h.mu.Unlock()
 	if len(h.dialed) != 0 {
 		t.Fatalf("refused requests dialled %v", h.dialed)
+	}
+}
+
+// TestProxyLocalAddressesChange: an address the host takes during the
+// session is refused from then on, and no connection is made while the
+// host's addresses cannot be read.
+func TestProxyLocalAddressesChange(t *testing.T) {
+	var mu sync.Mutex
+	local, lerr := map[netip.Addr]bool{}, error(nil)
+	h := newHarness(t, []string{"vpn.example.org"}, map[string][]string{"vpn.example.org": {"93.184.216.7"}}, func(p *Proxy) {
+		p.Local = func() (map[netip.Addr]bool, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return local, lerr
+		}
+	})
+	for _, c := range []struct {
+		name, want string
+		change     func()
+	}{
+		{"another host's address", "200", func() {}},
+		{"now the host's own", "403", func() { local = map[netip.Addr]bool{netip.MustParseAddr("93.184.216.7"): true} }},
+		{"unreadable", "502", func() { local, lerr = nil, errors.New("no netlink") }},
+		{"another host's again", "200", func() { lerr = nil }},
+	} {
+		mu.Lock()
+		c.change()
+		mu.Unlock()
+		status, conn, _ := h.request("CONNECT vpn.example.org:443 HTTP/1.1\r\n\r\n")
+		conn.Close()
+		if !strings.HasPrefix(status, "HTTP/1.1 "+c.want+" ") {
+			t.Errorf("%s: status %q, want %s", c.name, status, c.want)
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.dialed) != 2 {
+		t.Errorf("dialled %v, want two connections", h.dialed)
 	}
 }
 

@@ -76,8 +76,11 @@ type Proxy struct {
 	// Resolve and Dial are replaceable for tests.
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 	Dial    func(ctx context.Context, addr string) (net.Conn, error)
-	// Local holds the host's own addresses (LocalAddrs), never dialled.
-	Local map[netip.Addr]bool
+	// Local gives the host's own addresses, never dialled; default
+	// LocalAddrs. It is asked for every connection, because the host can
+	// take a new address (a VPN, another network) during a session. A
+	// connection is refused when it fails.
+	Local func() (map[netip.Addr]bool, error)
 
 	// OnFailure, if set, is called once if the proxy stops serving other
 	// than by Close, or a connection's handler panics (PLAN 9.2). The
@@ -128,6 +131,9 @@ func (p *Proxy) Serve(l net.Listener) error {
 	rate := ratelimit.New(p.Rate, p.Burst)
 	if p.Resolve == nil {
 		p.Resolve = defaultResolve
+	}
+	if p.Local == nil {
+		p.Local = LocalAddrs
 	}
 	if p.Dial == nil {
 		d := &net.Dialer{}
@@ -349,10 +355,14 @@ func (p *Proxy) connect(ctx context.Context, host string, port int) (net.Conn, *
 	if err != nil || len(addrs) == 0 {
 		return nil, refuse(502, "cannot resolve %s", host)
 	}
+	local, err := p.Local()
+	if err != nil {
+		return nil, refuse(502, "cannot read this computer's own addresses")
+	}
 	var ok []netip.Addr
 	for _, a := range addrs {
 		a = a.Unmap()
-		if Forbidden(a) || p.Local[a] {
+		if Forbidden(a) || local[a] {
 			// One bad answer taints the name: refuse rather than pick
 			// around it (DNS rebinding, split-horizon names).
 			return nil, refuse(403, "%s resolves to a host or private address (%s)", host, a)
