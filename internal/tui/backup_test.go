@@ -41,7 +41,7 @@ func TestBackupScreen(t *testing.T) {
 		Copy: func(_ context.Context, p string) error { dbCalls = append(dbCalls, "copy "+p); return nil },
 		Make: func(_ context.Context, p string) error { dbCalls = append(dbCalls, "make "+p); return nil }}
 	hn := newHarness(t, Options{App: &fakeWorkspace{st: status()}, Backup: link, Databases: dbs, Level: config.Beginner, LevelChosen: true, Explain: true}, 100, 40)
-	hn.has("Your work is only on this PC: nobody is signed in to GitHub", "s signs in.", "Changed files (2)")
+	hn.has("Nobody is signed in to GitHub, so nothing is backed up", "s signs in.", "Changed files (2)")
 
 	// The code comes by itself, and can wait.
 	hn.m.Update(signInMsg{uri: "https://github.com/login/device", code: "ABCD-1234", expires: at})

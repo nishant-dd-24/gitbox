@@ -128,13 +128,13 @@ func (s BackupState) Words() []string {
 	case before && s.Trouble != "":
 		w = append(w, "There is no new backup of your work on GitHub yet: "+sentence(s.Trouble), s.Had()+".", "Gitbox tries again every few minutes.")
 	case s.Account == "" && !s.CanSign:
-		w = append(w, "Your work is only on this PC: Gitbox is not set up here to sign in to GitHub, where it would back it up.")
+		w = append(w, "Gitbox is not set up here to sign in to GitHub, so what you do here is only on this PC.")
 	case s.Account == "" && s.Why != "" && s.Time.IsZero():
-		w = append(w, s.Why+" Your work is only on this PC.")
+		w = append(w, s.Why+" What you do here is only on this PC.")
 	case s.Account == "" && s.Why != "":
 		w = append(w, s.Why+" GitHub has your work as it was at "+at+"; what came later is only on this PC.")
 	case s.Account == "" && s.Time.IsZero():
-		w = append(w, "Your work is only on this PC: nobody is signed in to GitHub, where Gitbox would back it up.")
+		w = append(w, "Nobody is signed in to GitHub, so nothing is backed up: what you do here is only on this PC.")
 	case s.Account == "":
 		w = append(w, "Nobody is signed in to GitHub any more. It has your work as it was at "+at+"; what came later is only on this PC.")
 	case s.Trouble != "" && s.Time.IsZero():

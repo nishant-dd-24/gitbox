@@ -825,7 +825,7 @@ const scenarios = {
 
   async backup() {
     expect(has("ABCD-1234") && has("Everyone who can see octo/web on GitHub can see it") && !has("The operation that is running"), "the code, and who can see a backup");
-    expect(has("nobody is signed in to GitHub"), "nothing is backed up yet");
+    expect(has("Nobody is signed in to GitHub, so nothing is backed up"), "nothing is backed up yet");
     audit("backup, sign-in");
     await press("Not now");
     for (let i = 0; i < 40 && has("ABCD-1234"); i++) await sleep(50);

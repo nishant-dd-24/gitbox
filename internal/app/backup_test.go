@@ -20,10 +20,10 @@ func TestBackupWords(t *testing.T) {
 		want string
 	}{
 		"not set up":   {in(BackupState{}), false, "not set up here to sign in"},
-		"nobody":       {in(BackupState{CanSign: true}), false, "nobody is signed in"},
+		"nobody":       {in(BackupState{CanSign: true}), false, "Nobody is signed in to GitHub, so nothing is backed up"},
 		"ran out":      {in(BackupState{CanSign: true, Time: at}), false, "any more. It has your work as it was at 14:32"},
 		"locked":       {in(BackupState{CanSign: true, Time: at, Why: "Gitbox signed out of GitHub at 14:33, because Windows was locked."}), false, "was locked. GitHub has your work as it was at 14:32; what came later is only on this PC."},
-		"locked first": {in(BackupState{CanSign: true, Why: "Gitbox signed out of GitHub at 14:33."}), false, "at 14:33. Your work is only on this PC."},
+		"locked first": {in(BackupState{CanSign: true, Why: "Gitbox signed out of GitHub at 14:33."}), false, "at 14:33. What you do here is only on this PC."},
 		"back again":   {in(BackupState{Account: "a", Time: at, Why: "Gitbox signed out of GitHub at 14:33."}), true, "Backed up to GitHub at 14:32."},
 		"first":        {in(BackupState{Account: "a"}), false, "is backing up your work"},
 		"all":          {in(BackupState{Account: "a", Time: at, All: true}), true, "Everything you had at 14:32 is on GitHub."},
