@@ -859,11 +859,6 @@ func (a *API) setLevel(w http.ResponseWriter, r *http.Request) {
 // The events stream (Server-Sent Events): sign-in codes, teardowns,
 // notes, the level, what is running, and the end.
 func (a *API) events(w http.ResponseWriter, r *http.Request) {
-	fl, ok := w.(http.Flusher)
-	if !ok {
-		w.WriteHeader(http.StatusInternalServerError)
-		return
-	}
 	ch := make(chan event, 64)
 	a.mu.Lock()
 	a.subs[ch] = true
@@ -873,6 +868,17 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 		delete(a.subs, ch)
 		a.mu.Unlock()
 	}()
+	stream(w, r, ch, a.ctx.Done())
+}
+
+// stream writes the events that come on ch until the reader leaves, over is
+// closed, or one of them is the last.
+func stream(w http.ResponseWriter, r *http.Request, ch <-chan event, over <-chan struct{}) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprint(w, ": gitbox\n\n")
@@ -883,7 +889,7 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
-		case <-a.ctx.Done():
+		case <-over:
 			return
 		case <-tick.C:
 			fmt.Fprint(w, ": still here\n\n")
@@ -894,9 +900,9 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 			}
 			// JSON has no raw newlines, so one data line carries it.
 			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.kind, b)
-			if e.kind == "ending" {
-				// Nothing follows the ending; closing the stream lets
-				// the server stop without cutting the page off.
+			if e.kind == "ending" || e.kind == "opened" {
+				// Nothing follows it; closing the stream lets the server
+				// stop without cutting the page off.
 				fl.Flush()
 				return
 			}

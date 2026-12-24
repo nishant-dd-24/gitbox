@@ -10,6 +10,7 @@ import { drawPreflight, drawDetails } from "./details.js";
 import { drawHelp, showHelp } from "./help.js";
 import { askEnd, drawEnding } from "./finish.js";
 import { openEvents } from "./live.js";
+import { drawHome, homeBar } from "./home.js";
 
 function isolation() {
   const st = S.state;
@@ -47,6 +48,13 @@ export const middle = (s, n) => (s.length <= n ? s : s.slice(0, Math.ceil(n / 2)
 export function drawLedger() {
   const st = S.state;
   byId("ledger").hidden = false;
+  byId("places").hidden = !!st.home;
+  byId("mode").hidden = managedMode(); // Details has the level; the buttons say what runs
+  byId("help").onclick = () => showHelp(!S.help);
+  if (st.home) {
+    homeBar();
+    return drawHelp();
+  }
   const name = managedMode() ? st.repo.split("/").pop() : st.repo;
   byId("repo").textContent = middle(name, 24); // the whole of it is in Details
   for (const v of ["work", "history", "details"]) {
@@ -55,7 +63,6 @@ export function drawLedger() {
     else a.removeAttribute("aria-current");
   }
   byId("isolation").textContent = isolation();
-  byId("mode").hidden = managedMode(); // Details has the level; the buttons say what runs
   byId("isolation").classList.toggle("trusted", !!st.trusted);
   const sel = byId("level");
   if (!sel.options.length) {
@@ -64,7 +71,6 @@ export function drawLedger() {
   }
   sel.value = st.level;
   byId("end").onclick = askEnd;
-  byId("help").onclick = () => showHelp(!S.help);
   byId("who").textContent = st.backup ? middle(st.backup.account, 24) : "";
   drawBusy();
   drawHelp();
@@ -112,6 +118,11 @@ export async function refreshState() {
 export function route() {
   if (S.ending) return;
   const st = S.state;
+  if (st.home) {
+    if (S.signIn && !S.putOff) drawSignIn();
+    if (S.view !== "connect") drawHome();
+    return;
+  }
   if (st.blocked.length || !st.levelChosen) {
     S.view = "preflight";
     return drawPreflight();

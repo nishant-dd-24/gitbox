@@ -8,6 +8,7 @@ import { loadStatus, drawAll } from "./work.js";
 import { loadRecovery } from "./history.js";
 import { drawDetails } from "./details.js";
 import { drawEnding } from "./finish.js";
+import { gotHome } from "./home.js";
 import { drawBusy, drawLedger, refreshState, route, setTheme } from "./main.js";
 
 // lostContact is called when the stream of events breaks. A browser goes on
@@ -117,6 +118,9 @@ export function openEvents() {
     if (!byId("ledger").hidden) drawLedger(); // who is signed in
     if (b.signOut && S.view === "connect" && !S.signIn) drawSignIn();
   });
+  on("home", gotHome);
+  // The project's own page is at this address now.
+  on("opened", () => { es.close(); location.reload(); });
   on("next", (n) => {
     if (S.status) S.status.next = n;
     drawAll();

@@ -33,8 +33,6 @@ func TestPageDrawsEveryView(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not on the PATH; the page's views are not checked here")
 	}
-	assets, _ := filepath.Abs("assets")
-	script, _ := filepath.Abs("testdata/pagecheck.mjs")
 	long := strings.Repeat("deeply/nested/", 8) + "file-with-a-long-name.go"
 	var kept uistate.Prefs
 	cases := []struct {
@@ -311,30 +309,37 @@ func TestPageDrawsEveryView(t *testing.T) {
 					r.ws.backup.show(true)
 				}
 			}
-			cookie := pageSignIn(t, srv, base)
-			cmd := exec.Command(node, "--experimental-vm-modules", "--no-warnings", script)
-			cmd.Env = append(os.Environ(), "GITBOX_BASE="+base, "GITBOX_COOKIE="+cookie, "GITBOX_ASSETS="+assets, "SCENARIO="+c.name)
-			var out, errb bytes.Buffer
-			cmd.Stdout, cmd.Stderr = &out, &errb
-			if err := cmd.Run(); err != nil {
-				t.Fatalf("node: %v\n%s", err, errb.String())
-			}
-			var res struct{ Failures, Seen []string }
-			if err := json.Unmarshal(out.Bytes(), &res); err != nil {
-				t.Fatalf("pagecheck: %v\n%s\n%s", err, out.String(), errb.String())
-			}
-			for _, f := range res.Failures {
-				t.Error(f)
-			}
-			if t.Failed() || testing.Verbose() {
-				for _, s := range res.Seen {
-					t.Log(s)
-				}
-			}
+			runPage(t, node, c.name, base, pageSignIn(t, srv, base))
 			if c.after != nil {
 				c.after(t, r)
 			}
 		})
+	}
+}
+
+// runPage runs one of pagecheck.mjs's scenarios against a running server.
+func runPage(t *testing.T, node, name, base, cookie string) {
+	t.Helper()
+	assets, _ := filepath.Abs("assets")
+	script, _ := filepath.Abs("testdata/pagecheck.mjs")
+	cmd := exec.Command(node, "--experimental-vm-modules", "--no-warnings", script)
+	cmd.Env = append(os.Environ(), "GITBOX_BASE="+base, "GITBOX_COOKIE="+cookie, "GITBOX_ASSETS="+assets, "SCENARIO="+name)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("node: %v\n%s", err, errb.String())
+	}
+	var res struct{ Failures, Seen []string }
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("pagecheck: %v\n%s\n%s", err, out.String(), errb.String())
+	}
+	for _, f := range res.Failures {
+		t.Error(f)
+	}
+	if t.Failed() || testing.Verbose() {
+		for _, s := range res.Seen {
+			t.Log(s)
+		}
 	}
 }
 

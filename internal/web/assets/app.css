@@ -169,6 +169,30 @@ legend { font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 .qr svg { display: block; width: 100%; }
 .fine { font-size: var(--text-ui); overflow-wrap: anywhere; }
 
+/* Home: the projects, one below the other, each with its button. */
+#home > * { max-width: var(--reading-width); min-width: 0; }
+.projects { border-top: var(--border-width) solid var(--border-hairline); }
+.projects li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-6); padding: var(--space-4) 0; border-bottom: var(--border-width) solid var(--border-hairline); }
+.projects li > div { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-ui); }
+.projects button { flex: none; min-height: var(--control-height-main); min-width: var(--space-20); }
+.others, .address, .begin { display: grid; gap: var(--space-4); }
+.others .projects li { padding: var(--space-2) 0; }
+.others .projects button { min-height: var(--control-height); }
+.address { gap: var(--space-2); }
+.address label, .field { font-size: var(--text-ui); font-weight: var(--weight-medium); }
+.field { display: grid; gap: var(--space-2); }
+.address input, .field input { flex: 1 1 18rem; min-width: 0; min-height: var(--control-height-main); font-weight: var(--weight-regular); }
+.address button { min-height: var(--control-height-main); }
+input::placeholder { color: var(--ink-secondary); opacity: 1; }
+.steps .address { margin-top: var(--space-3); }
+.begin p { max-width: none; }
+.begin ol { display: grid; gap: var(--space-3); }
+.begin li { display: grid; grid-template-columns: var(--control-height-small) minmax(0, 1fr); gap: 0 var(--space-3); }
+.begin .no { font-weight: var(--weight-semibold); color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
+.amount { font-variant-numeric: tabular-nums; }
+.message { display: grid; gap: var(--space-3); margin-top: var(--space-3); padding: var(--space-4); background: var(--bg-recessed); border-radius: var(--radius-control); }
+.message .words { white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+
 /* Work from a session that was cut off (spec C). */
 .strip { background: var(--bg-recessed); border-bottom: var(--border-width) solid var(--border-hairline); }
 .strip .in { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); align-items: center; padding-block: var(--space-2); font-size: var(--text-ui); }

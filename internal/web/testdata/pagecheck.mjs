@@ -247,6 +247,7 @@ const loc = {
     setTimeout(() => (winListeners.hashchange || []).forEach((f) => f({})), 0);
   },
   assign(u) { this.assigned = u; },
+  reload() { this.reloads = (this.reloads || 0) + 1; },
 };
 const clip = [];
 
@@ -680,7 +681,7 @@ async function go(h) {
 
 // ---- Scenarios. ----
 
-const headline = () => doc.getElementById("headline").textContent;
+const headline = () => (doc.getElementById("headline") || { textContent: "" }).textContent;
 const mainAct = () => doc.body.querySelectorAll("main button.primary").filter(visible).map((b) => b.textContent.trim()).join("|");
 const facts = () => shown(doc.getElementById("where"));
 const rowNamed = (name) => doc.body.querySelectorAll("button.row").find((b) => b.querySelector(".n").textContent === name);
@@ -1306,6 +1307,98 @@ const scenarios = {
     answer = null;
     await press("Try again");
     expect(mainAct() === "Save checkpoint", "Work, after trying again");
+  },
+
+  // Home, the first time: sign in, choose the one project, and its page.
+  async homeFirst() {
+    expect(headline() === "Get your project in three steps" && mainAct() === "Sign in to GitHub" && doc.title === "Gitbox", "the first start: " + shown());
+    expect(doc.getElementById("places").hidden && buttonNamed("Close Gitbox") && !buttonNamed("End session"), "the bar of Home: " + shown(doc.getElementById("ledger")));
+    audit("home, the first time");
+    await press("How to begin");
+    expect(has("Create an empty project on github.com") && buttonNamed("How to begin").getAttribute("aria-expanded") === "true", "how to begin");
+    audit("home, how to begin");
+    await press("How to begin");
+    await press("Or paste its address");
+    expect(doc.activeElement === doc.getElementById("address"), "the keyboard is not in the address");
+    await press("Sign in to GitHub");
+    await until("the code", () => has("ABCD-1231"));
+    audit("home, the code");
+    await press("Get a new code");
+    await until("another code", () => has("ABCD-1232"));
+    await until("the project to choose", () => headline() === "Choose your project" && mainAct() === "Get");
+    expect(has("CampusEvents") && has("of wad-lab") && has("asha-k") && buttonNamed("Sign out"), "the one project: " + shown());
+    audit("home, one project");
+    await press("Get");
+    await until("the project's page", () => loc.reloads === 1);
+  },
+
+  // Without a sign-in there is the address: mistakes, a refusal, a stop.
+  async homeAddress() {
+    expect(mainAct() === "Get the project" && !buttonNamed("Sign in to GitHub"), "without a GitHub app: " + shown());
+    const get = async (s) => { doc.getElementById("address").value = s; doc.body.querySelector("form").dispatch("submit"); await settle(); };
+    await get("https://example.com/a b");
+    expect(has("\u201chttps://example.com/a b\u201d is not the address of a project on GitHub.") && doc.getElementById("address").value === "https://example.com/a b", "a mistake is named and kept: " + shown());
+    audit("home, a mistake");
+    await get("");
+    expect(has("There is no address yet."), "no address");
+    await get("github.com/octo/Broken");
+    await until("the refusal", () => has("GitHub did not allow that for octo/Broken."));
+    await get("octo/Slow");
+    await until("the amount", () => has("12.4 MB so far") && headline() === "Getting Slow from GitHub");
+    expect(doc.title === "Getting Slow from GitHub" && doc.getElementById("end").disabled, "the window while it downloads");
+    audit("home, a download");
+    await press("Stop");
+    await until("the end of it", () => has("Stopped. Nothing was downloaded, and no folder is left behind."));
+    audit("home, stopped");
+    await get("octo/StudentWeb");
+    await until("the project's page", () => loc.reloads === 1);
+  },
+
+  async homeList() {
+    await until("the rows", () => has("Last used today at 13:20 by asha-k. GitHub has all of it."));
+    expect(headline() === "Projects on this PC" && mainAct() === "" && buttonNamed("Get it again"), "nobody is signed in, so no project stands out: " + mainAct());
+    audit("home, four projects");
+    const open = (name) => doc.body.querySelectorAll("#home li button").find((b) => b.getAttribute("aria-label") === "Open, " + name);
+    open("Sick").click();
+    await until("why it did not open", () => has("Gitbox could not open the project."));
+    expect(!shown().includes("access denied") || doc.body.querySelector("details"), "the details are put away");
+    audit("home, not opened");
+    await press("Get another project from GitHub");
+    await until("the code", () => has("ABCD-1231"));
+    await press("Not now");
+    await until("the list again", () => headline() === "Projects on this PC");
+    await press("Get another project from GitHub");
+    await until("the account's projects", () => has("Your other projects on GitHub") && has("Project0"));
+    expect(mainAct() === "Open" && open("CampusEvents").className === "primary", "the project that asha-k used last: " + mainAct());
+    const get = () => doc.body.querySelectorAll(".others li").length;
+    expect(get() === 40 && has("And 210 more projects."), "forty at first: " + get());
+    audit("home, 250 projects");
+    doc.getElementById("find").value = "project24"; doc.getElementById("find").dispatch("input");
+    await settle();
+    expect(get() === 11, "what is looked for: " + get());
+    doc.getElementById("find").value = "xyz"; doc.getElementById("find").dispatch("input");
+    await settle();
+    expect(has("None of your projects has that in its name."), "nothing is found");
+    await press("Help");
+    expect(has("Why does it need my phone?") && !buttonNamed("Copy a report"), "Home's help");
+    audit("home, help");
+    await press("Sign out");
+    await until("signed out", () => buttonNamed("Close Gitbox") && has("Signed out of GitHub."));
+    open("CampusEvents").click();
+    await until("the project's page", () => loc.reloads === 1);
+  },
+
+  // Projects that are open in another window of Gitbox's.
+  async homeOpen() {
+    await until("the rows", () => has("It is open in a Gitbox window."));
+    expect(mainAct() === "Show it", "the open one stands out: " + mainAct());
+    const show = (name) => doc.body.querySelectorAll("#home li button").find((b) => b.getAttribute("aria-label") === "Show it, " + name).click();
+    show("Dead");
+    await until("that it did not answer", () => has("The window in which Dead is open did not answer."));
+    audit("home, no answer");
+    show("Live");
+    await until("the last words", () => has("Live is open in its own window"));
+    audit("home, shown");
   },
 
   async signin() {

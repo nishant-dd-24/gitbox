@@ -65,7 +65,8 @@ type Config struct {
 	// after the last pair was used, expired or ended by wrong codes (at
 	// most once a minute, so the terminal shows each one).
 	NewCode func(launchPath, shortCode string)
-	// API serves /api/; requests reach it only after every check.
+	// API serves /api/; requests reach it only after every check. SetAPI
+	// puts another one in its place.
 	API http.Handler
 	// Now is the clock (time.Now when nil).
 	Now func() time.Time
@@ -80,6 +81,7 @@ type Server struct {
 	srv  *http.Server
 
 	mu         sync.Mutex
+	api        http.Handler
 	token      string // the launch token, "" once spent
 	code       string // the short code, "" once spent
 	codeFails  int
@@ -120,7 +122,7 @@ func Listen(cfg Config) (*Server, error) {
 		}
 		return nil, err
 	}
-	s := &Server{cfg: cfg, ln: ln, port: ln.Addr().(*net.TCPAddr).Port, stop: make(chan struct{})}
+	s := &Server{cfg: cfg, api: cfg.API, ln: ln, port: ln.Addr().(*net.TCPAddr).Port, stop: make(chan struct{})}
 	s.sessCtx, s.endSession = context.WithCancel(context.Background())
 	s.endSession()
 	s.host = "127.0.0.1:" + strconv.Itoa(s.port)
@@ -140,6 +142,21 @@ func Listen(cfg Config) (*Server, error) {
 		ErrorLog: log.New(io.Discard, "", 0),
 	}
 	return s, nil
+}
+
+// SetAPI has another handler serve /api/ from now on: a project's takes the
+// place of Home's. The sign-in to the page stays; what the first one handed
+// out, a review above all, means nothing to the second.
+func (s *Server) SetAPI(h http.Handler) {
+	s.mu.Lock()
+	s.api = h
+	s.mu.Unlock()
+}
+
+func (s *Server) handler() http.Handler {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.api
 }
 
 // Port is the port the server listens on.
@@ -388,7 +405,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.session(w, r)
 			return
 		}
-		if s.cfg.API == nil {
+		api := s.handler()
+		if api == nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -399,7 +417,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		defer context.AfterFunc(sess, cancel)()
-		s.cfg.API.ServeHTTP(w, r.WithContext(ctx))
+		api.ServeHTTP(w, r.WithContext(ctx))
 		return
 	}
 	s.asset(w, r)
@@ -616,7 +634,7 @@ func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
 
 // theme is "light" or "dark" where the user chose one, else "".
 func (s *Server) theme() string {
-	a, ok := s.cfg.API.(interface{ Theme() string })
+	a, ok := s.handler().(interface{ Theme() string })
 	if !ok {
 		return ""
 	}

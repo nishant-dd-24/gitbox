@@ -1,0 +1,251 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/app"
+)
+
+// homeRig is Home behind a real Server, with a command line of the test's.
+type homeRig struct {
+	*Home
+	srv    *Server
+	base   string
+	api    *apiRig // the project's, once one is open
+	ended  chan struct{}
+	mu     sync.Mutex
+	did    []string
+	rows   []HomeRow
+	repos  []string
+	signIn func(context.Context) (string, error)
+}
+
+func (r *homeRig) say(what string) {
+	r.mu.Lock()
+	r.did = append(r.did, what)
+	r.mu.Unlock()
+}
+
+func (r *homeRig) said() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Join(r.did, " ")
+}
+
+func newHomeRig(t *testing.T, rows []HomeRow, mod func(*homeRig, *HomeOptions)) *homeRig {
+	t.Helper()
+	r := &homeRig{rows: rows, ended: make(chan struct{}, 1), api: newAPIRig(t, managedPage)}
+	ctx, cancel := context.WithCancel(context.Background())
+	o := HomeOptions{
+		Version: "test",
+		Rows: func() ([]HomeRow, error) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			out := append([]HomeRow{}, r.rows...)
+			for i := range out {
+				out[i].State, out[i].Words = HomeReading, ""
+			}
+			return out, nil
+		},
+		Look: func(_ context.Context, row HomeRow, account string) HomeRow {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			for _, x := range r.rows {
+				if x.ID == row.ID {
+					x.Mine = account != "" && strings.Contains(x.Words, "by "+account)
+					return x
+				}
+			}
+			return row
+		},
+		Repo: func(s string) string {
+			s = strings.TrimPrefix(s, "github.com/")
+			if strings.Count(s, "/") != 1 || strings.Contains(s, " ") {
+				return ""
+			}
+			return s
+		},
+		Show: func(_ context.Context, id string) error {
+			r.say("show:" + id)
+			if id == "dead" {
+				return errors.New("nobody there")
+			}
+			return nil
+		},
+		End: func() { r.ended <- struct{}{} },
+	}
+	if mod != nil {
+		mod(r, &o)
+	}
+	r.Home = NewHome(ctx, o)
+	dir := t.TempDir()
+	os.Chmod(dir, 0o700)
+	srv, err := Listen(Config{RuntimeDir: dir, API: r.Home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.srv, r.base = srv, "http://127.0.0.1:"+strconv.Itoa(srv.Port())
+	go srv.Serve()
+	go func() { // the command line's part
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case c := <-r.Chosen():
+				r.say("open:" + c.ID + c.Repo)
+				switch {
+				case strings.HasSuffix(c.Repo, "/Broken"):
+					r.Failed(&app.Problem{What: "GitHub did not allow that for octo/Broken.", Safe: "Nothing was downloaded.", Next: "Ask its owner."})
+				case strings.HasSuffix(c.Repo, "/Slow"):
+					r.Progress(12_400_000)
+					<-c.Ctx.Done()
+					r.Failed(nil)
+				case c.ID == "sick":
+					r.Failed(errors.New("open C:\\x: access denied"))
+				default:
+					r.srv.SetAPI(r.api.api)
+					r.Opened()
+				}
+			}
+		}
+	}()
+	t.Cleanup(func() { cancel(); srv.Close(); r.Wait() })
+	return r
+}
+
+func homeRows() []HomeRow {
+	return []HomeRow{
+		{ID: "one", Repo: "wad-lab/CampusEvents", Name: "CampusEvents", State: HomeReady, Words: "Last used today at 13:20 by asha-k. GitHub has all of it."},
+		{ID: "two", Repo: "octo/StudentWeb", Name: "StudentWeb", State: HomeReady, Words: "Last used yesterday at 16:40 by rohan-m. 2 checkpoints are only on this PC."},
+		{ID: "gone", Repo: "octo/Old", Name: "Old", State: HomeGone, Words: "Its folder is not on this PC any more. Gitbox still has copies of its files."},
+		{ID: "sick", Repo: "octo/Sick", Name: "Sick", State: HomeReady, Words: "Gitbox could not look at it."},
+	}
+}
+
+func TestHomePage(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on the PATH; Home is not checked here")
+	}
+	signsIn := func(r *homeRig, o *HomeOptions) {
+		yes := make(chan bool, 1)
+		n := 0
+		o.SignIn = func(ctx context.Context) (string, error) {
+			n++
+			r.say("signin")
+			for len(yes) > 0 {
+				<-yes
+			}
+			r.ShowSignIn(&SignInCode{URI: "https://github.com/login/device", Code: fmt.Sprintf("ABCD-123%d", n), Expires: time.Now().Add(15 * time.Minute)})
+			defer func() { r.ShowSignIn(nil) }()
+			if n == 1 {
+				select {
+				case <-yes:
+					return "", nil
+				case <-ctx.Done():
+					return "", ctx.Err()
+				}
+			}
+			time.Sleep(300 * time.Millisecond)
+			return "asha-k", nil
+		}
+		o.Later = func() { yes <- true }
+		o.SignOut = func(context.Context) error { r.say("signout"); return nil }
+		o.Repos = func(context.Context) ([]string, error) { return r.repos, nil }
+	}
+	for name, c := range map[string]struct {
+		rows  []HomeRow
+		repos []string
+		mod   func(*homeRig, *HomeOptions)
+		did   string
+	}{
+		"homeFirst":   {repos: []string{"wad-lab/CampusEvents"}, mod: signsIn, did: "signin signin open:wad-lab/CampusEvents"},
+		"homeAddress": {did: "open:octo/Broken open:octo/Slow open:octo/StudentWeb"},
+		"homeList":    {rows: homeRows(), mod: signsIn, did: "open:sick signin signin signout open:one"},
+		"homeOpen": {rows: append(homeRows(), HomeRow{ID: "dead", Repo: "octo/Dead", Name: "Dead", State: HomeOpen, Words: "It is open in a Gitbox window."},
+			HomeRow{ID: "live", Repo: "octo/Live", Name: "Live", State: HomeOpen, Words: "It is open in a Gitbox window."}), did: "show:dead show:live"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newHomeRig(t, c.rows, c.mod)
+			if r.repos = c.repos; name == "homeList" {
+				for i := 0; i < 250; i++ {
+					r.repos = append(r.repos, fmt.Sprintf("team-%d/Project%d", i%9, i))
+				}
+				r.repos = append(r.repos, "octo/StudentWeb") // it is here already
+			}
+			runPage(t, node, name, r.base, pageSignIn(t, r.srv, r.base))
+			if got := r.said(); got != c.did {
+				t.Errorf("the page asked for %q, not %q", got, c.did)
+			}
+			if name == "homeOpen" {
+				select {
+				case <-r.ended:
+				case <-time.After(2 * time.Second):
+					t.Error("Home did not end after it showed the other window")
+				}
+			}
+		})
+	}
+}
+
+// Home answers nothing that needs a project, and the project's page nothing
+// that Home had handed out; the sign-in to the page stays.
+func TestHomeMakesWay(t *testing.T) {
+	r := newHomeRig(t, homeRows(), nil)
+	cookie := pageSignIn(t, r.srv, r.base)
+	r.srv.mu.Lock()
+	csrf := r.srv.csrf
+	r.srv.mu.Unlock()
+	ask := func(path, body string) (int, string) {
+		req, _ := http.NewRequest("POST", r.base+"/api/"+path, strings.NewReader(body))
+		req.Header.Set("Cookie", cookie)
+		req.Header.Set("Origin", r.base)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(csrfHeader, csrf)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	if code, b := ask("run", `{"id":"x"}`); code != 409 || !strings.Contains(b, "No project is open.") {
+		t.Errorf("run before a project is open: %d %s", code, b)
+	}
+	if code, b := ask("home/open", `{"id":"../../x"}`); code != 409 || !strings.Contains(b, "not in the list any more") {
+		t.Errorf("an id of no project: %d %s", code, b)
+	}
+	if code, b := ask("home/get", `{"address":"wad-lab/campusevents"}`); code != 409 || !strings.Contains(b, "on this PC already") {
+		t.Errorf("a project that is here: %d %s", code, b)
+	}
+	if code, b := ask("home/open", `{"id":"one"}`); code != 200 {
+		t.Fatalf("open: %d %s", code, b)
+	}
+	for i := 0; ; i++ {
+		if code, _ := ask("home/open", `{"id":"one"}`); code == 404 {
+			break
+		} else if i == 100 {
+			t.Fatalf("the project's page does not answer: %d", code)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if code, _ := ask("run", `{"id":"x"}`); code == 200 {
+		t.Error("a review that the project's page never made was carried out")
+	}
+	if r.said() != "open:one" {
+		t.Errorf("opened %q", r.said())
+	}
+}

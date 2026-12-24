@@ -90,7 +90,7 @@ async function newCode(ev) {
   ev.currentTarget.disabled = true;
   S.renewing = true;
   try {
-    await api("backup/later", {});
+    await api("backup/later", { renew: true });
     await api("backup/signin", {});
   } catch (e) {
     S.renewing = false;

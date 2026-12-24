@@ -2,6 +2,7 @@
 // (docs/product-ux/DESIGN_SYSTEM.md, section 6.1). It changes in place. The
 // words of the state come from Gitbox (internal/uiview).
 
+import { drawHome } from "./home.js";
 import { S, el, byId, update, button, api } from "./core.js";
 import { plural, lab, plain, beginner, managedMode } from "./words.js";
 import { problem, lines, setMain, sign, working, waiting, focusHeading, headline } from "./parts.js";
@@ -24,6 +25,7 @@ export function drawWork() {
 }
 
 export function drawAll() {
+  if (S.view === "home") return drawHome();
   if (S.view !== "work" || !S.status) return;
   drawTask();
   drawFacts();

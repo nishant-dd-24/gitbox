@@ -4,6 +4,7 @@
 import { S, el, byId, fill, button } from "./core.js";
 import { lab, beginner, managedMode } from "./words.js";
 import { report } from "./details.js";
+import { homeAnswers } from "./home.js";
 
 function answers() {
   const up = lab("upload");
@@ -46,8 +47,8 @@ export function drawHelp() {
   if (box.hidden) return fill(box);
   fill(box, el("div", { class: "in" },
     el("header", {}, el("h2", { id: "help-h", tabindex: "-1", text: "Help" }), button("Close", () => showHelp(false), "small")),
-    el("dl", {}, answers().filter(Boolean).map(([q, a]) => el("div", {}, el("dt", { text: q }), el("dd", { text: a })))),
-    el("div", { class: "help-foot" },
+    el("dl", {}, (S.state.home ? homeAnswers() : answers()).filter(Boolean).map(([q, a]) => el("div", {}, el("dt", { text: q }), el("dd", { text: a })))),
+    S.state.home ? null : el("div", { class: "help-foot" },
       el("p", {}, el("kbd", { text: "Ctrl+Enter" }), " saves the checkpoint you are writing. ", el("kbd", { text: "Ctrl+S" }), " goes to its text box."),
       el("p", {}, "Somebody helps you with a problem? Give them a report on this session. It has no passwords. ", copyReport()))));
 }
