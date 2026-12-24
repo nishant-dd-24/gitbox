@@ -74,6 +74,10 @@ const (
 	// OpForgetKept stops keeping the ones named (D-064).
 	OpKept       = "kept"
 	OpForgetKept = "forget-kept"
+
+	// OpBringBack puts the project in the state that the automatic backup
+	// Rev was made from (Managed Mode).
+	OpBringBack = "bring-back"
 )
 
 // Steps of a rearrangement (git rebase --interactive), one per commit.
@@ -207,7 +211,7 @@ func validMessage(m string) bool {
 // Writes says whether op changes the workspace or the repository.
 func Writes(op string) bool {
 	switch op {
-	case OpCommit, OpSwitch, OpDeleteBranch, OpMerge, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset, OpAmend, OpCopy, OpRebase, OpForgetKept:
+	case OpCommit, OpSwitch, OpDeleteBranch, OpMerge, OpResolve, OpFinish, OpAbort, OpDiscard, OpRevert, OpReset, OpAmend, OpCopy, OpRebase, OpForgetKept, OpBringBack:
 		return true
 	}
 	return Network(op)
@@ -297,6 +301,9 @@ const (
 	ErrUnmerged      = "unmerged"        // only this branch has some commits; Detail is how many
 	ErrIsMerge       = "is_merge"        // reverting a merge commit needs a parent; Detail is how many it has
 	ErrIgnored       = "ignored"         // a file Git ignores is not discarded (no snapshot holds it); Detail is the path
+	ErrInTheWay      = "in_the_way"      // Managed Mode: files that Git does not keep are where it would write; Detail names them
+	ErrInUse         = "in_use"          // Managed Mode: another program has files open that Git would replace; Detail names them
+	ErrLeftOver      = "left_over"       // Managed Mode: it is done, but for files that another program held open; Detail names them
 	ErrProtected     = "protected"       // GitHub protects the branch and refused the upload
 )
 
@@ -561,6 +568,10 @@ func (r *Request) Check() error {
 		if r.Op == OpAbort && r.Identity != nil {
 			return errors.New("abort-merge takes no identity")
 		}
+	case OpBringBack:
+		if !ValidID(r.Rev) || r.Branch != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" || r.Identity != nil {
+			return errors.New("bring-back takes the id of a backup")
+		}
 	case OpRevert, OpReset, OpCopy:
 		if !ValidRev(r.Rev) || r.Branch != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" {
 			return fmt.Errorf("%s takes a revision", r.Op)
@@ -784,7 +795,7 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		switch r.Error.Kind {
 		case ErrNotRepository, ErrNoGit, ErrBadRequest, ErrBadRevision, ErrGitFailed, ErrTooLarge,
 			ErrNoIdentity, ErrNothingToSave, ErrConflict, ErrRejected, ErrDiverged, ErrLocalChanges, ErrNoUpstream,
-			ErrExists, ErrCurrent, ErrUnmerged, ErrIsMerge, ErrIgnored, ErrProtected:
+			ErrExists, ErrCurrent, ErrUnmerged, ErrIsMerge, ErrIgnored, ErrInTheWay, ErrInUse, ErrLeftOver, ErrProtected:
 		default:
 			return nil, bad("unknown error kind")
 		}
@@ -834,6 +845,12 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		m := r.Moved
 		if m == nil || !ValidRefName(m.Branch) || !ValidID(m.Old) || !ValidID(m.New) {
 			err = errors.New("bad reset")
+		}
+	case OpBringBack:
+		// Before the first checkpoint there is no commit, old or new.
+		m := r.Moved
+		if m == nil || !ValidRefName(m.Branch) || (m.Old != "" && !ValidID(m.Old)) || (m.New != "" && !ValidID(m.New)) {
+			err = errors.New("bad moved branch")
 		}
 	case OpMerge, OpRevert, OpCopy, OpRebase:
 		c := r.Combined

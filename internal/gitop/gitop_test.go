@@ -6,11 +6,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
+
+// The system's own Git settings play no part here: Git for Windows, for
+// one, comes with core.autocrlf on.
+func TestMain(m *testing.M) {
+	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	os.Exit(m.Run())
+}
 
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -303,23 +313,28 @@ func TestParseResultRefuses(t *testing.T) {
 
 func TestCommit(t *testing.T) {
 	dir, _ := repo(t)
+	// A name that Git would read as a pattern, were paths not literal.
+	odd := ":(glob)*"
+	if runtime.GOOS == "windows" {
+		odd = "[a-z].txt" // no ":" and no "*" in names there
+	}
 	git(t, dir, "config", "user.name", "Ada")
 	git(t, dir, "config", "user.email", "ada@example.com")
 	write(t, dir, "a.txt", "edited\n")
 	write(t, dir, "keep.txt", "not chosen\n")
-	write(t, dir, ":(glob)*", "a file with a pathspec-looking name\n")
+	write(t, dir, odd, "a file with a pathspec-looking name\n")
 	write(t, dir, "staged.txt", "staged before\n")
 	git(t, dir, "add", "staged.txt")
 	head := git(t, dir, "rev-parse", "HEAD")
 
-	r, err := do(t, dir, Request{Op: OpCommit, Message: "Save a and the odd file\n", Paths: []string{"a.txt", ":(glob)*"}})
+	r, err := do(t, dir, Request{Op: OpCommit, Message: "Save a and the odd file\n", Paths: []string{"a.txt", odd}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r.Commit.Branch != "main" || r.Commit.ID != git(t, dir, "rev-parse", "HEAD") || git(t, dir, "rev-parse", "HEAD~1") != head {
 		t.Fatalf("commit = %+v", r.Commit)
 	}
-	if got := git(t, dir, "show", "--name-only", "--format=%s", "HEAD"); got != "Save a and the odd file\n\n:(glob)*\na.txt" {
+	if got := git(t, dir, "show", "--name-only", "--format=%s", "HEAD"); got != "Save a and the odd file\n\n"+odd+"\na.txt" {
 		t.Fatalf("recorded %q", got)
 	}
 	// What was staged before stays staged; the file not chosen stays out.
@@ -863,16 +878,40 @@ func TestDiscard(t *testing.T) {
 	if strings.Join(left, ",") != ".gitignore,keep.txt" {
 		t.Fatalf("left: %v", left)
 	}
+}
 
-	// A link on the way is refused.
-	outside := t.TempDir()
-	write(t, outside, "f.txt", "outside\n")
-	os.Symlink(outside, filepath.Join(dir, "link"))
-	if _, err := do(t, dir, Request{Op: OpDiscard, Paths: []string{"link/f.txt"}}); !isKind(err, ErrBadRequest) {
-		t.Fatalf("through a link: %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(outside, "f.txt")); err != nil {
-		t.Fatal("deleted through a link")
+// Discarding never deletes or writes a file that a link leads to,
+// whether Git knows the folder or not.
+func TestDiscardNeverFollowsALink(t *testing.T) {
+	for kind, link := range fsafetest.FolderLinks {
+		t.Run(kind, func(t *testing.T) {
+			dir, _ := repo(t)
+			write(t, dir, "sub/a.txt", "saved\n")
+			git(t, dir, "add", ".")
+			git(t, dir, "commit", "-q", "-m", "a folder")
+			if err := os.RemoveAll(filepath.Join(dir, "sub")); err != nil {
+				t.Fatal(err)
+			}
+			outside := t.TempDir()
+			write(t, outside, "a.txt", "outside\n")
+			write(t, outside, "f.txt", "outside\n")
+			link(t, outside, filepath.Join(dir, "sub"))
+			link(t, outside, filepath.Join(dir, "link"))
+
+			if _, err := do(t, dir, Request{Op: OpDiscard, Paths: []string{"link/f.txt"}}); !isKind(err, ErrBadRequest) {
+				t.Errorf("a file behind a link: %v", err)
+			}
+			// Git on Linux puts the folder back in the link's place.
+			_, err := do(t, dir, Request{Op: OpDiscard, Paths: []string{"sub/a.txt"}})
+			if gitFollowsLinks && !isKind(err, ErrBadRequest) || !gitFollowsLinks && err != nil {
+				t.Errorf("a known folder that is now a link: %v", err)
+			}
+			for _, f := range []string{"a.txt", "f.txt"} {
+				if b, err := os.ReadFile(filepath.Join(outside, f)); err != nil || string(b) != "outside\n" {
+					t.Errorf("%s behind the link: %q %v", f, b, err)
+				}
+			}
+		})
 	}
 }
 

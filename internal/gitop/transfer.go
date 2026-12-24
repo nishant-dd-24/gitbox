@@ -92,7 +92,7 @@ func openBare(dir string) (*gitRunner, *Result) {
 	if err != nil {
 		return nil, fail(ErrNoGit, "")
 	}
-	g := &gitRunner{bin: bin, dir: dir, clean: true, env: []string{
+	g := &gitRunner{bin: bin, dir: dir, gitDir: dir, clean: true, base: []string{
 		"GIT_DIR=" + dir, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_NO_REPLACE_OBJECTS=1", "GIT_ATTR_NOSYSTEM=1", "GIT_PROTOCOL_FROM_USER=0",
 	}}

@@ -10,12 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/nishant-dd-24/gitbox/internal/fdguard"
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 )
 
 // gitConfig keeps git from running commands the repository configures
@@ -53,12 +55,20 @@ func Main(args []string) int {
 			return 125
 		}
 		dir, native = args[1], true
+	case len(args) == 3 && args[0] == "--managed":
+		for _, p := range args[1:] {
+			if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+				fmt.Fprintln(os.Stderr, "gitbox __gitop: --managed takes two clean absolute paths")
+				return 125
+			}
+		}
+		return answer(RunManaged(args[1], args[2], os.Stdin))
 	case len(args) == 1 && RemoteOK(args[0]):
 		remote = args[0]
 	case len(args) == 2 && args[0] == "--transfer" && RemoteOK(args[1]):
 		remote, transfer = args[1], true
 	case len(args) != 0:
-		fmt.Fprintln(os.Stderr, "gitbox __gitop: the only arguments are [--transfer] and the broker's URL, or --native and a path")
+		fmt.Fprintln(os.Stderr, "gitbox __gitop: the only arguments are [--transfer] and the broker's URL, --native and a path, or --managed and two paths")
 		return 125
 	}
 	var res *Result
@@ -70,6 +80,11 @@ func Main(args []string) int {
 	default:
 		res = Run(dir, remote, os.Stdin)
 	}
+	return answer(res)
+}
+
+// answer writes the result to standard output.
+func answer(res *Result) int {
 	w := bufio.NewWriter(os.Stdout)
 	if err := json.NewEncoder(w).Encode(res); err != nil {
 		return 125
@@ -84,7 +99,7 @@ func Main(args []string) int {
 // remote is where network operations fetch from and push to; "" refuses
 // them.
 func Run(dir, remote string, in io.Reader) *Result {
-	return run(dir, remote, false, in)
+	return run(func() (*gitRunner, *Result) { return open(dir) }, remote, false, in)
 }
 
 // RunNative is Run for Trusted Mode's native repository (D-072). Fetch
@@ -92,18 +107,21 @@ func Run(dir, remote string, in io.Reader) *Result {
 // latest is only its local half, a fast-forward to the remote-tracking
 // branch that the network step brought back.
 func RunNative(dir string, in io.Reader) *Result {
-	return run(dir, "", true, in)
+	return run(func() (*gitRunner, *Result) { return open(dir) }, "", true, in)
 }
 
-func run(dir, remote string, native bool, in io.Reader) *Result {
+// run carries out the request in the repository that open opens. local
+// is whether network operations happen elsewhere and only their local
+// half here.
+func run(open func() (*gitRunner, *Result), remote string, local bool, in io.Reader) *Result {
 	req, err := ParseRequest(in)
 	if err != nil {
 		return fail(ErrBadRequest, err.Error())
 	}
-	if Network(req.Op) && remote == "" && !(native && req.Op == OpPull) {
+	if Network(req.Op) && remote == "" && !(local && req.Op == OpPull) {
 		return fail(ErrBadRequest, req.Op+" needs the broker")
 	}
-	g, res := open(dir)
+	g, res := open()
 	if res != nil {
 		return res
 	}
@@ -152,6 +170,8 @@ func run(dir, remote string, native bool, in io.Reader) *Result {
 		r.Moved, oerr = g.amend(req.Message, req.Paths, req.Identity)
 	case OpRebase:
 		r.Combined, oerr = g.rebase(req.Rev, req.Steps, req.Identity)
+	case OpBringBack:
+		r.Moved, oerr = g.bringBack(req.Rev)
 	case OpKept:
 		r.Kept, oerr = g.kept()
 	case OpForgetKept:
@@ -182,9 +202,12 @@ func fail(kind, detail string) *Result {
 
 type gitRunner struct {
 	bin, dir string
+	gitDir   string   // the repository's metadata
+	base     []string // environment that every command gets
 	env      []string // more environment for the next commands
 	cfg      []string // more -c settings, after gitConfig
-	// clean drops GIT_* variables of the caller's environment.
+	// clean: Managed Mode. Commands get none of the caller's GIT_*
+	// variables, and Gitbox looks at each file before Git changes it.
 	clean bool
 }
 
@@ -198,7 +221,7 @@ func open(dir string) (*gitRunner, *Result) {
 	if err != nil {
 		return nil, fail(ErrNoGit, "")
 	}
-	return &gitRunner{bin: bin, dir: dir}, nil
+	return &gitRunner{bin: bin, dir: dir, gitDir: filepath.Join(dir, ".git")}, nil
 }
 
 // errTooLarge is returned by run when the output passed its limit.
@@ -242,7 +265,7 @@ func (g *gitRunner) runAll(max int, args ...string) ([]byte, bool, *Error) {
 	c.Env = append(env, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_PAGER=cat",
 		// A path is a name, never pathspec magic such as ":(glob)" or ":!".
 		"GIT_LITERAL_PATHSPECS=1", "GIT_EDITOR=true")
-	c.Env = append(c.Env, g.env...)
+	c.Env = append(append(c.Env, g.base...), g.env...)
 	var out bytes.Buffer
 	var errb strings.Builder
 	lim := &limited{w: &out, n: max}
@@ -791,6 +814,10 @@ func (g *gitRunner) push(remote, branch, lease string) (*Moved, *Error) {
 	return m, nil
 }
 
+// Protected says whether what GitHub said is its branch protection or a
+// repository rule.
+func Protected(said string) bool { return protected(said) }
+
 // protected says whether GitHub's refusal is its branch protection or a
 // repository rule (GH006, GH013).
 func protected(s string) bool {
@@ -861,12 +888,20 @@ func (g *gitRunner) pull(remote, branch string) (*Moved, *Error) {
 	}
 	cur, _ := g.run(4096, "symbolic-ref", "-q", "HEAD")
 	if strings.TrimSpace(string(cur)) == local {
-		if _, err := g.run(MaxDetailBytes, "merge", "--ff-only", "--quiet", "--no-edit", "--no-verify-signatures", theirs); err != nil {
+		changes, err := g.writes(old, theirs)
+		if err != nil {
+			return nil, err
+		}
+		args := append([]string{"merge", "--ff-only", "--quiet", "--no-edit", "--no-verify-signatures"}, g.keepIgnored()...)
+		if _, err := g.run(MaxDetailBytes, append(args, theirs)...); err != nil {
 			d := err.Detail
 			if strings.Contains(d, "would be overwritten") || strings.Contains(d, "Please commit your changes or stash them") ||
 				strings.Contains(d, "untracked working tree files") {
 				return nil, &Error{Kind: ErrLocalChanges, Detail: d}
 			}
+			return nil, g.stopped(changes, err)
+		}
+		if err := g.settled(changes); err != nil {
 			return nil, err
 		}
 	} else if _, err := g.run(4096, "update-ref", local, theirs, old); err != nil {
@@ -913,7 +948,7 @@ func (g *gitRunner) switchTo(branch, start string, create bool) (*Moved, *Error)
 	}
 	// checkout rather than switch, which needs git 2.23 (D-049 only warns
 	// about old versions); "--" keeps a branch name from being a path.
-	args := []string{"checkout", "--quiet", "--no-recurse-submodules"}
+	args := append([]string{"checkout", "--quiet", "--no-recurse-submodules"}, g.keepIgnored()...)
 	from := ""
 	switch {
 	case create:
@@ -939,16 +974,27 @@ func (g *gitRunner) switchTo(branch, start string, create bool) (*Moved, *Error)
 		}
 		args = append(args, "--no-track", "-b", branch, from, "--")
 	}
+	to := from
+	if to == "" {
+		to = have
+	}
+	changes, err := g.writes(old, to)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := g.run(MaxDetailBytes, args...); err != nil {
 		if strings.Contains(err.Detail, "would be overwritten") || strings.Contains(err.Detail, "Please commit your changes or stash them") {
 			return nil, &Error{Kind: ErrLocalChanges, Detail: err.Detail}
 		}
-		return nil, err
+		return nil, g.stopped(changes, err)
 	}
 	if !create && have == "" {
 		if err := g.track(branch); err != nil {
 			return nil, err
 		}
+	}
+	if err := g.settled(changes); err != nil {
+		return nil, err
 	}
 	head, err := g.revID("HEAD")
 	if err != nil {
@@ -1018,7 +1064,7 @@ func noIdentity(d string) bool {
 // rearranging ("" when that is not a branch).
 func (g *gitRunner) rebasing() (bool, string) {
 	for _, d := range []string{"rebase-merge", "rebase-apply"} {
-		dir := filepath.Join(g.dir, ".git", d)
+		dir := filepath.Join(g.gitDir, d)
 		if fi, err := os.Lstat(dir); err == nil && fi.IsDir() {
 			b, _ := os.ReadFile(filepath.Join(dir, "head-name"))
 			name, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "refs/heads/")
@@ -1106,6 +1152,10 @@ func (g *gitRunner) merge(rev string, id *Identity) (*Combined, *Error) {
 	if c.Old == "" || theirs == "" {
 		return nil, &Error{Kind: ErrBadRevision}
 	}
+	changes, err := g.brings(c.Old, theirs)
+	if err != nil {
+		return nil, err
+	}
 	args := append(g.identity(id), "-c", "submodule.recurse=false", "merge", "--quiet", "--no-edit", "--no-stat", "--no-verify-signatures")
 	if msg := g.mergeMessage(rev, theirs, c.Branch); msg != "" {
 		args = append(args, "-m", msg)
@@ -1132,6 +1182,9 @@ func (g *gitRunner) merge(rev string, id *Identity) (*Combined, *Error) {
 		return nil, merr
 	}
 	if c.New, err = g.revID("HEAD"); err != nil {
+		return nil, err
+	}
+	if err := g.settled(changes); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -1263,6 +1316,11 @@ func (g *gitRunner) resolve(paths []string, take string) (*Status, *Error) {
 			}
 		}
 	}
+	if take != TakeEdited {
+		if err := g.free(paths); err != nil {
+			return nil, err
+		}
+	}
 	for i, p := range paths {
 		if (take == TakeOurs || take == TakeTheirs) && !gone[i] {
 			if _, err := g.run(MaxDetailBytes, "checkout", "--"+take, "--", p); err != nil {
@@ -1330,6 +1388,9 @@ func (g *gitRunner) abort() (*Saved, *Error) {
 	if k == "" {
 		return nil, &Error{Kind: ErrNothingToSave, Detail: "no combination or undo in progress"}
 	}
+	if err := g.changed(); err != nil {
+		return nil, err
+	}
 	if _, err := g.run(MaxDetailBytes, k, "--abort"); err != nil {
 		return nil, err
 	}
@@ -1354,14 +1415,17 @@ func (g *gitRunner) discard(paths []string) (*Status, *Error) {
 	if err != nil {
 		return nil, err
 	}
-	base, e := filepath.EvalSymlinks(g.dir)
-	if e != nil {
-		return nil, &Error{Kind: ErrGitFailed, Detail: cut(e.Error())}
-	}
 	var restore, remove []string
 	for _, p := range paths {
 		if isConflict[p] {
 			return nil, &Error{Kind: ErrConflict, Detail: p + " has a conflict to settle"}
+		}
+		link, e := fsafe.LinkOnTheWay(g.dir, p)
+		if e != nil {
+			return nil, &Error{Kind: ErrGitFailed, Detail: cut(e.Error())}
+		}
+		if link && gitFollowsLinks {
+			return nil, &Error{Kind: ErrBadRequest, Detail: "a folder on the way to " + p + " is a link"}
 		}
 		if head != "" {
 			if _, e := g.run(4096, "cat-file", "-e", head+":"+p); e == nil {
@@ -1376,13 +1440,16 @@ func (g *gitRunner) discard(paths []string) (*Status, *Error) {
 			return nil, &Error{Kind: ErrIgnored, Detail: cut(p)}
 		}
 		full := filepath.Join(g.dir, p)
-		if real, e := filepath.EvalSymlinks(filepath.Dir(full)); e == nil && real != filepath.Join(base, filepath.Dir(p)) {
+		if link {
 			return nil, &Error{Kind: ErrBadRequest, Detail: "a folder on the way to " + p + " is a link"}
 		}
 		if fi, e := os.Lstat(full); e == nil && fi.IsDir() {
 			return nil, &Error{Kind: ErrBadRequest, Detail: p + " is a folder"}
 		}
 		remove = append(remove, p)
+	}
+	if err := g.free(paths); err != nil {
+		return nil, err
 	}
 	if len(restore) > 0 {
 		if _, err := g.run(MaxDetailBytes, append([]string{"checkout", "--quiet", "--no-recurse-submodules", head, "--"}, restore...)...); err != nil {
@@ -1401,6 +1468,11 @@ func (g *gitRunner) discard(paths []string) (*Status, *Error) {
 	}
 	return g.status()
 }
+
+// gitFollowsLinks: Git itself never writes through a symbolic link that
+// stands where it knows a folder, but Git for Windows takes a junction
+// for the folder and writes into what it leads to.
+const gitFollowsLinks = runtime.GOOS == "windows"
 
 // revert records a new commit on the current branch that undoes rev.
 // A merge commit needs the parent whose side is kept. When files
@@ -1425,6 +1497,20 @@ func (g *gitRunner) apply(kind, rev string, parent int, id *Identity) (*Combined
 		return nil, &Error{Kind: ErrIsMerge, Detail: strconv.Itoa(parents)}
 	case parent > parents || (parent > 0 && parents < 2):
 		return nil, &Error{Kind: ErrBadRequest, Detail: "that commit has no such parent"}
+	}
+	side := target + "^"
+	if parent > 0 {
+		side += strconv.Itoa(parent)
+	}
+	var changes []change
+	if parents > 0 {
+		from, to := side, target
+		if kind == "revert" {
+			from, to = target, side
+		}
+		if changes, err = g.writes(from, to); err != nil {
+			return nil, err
+		}
 	}
 	args := append(g.identity(id), "-c", "submodule.recurse=false", kind, "--no-edit")
 	if parent > 0 {
@@ -1464,6 +1550,9 @@ func (g *gitRunner) apply(kind, rev string, parent int, id *Identity) (*Combined
 		return nil, rerr
 	}
 	if c.New, err = g.revID("HEAD"); err != nil {
+		return nil, err
+	}
+	if err := g.settled(changes); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -1512,6 +1601,15 @@ func (g *gitRunner) reset(rev, mode string) (*Moved, *Error) {
 	if target == c.Old && mode != ResetHard {
 		return m, nil
 	}
+	var changes []change
+	if mode == ResetHard {
+		if changes, err = g.writes(c.Old, target); err != nil {
+			return nil, err
+		}
+		if err := g.changed(); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := g.run(MaxDetailBytes, "update-ref", ResetRef(c.Branch, c.Old), c.Old); err != nil {
 		return nil, err
 	}
@@ -1520,6 +1618,9 @@ func (g *gitRunner) reset(rev, mode string) (*Moved, *Error) {
 		args = append(args, "--no-recurse-submodules")
 	}
 	if _, err := g.run(MaxDetailBytes, append(args, target)...); err != nil {
+		return nil, err
+	}
+	if err := g.settled(changes); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -1593,7 +1694,13 @@ func (g *gitRunner) rebase(base string, steps []Step, id *Identity) (*Combined, 
 	if same {
 		return nil, &Error{Kind: ErrNothingToSave, Detail: "nothing changes"}
 	}
-	file := filepath.Join(g.dir, ".git", "gitbox-rebase-todo")
+	// Commits that are left out or moved go both ways.
+	for _, way := range [][2]string{{target, c.Old}, {c.Old, target}} {
+		if _, err := g.writes(way[0], way[1]); err != nil {
+			return nil, err
+		}
+	}
+	file := filepath.Join(g.gitDir, "gitbox-rebase-todo")
 	if e := os.WriteFile(file, []byte(todo.String()), 0o600); e != nil {
 		return nil, &Error{Kind: ErrGitFailed, Detail: cut(e.Error())}
 	}
