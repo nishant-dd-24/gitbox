@@ -7,6 +7,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
 
 func entry(i int) Entry {
@@ -33,13 +36,9 @@ func TestAddList(t *testing.T) {
 		t.Fatalf("%+v %d %v", got, bad, err)
 	}
 	for _, p := range []string{state, filepath.Join(state, "activity")} {
-		if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o700 {
-			t.Fatalf("%s mode %o", p, fi.Mode().Perm())
-		}
+		fsafetest.CheckPrivate(t, p)
 	}
-	if fi, _ := os.Stat(l.Path()); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("file mode %o", fi.Mode().Perm())
-	}
+	fsafetest.CheckPrivate(t, l.Path())
 	// A damaged line is skipped and counted, the rest still read.
 	f, _ := os.OpenFile(l.Path(), os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString("{not json\n" + `{"op":"save","where":"moon"}` + "\n")
@@ -113,7 +112,7 @@ func TestOpenRefuses(t *testing.T) {
 	// A history someone else could write is not used.
 	l := mustOpen(t, state, "w")
 	l.Add(entry(0))
-	os.Chmod(l.Path(), 0o666)
+	fsafetest.Allow(t, l.Path(), fsafe.Read|fsafe.Write)
 	if err := l.Add(entry(1)); err == nil {
 		t.Fatal("shared file written")
 	}
@@ -121,11 +120,11 @@ func TestOpenRefuses(t *testing.T) {
 		t.Fatal("shared file read")
 	}
 	os.Remove(l.Path())
-	os.Symlink("/etc/passwd", l.Path())
+	fsafetest.Link(t, t.TempDir(), l.Path())
 	if err := l.Add(entry(1)); err == nil {
 		t.Fatal("link followed")
 	}
-	os.Chmod(filepath.Join(state, "activity"), 0o755)
+	fsafetest.Allow(t, filepath.Join(state, "activity"), fsafe.Read)
 	if _, err := Open(state, "w"); err == nil {
 		t.Fatal("shared directory used")
 	}

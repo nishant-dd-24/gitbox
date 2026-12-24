@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
 
 func TestState(t *testing.T) {
@@ -22,12 +25,8 @@ func TestState(t *testing.T) {
 	if err := Save(dir, s); err != nil {
 		t.Fatal(err)
 	}
-	if fi, _ := os.Stat(filepath.Join(dir, FileName)); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %o", fi.Mode().Perm())
-	}
-	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {
-		t.Fatalf("dir mode %o", fi.Mode().Perm())
-	}
+	fsafetest.CheckPrivate(t, filepath.Join(dir, FileName))
+	fsafetest.CheckPrivate(t, dir)
 	s, err = Load(dir)
 	if err != nil || !s.MoreOpen("history") || s.MoreOpen("work") {
 		t.Fatalf("%+v %v", s, err)
@@ -46,22 +45,27 @@ func TestState(t *testing.T) {
 func TestStateDamaged(t *testing.T) {
 	for name, c := range map[string]struct {
 		body string
-		mode os.FileMode
+		open bool
 		link bool
 	}{
-		"broken":   {body: `{"more_options":`, mode: 0o600},
-		"writable": {body: `{"more_options":{"work":true}}`, mode: 0o666},
-		"large":    {body: `{"x":"` + strings.Repeat("a", maxSize) + `"}`, mode: 0o600},
+		"broken":   {body: `{"more_options":`},
+		"writable": {body: `{"more_options":{"work":true}}`, open: true},
+		"large":    {body: `{"x":"` + strings.Repeat("a", maxSize) + `"}`},
 		"link":     {link: true},
 	} {
 		dir := t.TempDir()
 		p := filepath.Join(dir, FileName)
 		if c.link {
-			os.WriteFile(filepath.Join(dir, "real"), []byte(`{"more_options":{"work":true}}`), 0o600)
-			os.Symlink("real", p)
+			real := filepath.Join(t.TempDir(), "real")
+			os.WriteFile(real, []byte(`{"more_options":{"work":true}}`), 0o600)
+			if err := os.Symlink(real, p); err != nil {
+				continue // Windows lets few accounts make one
+			}
 		} else {
-			os.WriteFile(p, []byte(c.body), c.mode)
-			os.Chmod(p, c.mode)
+			os.WriteFile(p, []byte(c.body), 0o600)
+			if c.open {
+				fsafetest.Allow(t, p, fsafe.Read|fsafe.Write)
+			}
 		}
 		s, err := Load(dir)
 		if err == nil || s == nil || s.MoreOpen("work") {

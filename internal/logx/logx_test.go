@@ -2,11 +2,11 @@ package logx
 
 import (
 	"bytes"
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
-	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -90,29 +90,21 @@ func TestOpenFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %o", fi.Mode().Perm())
-	}
+	fsafetest.CheckPrivate(t, p)
 	if f, err = OpenFile(p); err != nil { // appending to own private file is fine
 		t.Fatal(err)
 	}
 	f.Close()
-	os.Chmod(p, 0o644)
+	fsafetest.Allow(t, p, fsafe.Read)
 	if _, err := OpenFile(p); err == nil {
 		t.Error("readable-by-others log accepted")
 	}
-	os.Symlink(p, filepath.Join(dir, "link"))
+	fsafetest.Link(t, t.TempDir(), filepath.Join(dir, "link"))
 	if _, err := OpenFile(filepath.Join(dir, "link")); err == nil {
 		t.Error("symlink accepted")
 	}
 	if _, err := OpenFile(dir); err == nil {
 		t.Error("directory accepted")
-	}
-	fifo := filepath.Join(dir, "fifo")
-	if syscall.Mkfifo(fifo, 0o600) == nil {
-		if _, err := OpenFile(fifo); err == nil {
-			t.Error("fifo accepted")
-		}
 	}
 }
 

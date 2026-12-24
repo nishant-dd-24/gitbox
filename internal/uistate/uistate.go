@@ -13,7 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"syscall"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 )
 
 // FileName is the file's name in Gitbox's state directory
@@ -54,7 +55,7 @@ func (s *State) SetMore(screen string, open bool) error {
 // caller can log it and carry on.
 func Load(dir string) (*State, error) {
 	empty := &State{}
-	f, err := os.OpenFile(filepath.Join(dir, FileName), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	f, err := fsafe.OpenFile(filepath.Join(dir, FileName), os.O_RDONLY, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return empty, nil
 	}
@@ -62,11 +63,11 @@ func Load(dir string) (*State, error) {
 		return empty, fmt.Errorf("ui state: %w", err)
 	}
 	defer f.Close()
-	fi, err := f.Stat()
+	fi, err := fsafe.Fstat(f)
 	if err != nil {
 		return empty, fmt.Errorf("ui state: %w", err)
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() || fi.Mode().Perm()&0o022 != 0 || !fi.Mode().IsRegular() {
+	if !fi.Mine || fi.Others&fsafe.Write != 0 || !fi.Mode().IsRegular() {
 		return empty, fmt.Errorf("ui state: %s is not a private file of yours; ignored", f.Name())
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxSize+1))
@@ -90,7 +91,7 @@ func Load(dir string) (*State, error) {
 
 // Save writes the state to dir, 0600, replacing the file in one rename.
 func Save(dir string, s *State) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := fsafe.MkdirAll(dir); err != nil {
 		return fmt.Errorf("ui state: %w", err)
 	}
 	data, err := json.MarshalIndent(s, "", "  ")
@@ -110,7 +111,7 @@ func Save(dir string, s *State) error {
 		werr = cerr
 	}
 	if werr == nil {
-		werr = os.Rename(tmp, filepath.Join(dir, FileName))
+		werr = fsafe.Replace(tmp, filepath.Join(dir, FileName))
 	}
 	if werr != nil {
 		os.Remove(tmp)

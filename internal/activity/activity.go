@@ -20,8 +20,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"syscall"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 )
 
 // Where an operation took effect.
@@ -163,17 +164,16 @@ func open(stateDir, sub, key string) (*Log, error) {
 }
 
 // privateDir makes p if needed and checks that it is a directory of
-// yours with none of the bits in deny.
-func privateDir(p string, deny os.FileMode) error {
-	if err := os.Mkdir(p, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+// yours in which others may do nothing of deny.
+func privateDir(p string, deny fsafe.Access) error {
+	if err := fsafe.Mkdir(p); err != nil && !errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("activity: %w", err)
 	}
-	fi, err := os.Lstat(p)
+	fi, err := fsafe.Lstat(p)
 	if err != nil {
 		return fmt.Errorf("activity: %w", err)
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() || fi.Mode().Perm()&deny != 0 {
+	if !fi.IsDir() || !fi.Mine || fi.Others&deny != 0 {
 		return fmt.Errorf("activity: %s is not a private directory of yours", p)
 	}
 	return nil
@@ -183,17 +183,16 @@ func privateDir(p string, deny os.FileMode) error {
 func (l *Log) Path() string { return l.path }
 
 func (l *Log) open(flag int) (*os.File, error) {
-	f, err := os.OpenFile(l.path, flag|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	f, err := fsafe.OpenFile(l.path, flag, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("activity: %w", err)
 	}
-	fi, err := f.Stat()
+	fi, err := fsafe.Fstat(f)
 	if err != nil {
 		f.Close()
 		return nil, fmt.Errorf("activity: %w", err)
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !fi.Mode().IsRegular() || !ok || int(st.Uid) != os.Getuid() || fi.Mode().Perm()&0o077 != 0 {
+	if !fi.Mode().IsRegular() || !fi.Mine || fi.Others != 0 {
 		f.Close()
 		return nil, fmt.Errorf("activity: %s is not a private file of yours", l.path)
 	}
@@ -214,7 +213,7 @@ func (l *Log) Add(e Entry) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer fsafe.Unlock(f)
 	if _, err := f.Write(append(line, '\n')); err != nil {
 		return fmt.Errorf("activity: %w", err)
 	}
@@ -237,7 +236,7 @@ func (l *Log) lockCurrent() (*os.File, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		if err := fsafe.Lock(f); err != nil {
 			f.Close()
 			return nil, fmt.Errorf("activity: lock: %w", err)
 		}
@@ -246,7 +245,7 @@ func (l *Log) lockCurrent() (*os.File, error) {
 		if err1 == nil && err2 == nil && os.SameFile(a, b) {
 			return f, nil
 		}
-		f.Close()
+		fsafe.Unlock(f)
 	}
 	return nil, errors.New("activity: the history file keeps changing")
 }
@@ -289,7 +288,7 @@ func (l *Log) trim(f *os.File) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("activity: %w", err)
 	}
-	if err := os.Rename(tmp.Name(), l.path); err != nil {
+	if err := fsafe.Replace(tmp.Name(), l.path); err != nil {
 		return fmt.Errorf("activity: %w", err)
 	}
 	ok = true
@@ -337,8 +336,8 @@ func (l *Log) List(limit int) ([]Entry, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
+	defer fsafe.Unlock(f)
+	if err := fsafe.RLock(f); err != nil {
 		return nil, 0, fmt.Errorf("activity: lock: %w", err)
 	}
 	lines, bad := readLines(f)

@@ -6,12 +6,12 @@ package logx
 
 import (
 	"fmt"
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"io"
 	"os"
 	"regexp"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -98,23 +98,22 @@ func (l *Logger) logf(lv Level, tag, format string, args ...any) {
 // the caller and not readable or writable by others, and symlinks are
 // refused, so a log cannot be redirected into someone else's file.
 func OpenFile(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600) // NONBLOCK: a FIFO without a reader fails instead of hanging
+	f, err := fsafe.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|fsafe.NonBlock, 0o600) // NONBLOCK: a FIFO without a reader fails instead of hanging
 	if err != nil {
 		return nil, err
 	}
-	fi, err := f.Stat()
+	fi, err := fsafe.Fstat(f)
 	if err != nil {
 		f.Close()
 		return nil, err
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
 	switch {
 	case !fi.Mode().IsRegular():
 		err = fmt.Errorf("%s is not a regular file", path)
-	case !ok || int(st.Uid) != os.Getuid():
+	case !fi.Mine:
 		err = fmt.Errorf("%s is not owned by you", path)
-	case fi.Mode().Perm()&0o077 != 0:
-		err = fmt.Errorf("%s has mode %o; logs must not be accessible to others (chmod 600)", path, fi.Mode().Perm())
+	case fi.Others != 0:
+		err = fmt.Errorf("%s has %s; logs must not be accessible to others%s", path, fi.Note(), fsafe.Hint(" (chmod 600)"))
 	}
 	if err != nil {
 		f.Close()
