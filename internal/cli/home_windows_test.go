@@ -32,9 +32,12 @@ func TestManagedHome(t *testing.T) {
 	pr := p.project("octo/WebShop", "WebShop")
 	write(t, filepath.Join(pr.Folder, "a.txt"), "x")
 	out, _ = p.run(true, "7\nWebShop\n\n\n")
-	p.has("the list", out, "1. octo/WebShop  "+pr.Folder, "Not uploaded: 1 file with changes in no checkpoint. There is no backup on GitHub.", "Type the number of yours.", "neither a number from the list", "Nothing was opened.")
+	p.has("the list", out, "1. octo/WebShop  "+pr.Folder, "Only on this PC: 1 file with changes in no checkpoint. There is no backup on GitHub.", "Type the number of yours.", "neither a number from the list", "Nothing was opened.")
 	if _, e := p.run(false, "\n", "--nonsense"); !strings.Contains(e, "nonsense") {
 		t.Errorf("%q", e)
+	}
+	if _, err := Parse([]string{"--list", "--no-open"}); err == nil {
+		t.Error("--no-open with nothing to open")
 	}
 	if strings.Count(out, "neither a number") != 2 {
 		t.Errorf("%q", out)

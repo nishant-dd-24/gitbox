@@ -86,8 +86,11 @@ type Home struct {
 	ctx    context.Context
 	chosen chan Choice
 	runs   sync.WaitGroup
+	// looking is held while projects are read.
+	looking sync.Mutex
 
 	mu       sync.Mutex
+	noLook   context.CancelFunc
 	subs     map[chan event]bool
 	rows     []HomeRow
 	reading  bool
@@ -136,20 +139,29 @@ func (h *Home) Refresh() {
 	}
 	h.rows, h.reading = rows, len(rows) > 0
 	who := h.account
+	if h.noLook != nil {
+		h.noLook() // an earlier look is of no use any more
+	}
+	ctx, cancel := context.WithCancel(h.ctx)
+	h.noLook = cancel
 	h.tellLocked()
 	h.mu.Unlock()
 	if len(rows) == 0 {
 		return
 	}
+	rows = append([]HomeRow{}, rows...)
 	h.runs.Add(1)
 	go func() {
 		defer h.runs.Done()
+		h.looking.Lock()
+		defer h.looking.Unlock()
 		for i, r := range rows {
-			if h.ctx.Err() != nil {
+			r = cleanRow(h.o.Look(ctx, r, who))
+			h.mu.Lock()
+			if ctx.Err() != nil {
+				h.mu.Unlock()
 				return
 			}
-			r = cleanRow(h.o.Look(h.ctx, r, who))
-			h.mu.Lock()
 			if i < len(h.rows) && h.rows[i].ID == r.ID {
 				h.rows[i] = r
 			}
@@ -158,6 +170,13 @@ func (h *Home) Refresh() {
 			h.mu.Unlock()
 		}
 	}()
+}
+
+// Still waits until Home looks at no project: a look keeps it from being
+// opened.
+func (h *Home) Still() {
+	h.looking.Lock()
+	h.looking.Unlock() //nolint:staticcheck // only the wait
 }
 
 func cleanRow(r HomeRow) HomeRow {
@@ -421,6 +440,9 @@ func (h *Home) begin(d homeDoing) (context.Context, bool) {
 	}
 	ctx, cancel := context.WithCancel(h.ctx)
 	h.doing, h.stop, h.problem, h.told = &d, cancel, nil, ""
+	if h.noLook != nil {
+		h.noLook()
+	}
 	h.tellLocked()
 	return ctx, true
 }

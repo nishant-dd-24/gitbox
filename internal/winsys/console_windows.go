@@ -11,3 +11,21 @@ func OwnConsole() bool {
 	n, _, _ := procConsoleProcesses.Call(uintptr(unsafe.Pointer(&ids[0])), uintptr(len(ids)))
 	return n == 1
 }
+
+var (
+	procConsoleWindow = kernel32.NewProc("GetConsoleWindow")
+	procShowWindow    = user32.NewProc("ShowWindow")
+	procToFront       = user32.NewProc("SetForegroundWindow")
+)
+
+// ShowConsole brings the console to the front, if it is Gitbox's own.
+func ShowConsole() {
+	if !OwnConsole() {
+		return
+	}
+	if w, _, _ := procConsoleWindow.Call(); w != 0 {
+		const restore = 9
+		procShowWindow.Call(w, restore)
+		procToFront.Call(w)
+	}
+}

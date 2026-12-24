@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -83,7 +84,8 @@ func (d datedRecovery) State() (*uiview.RecoveryState, error) {
 // The page in a real browser (F-09): testdata/browsercheck.mjs opens it in
 // an installed Chrome or Edge. Without one, or without Node, the test is
 // skipped and says so, unless GITBOX_TEST_REQUIRE names "browser", as in CI.
-// GITBOX_SHOTS=DIR also writes a picture of every view it looks at.
+// GITBOX_SHOTS=DIR also writes a picture of every view it looks at, and
+// GITBOX_SCENE=NAME runs only the scenes whose names begin so.
 func TestPageInABrowser(t *testing.T) {
 	need := strings.Contains(","+os.Getenv("GITBOX_TEST_REQUIRE")+",", ",browser,")
 	missing := func(what string) {
@@ -210,7 +212,26 @@ func TestPageInABrowser(t *testing.T) {
 	add("steps", "steps", 8, false)
 	add("combining", "combining", 0, false)
 	add("break", "breaks", 0, false)
+	for _, name := range []string{"home-first", "home"} {
+		rows := []HomeRow(nil)
+		if name == "home" {
+			rows = append(homeRows(), HomeRow{ID: "long", Repo: "padmanabhan-venkataraghavan/" + strings.Repeat("Hostel-Management-System-", 4), Name: strings.Repeat("Hostel-Management-System-", 4),
+				Where: `C:\Users\student\source\repos\` + strings.Repeat("Hostel-Management-System-", 4), State: HomeReady,
+				Words: "Last used yesterday at 16:40 by padmanabhan-venkataraghavan, and cut off without finishing. Not uploaded: 128 files with changes in no checkpoint and 12 checkpoints not uploaded. GitHub has a backup from yesterday at 16:35."})
+		}
+		h := newHomeRig(t, rows, signsInHome)
+		h.mu.Lock()
+		h.repos = []string{"wad-lab/CampusEvents"}
+		if name == "home" {
+			h.repos = manyRepos()
+		}
+		h.mu.Unlock()
+		scenes = append(scenes, scene{name, "home", h.base, pageSignIn(t, h.srv, h.base), ""})
+	}
 
+	if only := os.Getenv("GITBOX_SCENE"); only != "" { // while working on one
+		scenes = slices.DeleteFunc(scenes, func(s scene) bool { return !strings.HasPrefix(s.Name, only) })
+	}
 	script, _ := filepath.Abs("testdata/browsercheck.mjs")
 	js, _ := json.Marshal(scenes)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,9 +22,11 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/managed"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
+	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"github.com/nishant-dd-24/gitbox/internal/uiview"
 	"github.com/nishant-dd-24/gitbox/internal/vstudio"
+	"github.com/nishant-dd-24/gitbox/internal/web"
 	"github.com/nishant-dd-24/gitbox/internal/winsys"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
@@ -46,6 +49,7 @@ type managedSession struct {
 	unwatch func()        // ends watching Windows; may be nil
 	quit    func()        // stops the interface when Windows ends the session; may be nil
 	closed  chan struct{} // closed when the interface has stopped
+	home    *web.Home     // where the project was chosen on Home; may be nil
 	github  *managed.GitHub
 	repo    string // OWNER/REPO
 	canSign bool   // the configuration names a GitHub app
@@ -246,6 +250,9 @@ func findManaged(opts *Options, repo string, env Env) (*managed.Project, error) 
 		return found[0], nil
 	}
 	// More than one student may have a copy on this PC.
+	if live := slices.DeleteFunc(slices.Clone(found), func(p *managed.Project) bool { return p.CheckFolder() != nil }); len(live) == 1 {
+		return live[0], nil
+	}
 	msg := fmt.Sprintf("%s is on this PC %d times; name the folder instead:", repo, len(found))
 	for _, p := range found {
 		msg += fmt.Sprintf("\n  %s  (since %s)", p.Folder, p.Created.Local().Format("2006-01-02 15:04"))
@@ -307,24 +314,29 @@ func (s *managedSession) download(ctx context.Context, repo string, cfg *config.
 	// will need it anyway. Without a GitHub app what is public still comes.
 	if cfg.Auth.ClientID != "" {
 		if _, err := g.SignIn(ctx); err != nil {
-			return nil, explained(g.Explain(err))
+			return nil, g.Explain(err)
 		}
 	}
 	undo, err := makeParents(folder)
 	if err != nil {
 		return nil, err
 	}
-	if in, out := terminalOf(env); in != nil {
+	if s.home != nil {
+		g.Progress = s.home.Progress
+	} else if in, out := terminalOf(env); in != nil {
 		g.Progress = func(n int64) { fmt.Fprintf(out, "\r%.1f MB downloaded ", float64(n)/1e6) }
 	}
 	p, err := managed.Clone(ctx, root, repo, folder, g)
-	if g.Progress != nil {
+	if s.home != nil {
+		s.home.Doing("Opening "+repo[strings.Index(repo, "/")+1:]+".", false)
+		g.Progress = nil
+	} else if g.Progress != nil {
 		fmt.Fprint(env.Stdout, "\r")
 		g.Progress = nil
 	}
 	if p == nil {
 		undo()
-		return nil, explained(err)
+		return nil, err
 	}
 	if err != nil {
 		return nil, &partly{fmt.Errorf("%s was downloaded, but not all of its files could be written: %w. 'gitbox %s' tries again", repo, err, repo)}
@@ -369,18 +381,38 @@ func explained(err error) error {
 // why and returns the exit status. quit, which may be nil, is called when
 // Windows signs out or shuts down, after the session has ended.
 func openManaged(ctx context.Context, opts *Options, cfg *config.Config, env Env, quit func()) (*managedSession, int) {
-	fail := func(err error) (*managedSession, int) {
-		var some *partly
-		if ctx.Err() != nil && !errors.As(err, &some) {
-			sayln(env.Stderr, cancelled)
-			return nil, ExitFailure
-		}
-		sayf(env.Stderr, "gitbox: %s\n", textsafe.Text(err.Error(), 2000, "  "))
-		return nil, ExitFailure
-	}
-	if !cfg.Recovery.Enabled {
-		sayln(env.Stderr, "gitbox: recovery.enabled is false in the configuration; Managed Mode works on your only copy, so it does not run without recovery copies.")
+	s, err := openProject(ctx, opts, cfg, env, quit, nil)
+	var some *partly
+	switch {
+	case err == nil:
+		return s, -1
+	case errors.Is(err, errNoCopies):
+		sayf(env.Stderr, "gitbox: %s\n", err)
 		return nil, ExitUsage
+	case ctx.Err() != nil && !errors.As(err, &some):
+		sayln(env.Stderr, cancelled)
+		return nil, ExitFailure
+	case errors.Is(err, managed.ErrInUse) && (opts.Command == CmdRun || opts.Command == CmdUI) && !opts.NoOpen && hasPage():
+		// Its page may be in a tab that was closed (UX-44).
+		if p, e := findManaged(opts, opts.Repo, env); e == nil {
+			if base, _, e := runtimedir.Base(); e == nil && showPage(ctx, base, p.ID) == nil {
+				sayf(env.Stdout, "%s is open already; its page is shown again.\n", p.Repo)
+				return nil, ExitOK
+			}
+		}
+	}
+	sayf(env.Stderr, "gitbox: %s\n", textsafe.Text(explained(err).Error(), 2000, "  "))
+	return nil, ExitFailure
+}
+
+var errNoCopies = errors.New("recovery.enabled is false in the configuration; Managed Mode works on your only copy, so it does not run without recovery copies.")
+
+// openProject is openManaged without words of its own. home, if it is not
+// nil, is where the project was chosen: it hears how far a download is.
+func openProject(ctx context.Context, opts *Options, cfg *config.Config, env Env, quit func(), home *web.Home) (*managedSession, error) {
+	fail := func(err error) (*managedSession, error) { return nil, err }
+	if !cfg.Recovery.Enabled {
+		return fail(errNoCopies)
 	}
 	every, err := time.ParseDuration(cfg.Recovery.SnapshotInterval)
 	if err != nil {
@@ -390,6 +422,9 @@ func openManaged(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		canSign: cfg.Auth.ClientID != "", backsUp: cfg.Recovery.BacksUp()}
 	ms.env.Stderr = ms.says
 	ms.show = ms.showInTerminal
+	if ms.home = home; home != nil {
+		ms.show = func(c *courier.Code) { home.ShowSignIn(codeOf(c)) }
+	}
 	ms.rush, ms.hurry = context.WithCancel(context.Background())
 	ms.quit = quit
 	ms.watch()
@@ -404,6 +439,9 @@ func openManaged(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		}
 	}()
 	found, err := findManaged(opts, opts.Repo, env)
+	if home != nil && err == nil && opts.Repo != "" && errors.Is(found.CheckFolder(), managed.ErrFolderGone) {
+		err = &notHere{found.Repo} // chosen to be brought here again
+	}
 	var not *notHere
 	if errors.As(err, &not) && (opts.Command == CmdRun || opts.Command == CmdUI) {
 		found, err = ms.download(ctx, not.repo, cfg, env)
@@ -464,7 +502,7 @@ func openManaged(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		sayf(env.Stderr, "gitbox: changes will not be added to the activity history: %v\n", err)
 		ms.history = nil
 	}
-	return ms, -1
+	return ms, nil
 }
 
 // sayTyping tells of text that was never saved when an earlier session

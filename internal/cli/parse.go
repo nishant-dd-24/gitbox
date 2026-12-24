@@ -72,6 +72,9 @@ func parseUI(args []string) (*Options, error) {
 	}
 	switch o.Repo {
 	case "":
+		if defaultMode == ModeManaged && o.Web {
+			break // Home, where a project is chosen
+		}
 		return nil, usageErr("ui needs a workspace: OWNER/REPO or default")
 	case "default":
 		o.Repo = ""

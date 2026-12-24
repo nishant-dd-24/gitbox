@@ -202,6 +202,7 @@ function Install-Gitbox {
     $link = $shell.CreateShortcut($Menu)
     $link.TargetPath = "$Dir\gitbox.exe"
     $link.WorkingDirectory = '%USERPROFILE%'
+    $link.WindowStyle = 7 # in the taskbar: Gitbox is on a page, and its window comes up when it has something to say
     $link.Description = 'Open a project from GitHub, and keep its work safe'
     $link.Save()
 

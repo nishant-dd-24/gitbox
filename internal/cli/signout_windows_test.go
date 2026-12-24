@@ -238,7 +238,7 @@ func TestManagedDestroy(t *testing.T) {
 	write(t, filepath.Join(folder, "Default.aspx"), "<h1>Two</h1>\r\n")
 	stop()
 	out, _ = p.run(true, "", "--list")
-	p.has("the list", out, "octo/StudentWeb  "+folder, "Last used on ", " by octo-student.", "Not uploaded: 1 file with changes in no checkpoint. GitHub has a backup from ", "gitbox --destroy")
+	p.has("the list", out, "octo/StudentWeb  "+folder, "Last used today at ", " by octo-student.", "Not uploaded: 1 file with changes in no checkpoint. GitHub has a backup from ", "gitbox --destroy")
 
 	out, _ = p.run(true, "", "git", "octo/StudentWeb", "databases")
 	p.has("no databases", out, "no database that GitHub would miss")

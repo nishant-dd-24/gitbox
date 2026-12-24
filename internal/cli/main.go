@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"sync/atomic"
 
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/version"
@@ -31,10 +32,31 @@ type Env struct {
 	// quiet leaves out explanations that only say what an operation
 	// does (ui.explanations false); warnings are always shown (D-062).
 	quiet bool
+	// told, if not nil, is whether a page has said all there is to say, so
+	// that nobody has to read the window that Gitbox runs in.
+	told *atomic.Bool
+}
+
+// byPage is stop for a page's own button.
+func (e Env) byPage(stop func()) func() {
+	return func() {
+		if e.told != nil {
+			e.told.Store(true)
+		}
+		stop()
+	}
+}
+
+// notSaid takes back what byPage said.
+func (e Env) notSaid() {
+	if e.told != nil {
+		e.told.Store(false)
+	}
 }
 
 // Main runs the CLI and returns the process exit code.
 func Main(args []string, env Env) int {
+	env.told = &atomic.Bool{}
 	defer keepWindow(env)()
 	opts, err := Parse(args)
 	if opts != nil {

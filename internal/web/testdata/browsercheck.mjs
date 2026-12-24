@@ -363,6 +363,41 @@ const checks = {
   },
 
   // Both sides changed the same files, and then the end with all of it safe.
+  // Home: the first time, with projects, an account's list and a download.
+  async home(p) {
+    const look = lookAt(p);
+    const shows = async (re) => { if (!(await p.until((s) => new RegExp(s).test(document.body.innerText), 6000, re))) fail("S-01", p.name + ": the page does not show " + re); await p.still(); };
+    await p.size(1280, 800);
+    await p.go();
+    if (p.name === "home-first") {
+      await shows("three steps");
+      await p.press("How to begin");
+      await p.press("Or paste its address");
+      await p.still();
+      await look("first");
+      await p.press("Sign in to GitHub");
+      await shows("ABCD-1231");
+      await p.press("Get a new code");
+      await shows("Choose your project");
+      await look("choose");
+      return;
+    }
+    await shows("GitHub has all of it");
+    await look("list");
+    await p.press("Get another project from GitHub");
+    await shows("ABCD-1231");
+    await p.press("Get a new code");
+    await shows("Your other projects");
+    await look("others");
+    await p.press("Paste an address");
+    await p.send("Input.insertText", { text: "octo/Slow" });
+    await p.press("Get the project");
+    await shows("12.4 MB");
+    await look("download");
+    await p.press("Stop");
+    await shows("Stopped");
+    await look("stopped");
+  },
   async combining(p) {
     const look = lookAt(p);
     await p.size(1280, 800);

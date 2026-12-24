@@ -381,6 +381,14 @@ func List(root string) (all []*Project, bad []string, err error) {
 	return all, bad, nil
 }
 
+// Find is the project on this PC with that ID.
+func Find(root, id string) (*Project, error) {
+	if !idRe.MatchString(id) {
+		return nil, errors.New("no project has that number")
+	}
+	return load(root, id)
+}
+
 func unwrap(err error) error {
 	var pe *fs.PathError
 	if errors.As(err, &pe) {

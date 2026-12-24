@@ -48,6 +48,7 @@ export const middle = (s, n) => (s.length <= n ? s : s.slice(0, Math.ceil(n / 2)
 export function drawLedger() {
   const st = S.state;
   byId("ledger").hidden = false;
+  byId("ledger").classList.toggle("at-home", !!st.home);
   byId("places").hidden = !!st.home;
   byId("mode").hidden = managedMode(); // Details has the level; the buttons say what runs
   byId("help").onclick = () => showHelp(!S.help);

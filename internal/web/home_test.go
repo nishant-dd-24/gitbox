@@ -133,36 +133,47 @@ func homeRows() []HomeRow {
 	}
 }
 
+// signsInHome is a sign-in whose first code runs until it is let go, and
+// whose second one is typed at once.
+func signsInHome(r *homeRig, o *HomeOptions) {
+	yes := make(chan bool, 1)
+	n := 0
+	o.SignIn = func(ctx context.Context) (string, error) {
+		n++
+		r.say("signin")
+		for len(yes) > 0 {
+			<-yes
+		}
+		r.ShowSignIn(&SignInCode{URI: "https://github.com/login/device", Code: fmt.Sprintf("ABCD-123%d", n), Expires: time.Now().Add(15 * time.Minute)})
+		defer func() { r.ShowSignIn(nil) }()
+		if n == 1 {
+			select {
+			case <-yes:
+				return "", nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+		time.Sleep(300 * time.Millisecond)
+		return "asha-k", nil
+	}
+	o.Later = func() { yes <- true }
+	o.SignOut = func(context.Context) error { r.say("signout"); return nil }
+	o.Repos = func(context.Context) ([]string, error) { return r.repos, nil }
+}
+
+func manyRepos() []string {
+	var out []string
+	for i := 0; i < 250; i++ {
+		out = append(out, fmt.Sprintf("team-%d/Project%d", i%9, i))
+	}
+	return append(out, "octo/StudentWeb") // it is here already
+}
+
 func TestHomePage(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not on the PATH; Home is not checked here")
-	}
-	signsIn := func(r *homeRig, o *HomeOptions) {
-		yes := make(chan bool, 1)
-		n := 0
-		o.SignIn = func(ctx context.Context) (string, error) {
-			n++
-			r.say("signin")
-			for len(yes) > 0 {
-				<-yes
-			}
-			r.ShowSignIn(&SignInCode{URI: "https://github.com/login/device", Code: fmt.Sprintf("ABCD-123%d", n), Expires: time.Now().Add(15 * time.Minute)})
-			defer func() { r.ShowSignIn(nil) }()
-			if n == 1 {
-				select {
-				case <-yes:
-					return "", nil
-				case <-ctx.Done():
-					return "", ctx.Err()
-				}
-			}
-			time.Sleep(300 * time.Millisecond)
-			return "asha-k", nil
-		}
-		o.Later = func() { yes <- true }
-		o.SignOut = func(context.Context) error { r.say("signout"); return nil }
-		o.Repos = func(context.Context) ([]string, error) { return r.repos, nil }
 	}
 	for name, c := range map[string]struct {
 		rows  []HomeRow
@@ -170,9 +181,9 @@ func TestHomePage(t *testing.T) {
 		mod   func(*homeRig, *HomeOptions)
 		did   string
 	}{
-		"homeFirst":   {repos: []string{"wad-lab/CampusEvents"}, mod: signsIn, did: "signin signin open:wad-lab/CampusEvents"},
+		"homeFirst":   {repos: []string{"wad-lab/CampusEvents"}, mod: signsInHome, did: "signin signin open:wad-lab/CampusEvents"},
 		"homeAddress": {did: "open:octo/Broken open:octo/Slow open:octo/StudentWeb"},
-		"homeList":    {rows: homeRows(), mod: signsIn, did: "open:sick signin signin signout open:one"},
+		"homeList":    {rows: homeRows(), mod: signsInHome, did: "open:sick signin signin signout open:one"},
 		"homeOpen": {rows: append(homeRows(), HomeRow{ID: "dead", Repo: "octo/Dead", Name: "Dead", State: HomeOpen, Words: "It is open in a Gitbox window."},
 			HomeRow{ID: "live", Repo: "octo/Live", Name: "Live", State: HomeOpen, Words: "It is open in a Gitbox window."}), did: "show:dead show:live"},
 	} {
@@ -180,10 +191,7 @@ func TestHomePage(t *testing.T) {
 			t.Parallel()
 			r := newHomeRig(t, c.rows, c.mod)
 			if r.repos = c.repos; name == "homeList" {
-				for i := 0; i < 250; i++ {
-					r.repos = append(r.repos, fmt.Sprintf("team-%d/Project%d", i%9, i))
-				}
-				r.repos = append(r.repos, "octo/StudentWeb") // it is here already
+				r.repos = manyRepos()
 			}
 			runPage(t, node, name, r.base, pageSignIn(t, r.srv, r.base))
 			if got := r.said(); got != c.did {

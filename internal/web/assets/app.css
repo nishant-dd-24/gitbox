@@ -229,7 +229,7 @@ input::placeholder { color: var(--ink-secondary); opacity: 1; }
 .hint { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-4); font-size: var(--text-ui); color: var(--ink-secondary); }
 .told { display: grid; gap: var(--space-1); margin-bottom: calc(-1 * var(--space-2)); min-width: 0; }
 .told .said { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-ui); overflow-wrap: anywhere; }
-.told .said span { min-width: 0; }
+.told .said span { min-width: 0; max-width: calc(100% - var(--icon-size) - var(--space-2)); }
 .told .lines { margin-left: calc(var(--icon-size) + var(--space-2)); font-size: var(--text-ui); }
 
 .composer { background: var(--bg-elevated); border: var(--border-width) solid var(--border-strong); border-radius: var(--radius-container); box-shadow: var(--shadow-raised); }
@@ -384,6 +384,10 @@ details > summary { cursor: pointer; color: var(--accent-primary); }
   .bar #end { grid-row: 1; }
   .bar nav { grid-row: 2; margin-left: calc(-1 * var(--space-3)); }
   .bar #help { grid-row: 2; margin-right: calc(-1 * var(--space-2)); }
+  /* Home has no places, so one row is enough. */
+  .at-home .in:not(.mode) { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .at-home #help { grid-row: 1; margin: 0; }
+  .at-home #end { grid-column: 3; }
   .help dl, .help-foot { grid-template-columns: minmax(0, 1fr); }
   .page .part { grid-template-columns: minmax(0, 1fr); }
 }

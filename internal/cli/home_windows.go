@@ -20,7 +20,20 @@ import (
 // projects on this PC and asks which one to open. Whoever sits here may
 // not be who used the PC last, so none is opened unasked (WINDOWS.md §10,
 // S5).
+//
+// On a page, unless somebody wants another interface or none can be seen
+// (S-01).
 func runManagedHome(ctx context.Context, opts *Options, cfg *config.Config, env Env) int {
+	if homeOnPage(opts, cfg) {
+		path, err := settingsPath(opts)
+		if err != nil {
+			sayf(env.Stderr, "gitbox: %v\n", err)
+			return ExitGitbox
+		}
+		ctx, stop := signal.NotifyContext(ctx, stopSignals...)
+		defer stop()
+		return runHomePage(ctx, opts, cfg, path, env, stop)
+	}
 	in, _ := terminalOf(env)
 	if in == nil && !askAnyway {
 		sayln(env.Stderr, "gitbox: name a project: OWNER/REPO, or the folder it is in. 'gitbox --list' shows those on this PC.")

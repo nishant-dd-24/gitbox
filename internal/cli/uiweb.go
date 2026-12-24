@@ -113,7 +113,7 @@ func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set
 	}
 	// Preparing the sandbox can restart Gitbox, which would leave a
 	// directory made earlier behind; serveWeb makes it only now.
-	return serveWeb(ctx, opts, env, name, base, wo, notes, func(api *web.API) {
+	return serveWeb(ctx, opts, env, name, base, "", wo, notes, func(api *web.API) {
 		if p == nil {
 			return
 		}

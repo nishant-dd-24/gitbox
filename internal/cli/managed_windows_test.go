@@ -38,6 +38,7 @@ func TestMain(m *testing.M) {
 			os.Exit(Main(os.Args[2:], Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}))
 		}
 	}
+	hasPage = func() bool { return false } // no test opens a browser on the desktop
 	os.Exit(m.Run())
 }
 

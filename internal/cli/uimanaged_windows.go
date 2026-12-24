@@ -25,6 +25,12 @@ import (
 // delivers as SIGTERM. Windows then gives Gitbox about five seconds.
 var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 
+// homeOnPage is whether Home is a page: unless somebody wants another
+// interface, or cannot see one.
+func homeOnPage(opts *Options, cfg *config.Config) bool {
+	return opts.Web || (cfg.UI.Interface == "web" || cfg.UI.Interface == "auto") && (hasPage() || opts.NoOpen)
+}
+
 // runManagedUI opens the project's interface: the web page, unless
 // ui.interface names another one (D-086).
 func runManagedUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) (code int) {
@@ -43,6 +49,16 @@ func runManagedUI(ctx context.Context, opts *Options, cfg *config.Config, env En
 	if s == nil {
 		return code
 	}
+	return s.during(ctx, env, func() int {
+		if !opts.Web && cfg.UI.Interface == "tui" {
+			return s.terminal(ctx, cfg, path, env)
+		}
+		return s.web(ctx, stop, opts, webSettingsOf(cfg, path), env)
+	})
+}
+
+// during runs the session's interface, and ends the session after it.
+func (s *managedSession) during(ctx context.Context, env Env, interfaceOf func() int) (code int) {
 	s.open = true
 	closed := make(chan os.Signal, 1)
 	signal.Notify(closed, syscall.SIGTERM)
@@ -57,69 +73,90 @@ func runManagedUI(ctx context.Context, opts *Options, cfg *config.Config, env En
 		close(s.closed)
 		s.says.to(env.Stderr)
 		if c := s.end(context.WithoutCancel(ctx)); c >= 0 && code == ExitOK {
+			env.notSaid() // what went wrong last is only in the window
 			code = c
 		}
 	}()
-	if !opts.Web && cfg.UI.Interface == "tui" {
-		return s.terminal(ctx, cfg, path, env)
-	}
-	return s.web(ctx, stop, opts, webSettingsOf(cfg, path), env)
+	return interfaceOf()
 }
 
 func (s *managedSession) web(ctx context.Context, stop func(), opts *Options, set webSettings, env Env) int {
+	base, code := pageBase(env)
+	if base == "" {
+		return code
+	}
+	notes := &lineSink{}
+	wo, started := s.page(ctx, stop, set, notes)
+	return serveWeb(ctx, opts, env, s.Project.Repo, base, s.Project.ID, wo, notes, func(api *web.API) { started(api) })
+}
+
+// pageBase is where the pages' private folders are, "" if there is none.
+func pageBase(env Env) (base string, code int) {
 	base, _, err := runtimedir.Base()
 	if err != nil {
 		sayf(env.Stderr, "gitbox: the web interface needs a private folder for its sign-in file, and none is available: %v\n", err)
-		return ExitFailure
+		return "", ExitFailure
 	}
 	// A Gitbox that was killed leaves its folder behind.
 	if _, err := runtimedir.Sweep(base, false); err != nil {
 		sayf(env.Stderr, "gitbox: what an earlier web interface left could not be removed: %v\n", err)
 	}
-	notes := &lineSink{}
+	return base, ExitOK
+}
+
+// pageIdle is how long a page lasts that nobody uses: it stays open while
+// somebody uses this PC, as the sign-in does.
+func pageIdle(set webSettings) (time.Duration, func() (time.Duration, error)) {
+	if hasPeople() {
+		return set.idle, sinceInput
+	}
+	return 0, nil
+}
+
+// page is what the project's page needs of the session. started has to be
+// called with its API.
+func (s *managedSession) page(ctx context.Context, stop func(), set webSettings, notes *lineSink) (_ web.Options, started func(*web.API)) {
 	s.says.to(notes)
 	a := s.app()
-	// The page stays open while somebody uses this PC, as the sign-in does.
-	var idle time.Duration
-	var since func() (time.Duration, error)
-	if hasPeople() {
-		idle, since = set.idle, sinceInput
-	}
+	idle, since := pageIdle(set)
 	var prefs func() (string, uistate.Prefs, bool)
 	var savePrefs func(uistate.Prefs) error
 	if root, err := managed.Root(); err == nil {
 		prefs, savePrefs = prefsIn(root, s.whoIsHere, s.env)
 	}
-	return serveWeb(ctx, opts, env, s.Project.Repo, base, web.Options{
-		Idle: idle, SinceInput: since,
-		Repo: s.Project.Repo, Version: version.String(), App: a,
-		// The level is each student's own, not the Windows account's (D-087).
-		Level: set.level, LevelChosen: set.chosen, Prefs: prefs, SavePrefs: savePrefs, Explain: set.explain,
-		Trusted: s.view(), Watch: func() (string, error) { return a.Seen(ctx) }, Editor: editorOf(a),
-		Activity: s.readHistory, Recovery: s.recovery(s.env),
-		Sandbox: noSandbox, End: stop, Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
-		Before: s.before, Paused: s.otherHistory, Size: s.sizeOf,
-		Last: func(ctx context.Context) ([]string, bool) {
-			w := s.finish(ctx)
-			lines := w.lines
-			// The page is what a student looks at when they leave.
-			if out := s.signOff(); out != "" && s.canSign {
-				lines = append(lines[:len(lines):len(lines)], out)
-			}
-			return lines, w.safe
-		},
-	}, notes, func(api *web.API) {
-		s.onBackup(api.ShowBackup)
-		s.showOn(func(c *courier.Code) {
-			if c == nil {
-				api.ShowSignIn(nil)
-			} else {
-				api.ShowSignIn(&web.SignInCode{URI: c.Address, Code: c.UserCode, Expires: c.Expires})
-			}
-		})
-		// The page itself offers the sign-in first (W-06): a code that
-		// nobody asked for would run out unseen.
-	})
+	return web.Options{
+			Idle: idle, SinceInput: since,
+			Repo: s.Project.Repo, Version: version.String(), App: a,
+			// The level is each student's own, not the Windows account's (D-087).
+			Level: set.level, LevelChosen: set.chosen, Prefs: prefs, SavePrefs: savePrefs, Explain: set.explain,
+			Trusted: s.view(), Watch: func() (string, error) { return a.Seen(ctx) }, Editor: editorOf(a),
+			Activity: s.readHistory, Recovery: s.recovery(s.env),
+			Sandbox: noSandbox, End: s.env.byPage(stop), Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
+			Before: s.before, Paused: s.otherHistory, Size: s.sizeOf,
+			Last: func(ctx context.Context) ([]string, bool) {
+				w := s.finish(ctx)
+				lines := w.lines
+				// The page is what a student looks at when they leave.
+				if out := s.signOff(); out != "" && s.canSign {
+					lines = append(lines[:len(lines):len(lines)], out)
+				}
+				return lines, w.safe
+			},
+		}, func(api *web.API) {
+			s.onBackup(api.ShowBackup)
+			s.showOn(func(c *courier.Code) {
+				api.ShowSignIn(codeOf(c))
+			})
+			// The page itself offers the sign-in first (W-06): a code that
+			// nobody asked for would run out unseen.
+		}
+}
+
+func codeOf(c *courier.Code) *web.SignInCode {
+	if c == nil {
+		return nil
+	}
+	return &web.SignInCode{URI: c.Address, Code: c.UserCode, Expires: c.Expires}
 }
 
 // whoIsHere is the number of the GitHub account that is signed in, "" for

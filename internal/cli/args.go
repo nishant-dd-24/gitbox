@@ -386,12 +386,20 @@ func parse(args []string) (*Options, error) {
 			if err = noVal(); err == nil {
 				err = setCmd(name, CmdAppArmorProfile)
 			}
+		case "--no-open": // Windows, where opening a project is a page
+			if err = noVal(); err == nil && defaultMode != ModeManaged {
+				err = usageErr("unknown option %q", a)
+			}
+			o.NoOpen, o.Web = true, true
 		default:
 			return nil, usageErr("unknown option %q", a)
 		}
 		if err != nil {
 			return nil, err
 		}
+	}
+	if o.NoOpen && o.Command != CmdRun {
+		return nil, usageErr("--no-open goes with a project to open")
 	}
 
 	if edit {
