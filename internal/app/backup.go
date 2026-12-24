@@ -127,7 +127,7 @@ func (s BackupState) Words() []string {
 	case s.Time.IsZero():
 		w = append(w, "Gitbox is backing up your work to GitHub.")
 	case s.All:
-		w = append(w, "GitHub has all your work, as of "+at+".")
+		w = append(w, "Everything you had at "+at+" is on GitHub.")
 	default:
 		with := ""
 		if len(s.Unsaved) > 0 {

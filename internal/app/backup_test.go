@@ -26,7 +26,7 @@ func TestBackupWords(t *testing.T) {
 		"locked first": {in(BackupState{CanSign: true, Why: "Gitbox signed out of GitHub at 14:33."}), false, "at 14:33. Your work is only on this PC."},
 		"back again":   {in(BackupState{Account: "a", Time: at, Why: "Gitbox signed out of GitHub at 14:33."}), true, "Backed up to GitHub at 14:32."},
 		"first":        {in(BackupState{Account: "a"}), false, "is backing up your work"},
-		"all":          {in(BackupState{Account: "a", Time: at, All: true}), true, "GitHub has all your work, as of 14:32."},
+		"all":          {in(BackupState{Account: "a", Time: at, All: true}), true, "Everything you had at 14:32 is on GitHub."},
 		"backup":       {in(BackupState{Account: "a", Time: at}), true, "Backed up to GitHub at 14:32."},
 		"typing":       {in(BackupState{Account: "a", Time: at, Unsaved: []string{"a", "b", "c", "d", "e"}}), true, "at 14:32, with what is not saved in Visual Studio (a, b, c and 2 more)."},
 		"left":         {in(BackupState{Account: "a", Time: at, Left: []string{".env: it looks like it holds a secret"}}), true, "Only on this PC: .env: it looks like it holds a secret."},
