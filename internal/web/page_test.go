@@ -242,7 +242,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 		{name: "hints", mod: func(o *Options) {
 			managedPage(o)
 			o.SaveLevel = nil
-			o.Prefs = func() (uistate.Prefs, bool) { return uistate.Prefs{}, false }
+			o.Prefs = func() (string, uistate.Prefs, bool) { return "4711", uistate.Prefs{}, false }
 			o.SavePrefs = func(p uistate.Prefs) error { kept = p; return nil }
 			o.Backup = &app.BackupLink{State: func() app.BackupState {
 				return app.BackupState{Repo: o.Repo, Editor: "Visual Studio", CanSign: true, Account: "asha-k", Time: time.Now(), Branch: "x"}

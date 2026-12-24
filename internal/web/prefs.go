@@ -19,11 +19,7 @@ func (a *API) whoIsHere() {
 	if a.o.Prefs == nil {
 		return
 	}
-	who := ""
-	if a.o.Backup != nil {
-		who = a.o.Backup.State().Account
-	}
-	p, known := a.o.Prefs()
+	who, p, known := a.o.Prefs()
 	a.mu.Lock()
 	was := a.whose
 	a.whose = who
@@ -65,6 +61,7 @@ func (a *API) keep(p uistate.Prefs) error {
 
 // choose changes the choices and keeps them.
 func (a *API) choose(change func(*uistate.Prefs)) error {
+	a.whoIsHere() // the choice is theirs, not that of whoever was here before
 	a.mu.Lock()
 	change(&a.prefs)
 	p := a.prefs

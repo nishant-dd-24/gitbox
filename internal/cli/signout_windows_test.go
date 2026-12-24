@@ -84,6 +84,7 @@ func TestManagedSignsOut(t *testing.T) {
 	} {
 		out, errb, stop := p.open()
 		b := browse(t, out.String())
+		b.send("/api/backup/signin", "{}", &struct{}{}) // as its button does; the page does not ask by itself
 		until(t, "the sign-in", func() bool { return !l.hub.Revoked() && !strings.Contains(b.backup(), "obody is signed in") })
 		pass(0, true)
 		write(t, page, c.body+"\r\n")
@@ -133,6 +134,7 @@ func TestManagedSignsOut(t *testing.T) {
 	// Windows shuts down: there are only seconds.
 	out, _, stop := p.open()
 	b := browse(t, out.String())
+	b.send("/api/backup/signin", "{}", &struct{}{}) // as its button does; the page does not ask by itself
 	until(t, "the sign-in", func() bool { return !l.hub.Revoked() && !strings.Contains(b.backup(), "obody is signed in") })
 	start := time.Now()
 	tells(t, endSession, yes)
@@ -158,6 +160,7 @@ func TestManagedPageSaysSignedOut(t *testing.T) {
 	} {
 		out, errb, stop := p.open()
 		b := browse(t, out.String())
+		b.send("/api/backup/signin", "{}", &struct{}{}) // as its button does; the page does not ask by itself
 		until(t, "the sign-in", func() bool { return strings.HasPrefix(b.backup(), "Everything you had at ") })
 		if c.name == "no network" {
 			l.hub.Close()
@@ -209,6 +212,7 @@ func TestManagedEndsWithUnsavedText(t *testing.T) {
 	var out *syncOut
 	out, errb, stop = p.open()
 	b := browse(t, out.String())
+	b.send("/api/backup/signin", "{}", &struct{}{}) // as its button does; the page does not ask by itself
 	until(t, "the sign-in", func() bool { return !l.hub.Revoked() && !strings.Contains(b.backup(), "obody is signed in") })
 	write(t, filepath.Join(p.home, "ada", "source", "repos", "StudentWeb", "Default.aspx"), "<h1>Two</h1>\r\n")
 	stop()

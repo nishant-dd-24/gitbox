@@ -85,7 +85,7 @@ func (s *managedSession) web(ctx context.Context, stop func(), opts *Options, se
 	if hasPeople() {
 		idle, since = set.idle, sinceInput
 	}
-	var prefs func() (uistate.Prefs, bool)
+	var prefs func() (string, uistate.Prefs, bool)
 	var savePrefs func(uistate.Prefs) error
 	if root, err := managed.Root(); err == nil {
 		prefs, savePrefs = prefsIn(root, s.whoIsHere, s.env)
@@ -125,15 +125,14 @@ func (s *managedSession) web(ctx context.Context, stop func(), opts *Options, se
 // whoIsHere is the number of the GitHub account that is signed in, "" for
 // nobody: a name on the checkpoints alone may be from the last time.
 func (s *managedSession) whoIsHere() string {
-	if s.backupState().Account == "" {
+	if s.github == nil {
 		return ""
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.account == nil {
+	g := s.github.Grant()
+	if g == nil || g.Who.ID <= 0 {
 		return ""
 	}
-	return strconv.FormatInt(s.account.ID, 10)
+	return strconv.FormatInt(g.Who.ID, 10)
 }
 
 // otherHistory is the folder of the project in which another program made a

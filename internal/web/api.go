@@ -66,9 +66,10 @@ type Options struct {
 	LevelChosen bool
 	SaveLevel   func(level string) error
 	// Prefs, when set, are the choices of whoever is signed in to GitHub, or
-	// of the one who uses this PC; known is false for nobody and for
-	// somebody new. SavePrefs keeps them (D-087).
-	Prefs     func() (p uistate.Prefs, known bool)
+	// of the one who uses this PC. who tells people apart, "" is nobody;
+	// known is false for nobody and for somebody new. SavePrefs keeps them
+	// (D-087).
+	Prefs     func() (who string, p uistate.Prefs, known bool)
 	SavePrefs func(uistate.Prefs) error
 	// Explain shows what each operation does (ui.explanations); what is
 	// lost or set aside is shown either way (D-062).

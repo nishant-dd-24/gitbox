@@ -246,8 +246,8 @@ func TestWebUIThroughSandboxes(t *testing.T) {
 	if code := call("POST", "/api/plan", map[string]any{"op": "save", "paths": []string{"README.md"}}, &rv); code != 200 || rv.ID == "" || rv.Yes != "Commit" || rv.Input == nil {
 		t.Fatalf("plan: %d %+v", code, rv)
 	}
-	var result struct{ Lines []struct{ Kind, Text string } }
-	if code := call("POST", "/api/run", map[string]string{"id": rv.ID, "text": "Saved from the web page"}, &result); code != 200 || len(result.Lines) == 0 || result.Lines[0].Kind != "ok" {
+	var result struct{ Said string }
+	if code := call("POST", "/api/run", map[string]string{"id": rv.ID, "text": "Saved from the web page"}, &result); code != 200 || !strings.HasPrefix(result.Said, "Saved ") {
 		t.Fatalf("run: %d %+v\n%s", code, result, errb.String())
 	}
 	if log := git("log", "-1", "--format=%s"); strings.TrimSpace(log) != "Saved from the web page" {
