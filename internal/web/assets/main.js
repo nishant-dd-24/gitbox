@@ -102,7 +102,10 @@ export function route() {
   const v = location.hash.slice(1);
   S.view = v === "activity" || v === "inspector" ? v : "workbench";
   drawLedger();
-  drawSignIn();
+  if (S.signIn && !S.putOff) {
+    drawSignIn();
+    if (S.view === "connect") return;
+  }
   loadRecovery();
   if (S.view === "workbench") drawWork();
   else if (S.view === "activity") drawActivity();

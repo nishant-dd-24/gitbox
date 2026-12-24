@@ -116,7 +116,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 				return []string{"NOT on GitHub: 2 files with changes in no checkpoint. It is only on this PC, in C:\\x.", "The backup did not work: Gitbox cannot reach GitHub.", "You are signed out."}, false
 			}
 		}, ws: func(ws *fakeWS) { ws.st.Files = nil }, after: func(t *testing.T, r *apiRig) {
-			if got := strings.Join(r.ws.backup.calls, " "); got != "later signin bring:one bring:one delete:two signout" {
+			if got := strings.Join(r.ws.backup.calls, " "); got != "later signin later signin bring:one bring:one delete:two signout" {
 				t.Errorf("the page asked for %q", got)
 			}
 		}},
@@ -140,7 +140,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 		}},
 		// A checkpoint that needs a sign-in for the name: after it, the
 		// checkpoint is saved without another press (UX-13) ...
-		{name: "connect", mod: connects, ws: func(ws *fakeWS) { ws.saveBut = []error{noName} }, after: func(t *testing.T, r *apiRig) {
+		{name: "connect", mod: connects, ws: func(ws *fakeWS) { ws.saveBut = []error{noName, noName} }, after: func(t *testing.T, r *apiRig) {
 			if len(r.ws.saved) != 1 || r.ws.saved[0] != "Registration page, with a photo" {
 				t.Errorf("checkpoints saved: %q", r.ws.saved)
 			}
@@ -284,6 +284,10 @@ func TestPageDrawsEveryView(t *testing.T) {
 					r.api.ShowBackup()
 				}
 				if c.name == "backup" {
+					r.ws.backup.renews = true
+					r.ws.backup.newCode = func() {
+						r.api.ShowSignIn(&SignInCode{URI: "https://github.com/login/device", Code: "WXYZ-5678", Expires: time.Now().Add(15 * time.Minute)})
+					}
 					r.ws.backup.show(true)
 				}
 			}
@@ -325,8 +329,10 @@ func connects(o *Options) {
 // backupRig is what the page did with the backup; show tells it that
 // something changed, with a code or without.
 type backupRig struct {
-	calls []string
-	show  func(code bool)
+	calls   []string
+	show    func(code bool)
+	renews  bool
+	newCode func()
 }
 
 func backupLink(ws *fakeWS) *app.BackupLink {
@@ -338,6 +344,14 @@ func backupLink(ws *fakeWS) *app.BackupLink {
 		State: func() app.BackupState { mu.Lock(); defer mu.Unlock(); return st },
 		Later: func() { mu.Lock(); did("later"); mu.Unlock(); ws.backup.show(false) },
 		SignIn: func(context.Context) error {
+			if ws.backup.renews { // the first "Get a new code" only brings one
+				ws.backup.renews = false
+				mu.Lock()
+				did("signin")
+				mu.Unlock()
+				ws.backup.newCode()
+				return nil
+			}
 			mu.Lock()
 			did("signin")
 			st.Account, st.Time, st.Unsaved = "ada", at, []string{"Site.css"}
@@ -357,7 +371,7 @@ func backupLink(ws *fakeWS) *app.BackupLink {
 			mu.Lock()
 			defer mu.Unlock()
 			did("bring:" + id)
-			if len(ws.backup.calls) == 3 {
+			if len(ws.backup.calls) == 5 {
 				return nil, &app.Problem{What: "The project has changes of its own that are in no checkpoint.", Next: "Save a checkpoint of them first, then try again."}
 			}
 			st.Earlier = st.Earlier[1:]

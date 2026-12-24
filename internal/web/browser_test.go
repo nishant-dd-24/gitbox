@@ -150,6 +150,10 @@ func TestPageInABrowser(t *testing.T) {
 			r.ws.mu.Unlock()
 			r.api.publish("changed", true)
 		})
+		control.HandleFunc("/"+name+"/code", func(http.ResponseWriter, *http.Request) {
+			r.api.ShowSignIn(&SignInCode{URI: "https://github.com/login/device", Code: "WDJB-MJHT", Expires: time.Now().Add(15 * time.Minute)})
+		})
+		control.HandleFunc("/"+name+"/nocode", func(http.ResponseWriter, *http.Request) { r.api.ShowSignIn(nil) })
 		control.HandleFunc("/"+name+"/stop", func(http.ResponseWriter, *http.Request) { srv.Close() })
 		scenes = append(scenes, scene{name, check, base, pageSignIn(t, srv, base), ctl.URL + "/" + name})
 	}

@@ -108,7 +108,8 @@ func (s *managedSession) web(ctx context.Context, stop func(), opts *Options, se
 				api.ShowSignIn(&web.SignInCode{URI: c.Address, Code: c.UserCode, Expires: c.Expires})
 			}
 		})
-		go s.askForSignIn(ctx)
+		// The page itself offers the sign-in first (W-06): a code that
+		// nobody asked for would run out unseen.
 	})
 }
 

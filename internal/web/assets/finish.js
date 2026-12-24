@@ -129,32 +129,34 @@ async function confirmEnd(removed) {
     drawEnding(null, true); // no answer: Gitbox may already have stopped
     return;
   }
-  drawEnding(r.steps || null, true, r.last);
+  drawEnding(r.steps || null, true, r.last, r.safe);
 }
 
 // drawEnding shows the last steps as PENDING and marks one done only
 // when the page sees it: when Gitbox stops answering.
-export function drawEnding(steps, mine, last) {
+export function drawEnding(steps, mine, last, safe) {
   if (S.endingShown) return;
   S.ending = S.endingShown = true;
   clearTimeout(S.draft);
   if (S.closed) hideClosed();
-  clearInterval(S.tick);
+  clearTimeout(S.tick);
   if (S.events) S.events.close();
   byId("ledger").hidden = true;
   byId("strip").hidden = true;
-  byId("signin").hidden = true;
   const marks = [];
   const list = steps ? el("ol", { class: "checklist" }, steps.map((s) => {
     const m = el("span", { class: "mark second", text: s.state });
     marks.push({ name: s.name, m });
     return el("li", {}, m, el("span", { text: s.name }));
   })) : null;
-  const said = el("p", { role: "status", class: "second", text: "Waiting for Gitbox to stop answering." });
-  const gate = el("div", { class: "gate" }, el("h1", { text: "Ending the session" }),
+  const student = managedMode();
+  const said = el("p", { role: "status", class: "second", text: student ? "Gitbox is closing." : "Waiting for Gitbox to stop answering." });
+  const known = student && last && last.length;
+  document.title = known && !safe ? "Some work is only on this PC" : "Gitbox has ended";
+  const gate = el("div", { class: "gate" }, el("h1", { text: !known ? "Ending the session" : safe ? "GitHub has your work" : "Some of your work is only on this PC" }),
     steps ? null : el("p", { text: mine ? "This session is ending." : "This session is ending; it was ended from another tab or " + (managedMode() ? "from Gitbox's window." : "the terminal.") }),
     last && last.length ? lines(last) : null,
-    list, said);
+    student ? null : list, said);
   setMain(gate);
   focusHeading(gate);
   const began = Date.now();
@@ -169,7 +171,7 @@ export function drawEnding(steps, mine, last) {
           x.m.className = "mark ok";
         }
       }
-      said.textContent = managedMode() ? "Gitbox has stopped. You can close this tab."
+      said.textContent = managedMode() ? "Gitbox has stopped. You can close this window."
         : "Gitbox has stopped answering. This page cannot see the rest; the terminal where Gitbox ran says when its sign-in file and private directory are removed. This tab can be closed.";
       return;
     }

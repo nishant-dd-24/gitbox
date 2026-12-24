@@ -300,6 +300,7 @@ type backupJSON struct {
 	Safe    bool          `json:"safe"`
 	SignIn  bool          `json:"signIn"` // the user can sign in, and is not
 	SignOut bool          `json:"signOut"`
+	Account string        `json:"account"` // who is signed in; "" is nobody
 	Explain string        `json:"explain"`
 	Earlier []earlierJSON `json:"earlier"`
 	Stopped string        `json:"stopped"` // shown once Gitbox no longer answers
@@ -316,7 +317,7 @@ func (a *API) backupOut() *backupJSON {
 		return nil
 	}
 	s := a.o.Backup.State()
-	out := &backupJSON{Words: []string{}, Safe: s.Safe(), SignIn: s.CanSign && s.Account == "", SignOut: s.Account != "",
+	out := &backupJSON{Words: []string{}, Safe: s.Safe(), SignIn: s.CanSign && s.Account == "", SignOut: s.Account != "", Account: textsafe.Line(s.Account, 100),
 		Explain: textsafe.Line(a.words(app.ExplainBackup(s.Repo, s.Editor)), 1000), Earlier: []earlierJSON{}, Stopped: s.AfterStop()}
 	for _, w := range s.Words() {
 		out.Words = append(out.Words, textsafe.Line(a.words(w), 1000))
@@ -353,12 +354,10 @@ func (a *API) backupSignIn(w http.ResponseWriter, _ *http.Request) {
 	go func() {
 		defer a.runs.Done()
 		if err := a.o.Backup.SignIn(a.ctx); err != nil && a.ctx.Err() == nil {
-			var p *app.Problem
-			if errors.As(err, &p) {
-				a.Note(strings.TrimSpace(p.What + " " + p.Next))
-				return
-			}
-			a.Note(err.Error())
+			p := &app.Problem{What: err.Error()}
+			errors.As(err, &p)
+			a.publish("signinfailed", problemJSON{What: textsafe.Line(a.words(p.What), 400), Safe: textsafe.Line(a.words(p.Safe), 400), Next: textsafe.Line(a.words(p.Next), 400)})
+			a.Note(strings.TrimSpace(p.What + " " + p.Next))
 			return
 		}
 		a.ShowBackup() // what waits for the sign-in hears of it here
@@ -1803,9 +1802,10 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 	if !a.managed() { // to a student, "the sign-in file" is their GitHub sign-in
 		steps = append(steps, map[string]string{"name": "Remove the sign-in file and the interface's private directory", "state": "PENDING"})
 	}
-	last := []Line{}
+	last, safe := []Line{}, false
 	if a.o.Last != nil {
-		words, safe := a.o.Last(a.ctx)
+		var words []string
+		words, safe = a.o.Last(a.ctx)
 		for i, l := range words {
 			kind := "plain"
 			switch {
@@ -1817,7 +1817,7 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 			last = append(last, say(kind, textsafe.Line(l, 1000)))
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ending": true, "steps": steps, "last": a.lines(last)})
+	writeJSON(w, http.StatusOK, map[string]any{"ending": true, "steps": steps, "last": a.lines(last), "safe": safe})
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
 	}

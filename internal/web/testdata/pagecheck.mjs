@@ -890,10 +890,23 @@ const scenarios = {
 
   async backup() {
     expect(has("ABCD-1234") && has("Everyone who can see octo/web on GitHub can see it") && !has("The operation that is running"), "the code, and who can see a backup");
-    expect(headline() === "Sign in to GitHub first" && facts().includes("Your work is only on this PC"), "nothing is backed up yet: " + shown().slice(0, 800));
+    expect(doc.body.querySelector(".qr svg") && has("Works for 13 more minutes.") && has("Press Authorize") && has("Your password stays on your phone."), "the three steps: " + shown().slice(0, 800));
     audit("backup, sign-in");
-    doc.getElementById("signin").querySelectorAll("button").find((b) => b.textContent === "Not now").click();
-    await until("the code is gone once it is put off", () => !has("ABCD-1234") && headline() !== "Sign in to GitHub first");
+    await press("Get a new code");
+    await until("a new code", () => has("WXYZ-5678"));
+    expect(!has("ABCD-1234"), "the old code is still there");
+    // The code runs out: it goes, and the way to a new one stays.
+    for (const f of FakeEventSource.last.listeners.signin) f({ data: JSON.stringify({ uri: "github.com/login/device", code: "RUNS-OUT0", expires: new Date(Date.now() + 300).toISOString() }) });
+    expect(has("RUNS-OUT0") && has("Works for less than a minute."), "the last minute");
+    await until("a code that ran out", () => has("This code no longer works."));
+    expect(!has("RUNS-OUT0") && mainAct() === "Get a new code", "an old code stays: " + shown().slice(0, 500));
+    audit("backup, code over");
+    for (const f of FakeEventSource.last.listeners.signinfailed) f({ data: JSON.stringify({ what: "GitHub cannot be reached.", safe: "Your files are as they were.", next: "Check the internet connection." }) });
+    expect(has("GitHub cannot be reached.") && mainAct() === "Get a new code", "why there is no code");
+    audit("backup, no code");
+    await press("Not now");
+    await until("the code is gone once it is put off", () => doc.getElementById("headline") && headline() !== "Sign in to GitHub first");
+    expect(facts().includes("Your work is only on this PC"), "nothing is backed up yet: " + facts());
     audit("backup, not now");
     await press("Sign in to GitHub");
     await until("the work from another PC", () => headline() === "You have newer work from another PC");
@@ -933,7 +946,7 @@ const scenarios = {
     for (let i = 0; i < 40 && !has("NOT on GitHub"); i++) await sleep(50);
     expect(has("NOT on GitHub: 2 files") && has("The backup did not work") && has("You are signed out."), "what stays on this PC is said at the end");
     for (let i = 0; i < 60 && !has("Gitbox has stopped."); i++) await sleep(100);
-    expect(has("Gitbox has stopped. You can close this tab.") && has("DONE") && !has("PENDING") && !has("sign-in file"), "nothing looks unfinished to somebody who leaves: " + shown().slice(0, 600));
+    expect(has("Gitbox has stopped. You can close this window.") && has("Some of your work is only on this PC") && !has("DONE") && !has("PENDING") && !has("sign-in file"), "nothing looks unfinished to somebody who leaves: " + shown().slice(0, 600));
     audit("backup, end");
   },
 
@@ -965,7 +978,7 @@ const scenarios = {
     await press("Check again");
     await press("Remove from this PC");
     for (let i = 0; i < 40 && !has("is no longer on this PC"); i++) await sleep(50);
-    expect(has("octo/web is no longer on this PC. GitHub has all your work.") && has("Ending the session"), "it is gone, and the session ends");
+    expect(has("octo/web is no longer on this PC. GitHub has all your work.") && has("GitHub has your work"), "it is gone, and the session ends");
     audit("remove, done");
   },
 
@@ -1170,7 +1183,7 @@ const scenarios = {
     for (let i = 0; i < 40 && !buttonNamed("Keep working"); i++) await sleep(50);
     await press("Sign in to GitHub and back up");
     for (let i = 0; i < 60 && !has("GitHub has all your work."); i++) await sleep(50);
-    expect(has("Ending the session") && has("GitHub has all your work.") && !buttonNamed("End anyway"), "it did not end after the sign-in: " + shown().slice(0, 600));
+    expect(has("GitHub has your work") && has("GitHub has all your work.") && !buttonNamed("End anyway"), "it did not end after the sign-in: " + shown().slice(0, 600));
     audit("leaving, safe");
   },
 
@@ -1186,8 +1199,8 @@ const scenarios = {
   },
 
   async signin() {
-    expect(has("Sign in to GitHub on your phone, not on this computer") && has("ABCD-1234") && /Expires in 1[34]:\d\d/.test(shown()), "the device sign-in");
-    await press("Copy code");
+    expect(has("Sign in to GitHub with your phone") && has("ABCD-1234") && has("Works for 14 more minutes.") && has("What you started needs GitHub, and goes on after this.") && !buttonNamed("Not now") && !buttonNamed("Get a new code"), "the device sign-in: " + shown().slice(0, 500));
+    await press("Copy the code");
     expect(clip.includes("ABCD-1234"), "the code was not copied");
     audit("signin");
   },

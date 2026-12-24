@@ -318,6 +318,12 @@ const checks = {
     await p.size(1280, 800);
     await p.go();
     await look("connect");
+    await p.tell("code");
+    await p.until(() => !!document.querySelector(".qr"), 5000);
+    await p.still();
+    await look("phone");
+    await p.tell("nocode");
+    await p.until(() => !!document.getElementById("headline"), 5000);
     await p.press("Not now");
     await p.until(() => !!document.getElementById("msg"), 5000);
     await p.press("Undo changes");

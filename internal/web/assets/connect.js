@@ -1,62 +1,117 @@
-// The sign-in to GitHub, and the backup that needs it (spec B). No QR yet,
-// P-ADR-12 waits.
+// Signing in to GitHub with the phone: a view of its own while a code waits
+// (DESIGN_SYSTEM.md, section 6.9), and what else belongs to the account.
 
-import { S, el, byId, fill, button, api } from "./core.js";
-import { mmss } from "./words.js";
-import { problem, working, focusHeading } from "./parts.js";
+import { S, el, byId, button, api } from "./core.js";
+import { plural } from "./words.js";
+import { problem, working, setMain, focusHeading } from "./parts.js";
 import { drawAll, drawTask, loadStatus, showChanges } from "./work.js";
 import { drawFacts } from "./facts.js";
 import { runReview, tell } from "./review.js";
 import { askEnd } from "./finish.js";
+import { route, drawLedger } from "./main.js";
 
+const over = (c) => new Date(c.expires) - Date.now() <= 0;
+
+// drawSignIn follows the code that waits: with one the page shows it, and
+// without one it goes back to where the student was.
 export function drawSignIn() {
-  const box = byId("signin");
-  clearInterval(S.tick);
+  if (S.ending) return;
   const c = S.signIn;
-  if (!c || S.ending) {
-    box.hidden = true;
-    fill(box);
-    return;
+  if (c && !over(c)) {
+    if (S.view !== "connect") S.cameFrom = S.view;
+    S.view = "connect";
+    S.shownCode = c;
+    S.signInProblem = null;
+    return drawConnect(c);
   }
-  const backup = S.state && S.state.backup;
-  const later = backup ? button("Not now", async () => {
-    later.disabled = true;
-    await putOff();
-    later.disabled = false;
-  }) : null;
-  const code = el("p", { class: "code", text: c.code });
-  const left = el("p", { class: "when", role: "timer", "aria-live": "off" });
-  const copy = button("Copy code", async () => {
+  if (S.view !== "connect") return;
+  // A code that ran out is not taken away without a word.
+  if (!c && S.shownCode && over(S.shownCode) && !signedIn() && !S.putOff) return drawConnect(null);
+  leave();
+}
+
+const signedIn = () => !!(S.state.backup && S.state.backup.signOut);
+
+function leave() {
+  clearTimeout(S.tick);
+  const from = S.cameFrom;
+  S.shownCode = S.cameFrom = null;
+  if (from !== "end") {
+    S.view = "";
+    return route();
+  }
+  S.view = "end";
+  if (!S.endWaits) askEnd(); // else the end goes on once GitHub has said yes
+}
+
+function drawConnect(c) {
+  clearTimeout(S.tick);
+  const backup = S.state.backup;
+  if (!byId("ledger").hidden) drawLedger();
+  const step = (n, title, ...more) => el("li", {}, el("span", { class: "no", "aria-hidden": "true", text: n }), el("div", {}, el("p", { class: "t", text: title }), more));
+  const left = el("span", { role: "timer", "aria-live": "off" });
+  const copy = button("Copy the code", async () => {
     try {
       await navigator.clipboard.writeText(c.code);
-      copy.textContent = "Code copied";
+      copy.textContent = "Copied";
     } catch (e) {
-      copy.textContent = "The browser refused; select the code to copy it";
+      copy.textContent = "Select the code to copy it";
     }
-  });
-  fill(box, el("section", { class: "gate", "aria-labelledby": "signin-h" },
-    el("h2", { id: "signin-h", text: "Sign in to GitHub on your phone, not on this computer" }),
-    el("p", { text: (backup ? "" : "The operation that is running needs GitHub. ") + "On your phone, open this address and type the code:" }),
-    el("p", { class: "uri", text: c.uri }),
-    code,
-    el("div", { class: "actions" }, copy, later, left),
-    backup ? el("p", { text: backup.explain }) : null,
-    el("p", { class: "second small", text: "Gitbox goes on by itself once GitHub accepts the code. Your GitHub password is typed only on GitHub." })));
+    setTimeout(() => { copy.textContent = "Copy the code"; }, 2000);
+  }, "small");
+  const fresh = backup ? button("Get a new code", newCode, c ? "small" : "primary") : null;
+  const address = (c || S.shownCode || { uri: "github.com/login/device" }).uri.replace(/^https:\/\//, "");
+  const body = c ? [el("p", { class: "code", text: c.code }), el("p", { class: "second" }, left), el("div", { class: "actions" }, copy, fresh)]
+    : [S.signInProblem ? problem(S.signInProblem) : el("p", { class: "second", text: "This code no longer works." }), el("div", { class: "actions" }, fresh)];
+  const known = address === "github.com/login/device";
+  const view = el("div", { class: "page" }, el("h1", { text: "Sign in to GitHub with your phone" }),
+    el("div", { class: "connect" },
+      el("ol", { class: "steps" },
+        step("1", known ? "Scan the picture with your phone\u2019s camera" : "Open this address on your phone", el("p", { class: "second" }, known ? "Or open " : "", el("span", { class: "uri", text: address }), known ? " on the phone." : "")),
+        step("2", "Type this code there", body),
+        step("3", "Press Authorize", el("p", { class: "second", text: "This page goes on by itself." }))),
+      known ? el("div", { class: "qr" }, byId("qr").content.firstElementChild.cloneNode(true)) : null),
+    el("p", { class: "second fine", text: (backup ? backup.explain + " " : "What you started needs GitHub, and goes on after this. ") + "Your password stays on your phone." }),
+    backup ? el("div", { class: "actions" }, button("Not now", putOff)) : null);
+  setMain(view);
+  focusHeading(view);
+  if (!c) return;
   const tick = () => {
-    const s = Math.round((new Date(c.expires) - Date.now()) / 1000);
-    if (s > 0) {
-      left.textContent = "Expires in " + mmss(s);
-      return;
-    }
-    left.textContent = "This code has expired. If the operation does not show a new one, start it again.";
-    code.classList.add("expired");
-    clearInterval(S.tick);
+    const s = (new Date(c.expires) - Date.now()) / 1000;
+    if (s <= 0) return drawConnect(null);
+    left.textContent = s < 60 ? "Works for less than a minute." : "Works for " + plural(Math.floor(s / 60), "more minute").replace("1 more minute", "one more minute") + ".";
+    S.tick = setTimeout(tick, Math.min(s, s % 60 || 60) * 1000 + 50);
   };
   tick();
-  S.tick = setInterval(tick, 1000);
-  box.hidden = false;
-  if (S.wantCode) focusHeading(box);
-  S.wantCode = false;
+}
+
+// newCode lets the code go that waits, and asks for another.
+async function newCode(ev) {
+  ev.currentTarget.disabled = true;
+  S.renewing = true;
+  try {
+    await api("backup/later", {});
+    await api("backup/signin", {});
+  } catch (e) {
+    S.renewing = false;
+    S.signInProblem = e;
+    drawConnect(null);
+  }
+}
+
+// asked: GitHub has answered, one way or the other.
+export function asked() {
+  if (S.doing === "connect") S.doing = "";
+}
+
+// signInFailed: GitHub or the way there said no. The view stays, with why.
+export function signInFailed(p) {
+  S.renewing = false;
+  asked();
+  S.signInProblem = p;
+  if (S.view === "connect") return drawConnect(null);
+  S.stepProblem = p;
+  drawAll();
 }
 
 // ---- Signing in and out, and work from elsewhere (Managed Mode). ----
@@ -65,14 +120,16 @@ export function drawSignIn() {
 // is there.
 export async function signIn() {
   if (S.view === "end") S.endWaits = true;
-  if (S.signIn) return focusHeading(byId("signin")); // the code is there
-  S.wantCode = true;
+  S.putOff = false;
   S.stepProblem = null;
+  if (S.signIn) return drawSignIn(); // the code is there
+  S.doing = S.doing || "connect";
+  drawTask();
   try {
     await api("backup/signin", {});
   } catch (e) {
-    S.wantCode = false;
     S.stepProblem = e;
+    asked();
     drawTask();
   }
 }
@@ -87,7 +144,8 @@ export function signInButton(cls, text) {
 export async function putOff() {
   if (S.review) S.review.waiting = false;
   S.endWaits = false;
-  S.pressed = true;
+  S.pressed = S.putOff = true;
+  if (S.view === "connect" && !S.signIn) leave(); // the code is gone already
   try {
     await api("backup/later", {});
   } catch (e) {
@@ -119,8 +177,10 @@ export function signOutButton() {
 }
 
 export function gotBackup(b) {
+  if (b.account && S.state.backup && !S.state.backup.signOut && !S.review) S.told = { said: "Signed in to GitHub as " + b.account, lines: [] };
   S.state.backup = b;
-  if (S.view === "workbench") drawFacts();
+  asked();
+  drawAll();
   connected();
 }
 

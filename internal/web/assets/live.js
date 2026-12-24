@@ -3,7 +3,7 @@
 
 import { S, el, byId, fill } from "./core.js";
 import { managedMode } from "./words.js";
-import { drawSignIn, gotBackup } from "./connect.js";
+import { drawSignIn, signInFailed, asked, gotBackup } from "./connect.js";
 import { loadStatus, drawAll } from "./work.js";
 import { loadRecovery } from "./history.js";
 import { drawInspector } from "./details.js";
@@ -64,7 +64,7 @@ const below = () => [...document.body.children].filter((e) => e.id !== "closed" 
 function showClosed() {
   if (S.closed) return;
   S.closed = true;
-  clearInterval(S.tick);
+  clearTimeout(S.tick);
   const w = S.state.stopped;
   const b = S.state.backup;
   const typed = S.message.trim();
@@ -106,10 +106,16 @@ export function openEvents() {
   });
   on("signin", (c) => {
     S.signIn = c;
+    asked();
+    if (c) S.renewing = false;
+    if (S.renewing) return; // the old code went, the new one comes
     drawSignIn();
-    if (S.state.backup) gotBackup(S.state.backup);
   });
-  on("backup", gotBackup);
+  on("signinfailed", signInFailed);
+  on("backup", (b) => {
+    gotBackup(b);
+    if (b.signOut && S.view === "connect" && !S.signIn) drawSignIn();
+  });
   on("next", (n) => {
     if (S.status) S.status.next = n;
     drawAll();

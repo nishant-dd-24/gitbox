@@ -147,3 +147,21 @@ func TestPageSetsTextNotMarkup(t *testing.T) {
 		t.Error("index.html has inline script, style or a handler; the CSP refuses them")
 	}
 }
+
+// The picture that a phone scans to sign in leads to GitHub's own page and
+// nowhere else. It was read by a program when it was made; a changed one is
+// a change to review, so it is pinned like the fonts.
+func TestPictureToScanIsPinned(t *testing.T) {
+	html, err := fs.ReadFile(Assets(), "index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`<template id="qr"><svg viewBox="0 0 37 37" role="img" aria-label="QR picture of github.com/login/device" [^>]*><path d="([^"]*)"`).FindSubmatch(html)
+	if m == nil {
+		t.Fatal("no picture to scan")
+	}
+	sum := sha256.Sum256(m[1])
+	if got := hex.EncodeToString(sum[:]); got != "4a82ecb4234bec11029165a6a2afb998a1d89230764e66861f1399f1fdf6c5b7" {
+		t.Errorf("the picture changed: %s", got)
+	}
+}
