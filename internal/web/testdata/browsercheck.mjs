@@ -24,47 +24,75 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- The browser. ----
 
-const args = ["--headless=new", "--remote-debugging-pipe", "--user-data-dir=" + process.env.GITBOX_PROFILE, "--no-first-run", "--no-default-browser-check",
-  "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update", "--force-device-scale-factor=1", "about:blank"];
-const browser = spawn(process.env.GITBOX_BROWSER, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
-let trouble = "";
-browser.stderr.on("data", (d) => { trouble = (trouble + d).slice(-2000); });
+const args = ["--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check",
+  "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update", "--force-device-scale-factor=1"];
 const waiting = new Map();
 const pages = new Map();
-let gone = false;
-browser.on("error", (e) => { trouble += e.message; stop(); });
-browser.on("exit", stop);
-function stop() {
-  gone = true;
-  for (const w of waiting.values()) w.no(new Error("the browser ended: " + trouble));
-  waiting.clear();
-}
-browser.stdio[3].on("error", () => {});
-let buf = Buffer.alloc(0);
-browser.stdio[4].on("data", (d) => {
-  buf = Buffer.concat([buf, d]);
-  for (let i; (i = buf.indexOf(0)) >= 0;) {
-    const m = JSON.parse(buf.subarray(0, i).toString("utf8"));
-    buf = buf.subarray(i + 1);
-    const w = m.id && waiting.get(m.id);
-    if (w) {
-      waiting.delete(m.id);
-      if (m.error) w.no(new Error(w.method + ": " + m.error.message));
-      else w.ok(m.result);
-    } else if (m.method === "Runtime.exceptionThrown" && pages.has(m.sessionId)) {
-      const x = m.params.exceptionDetails;
-      pages.get(m.sessionId).errors.push((x.exception && x.exception.description) || x.text);
-    }
-  }
-});
+let browser = null;
+let trouble = "";
+let gone = true;
 let ids = 0;
-function send(method, params = {}, sessionId) {
+
+function start(profile) {
+  const b = spawn(process.env.GITBOX_BROWSER, [...args, "--user-data-dir=" + profile, "about:blank"], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  browser = b;
+  trouble = "";
+  gone = false;
+  const stop = () => {
+    if (browser !== b) return; // an earlier try
+    gone = true;
+    for (const w of [...waiting.values()]) w.no(new Error("the browser ended: " + trouble));
+    waiting.clear();
+  };
+  b.stderr.on("data", (d) => { trouble = (trouble + d).slice(-2000); });
+  b.on("error", (e) => { trouble += e.message; stop(); });
+  b.on("exit", stop);
+  b.stdio[3].on("error", () => {});
+  let buf = Buffer.alloc(0);
+  b.stdio[4].on("error", () => {});
+  b.stdio[4].on("data", (d) => {
+    buf = Buffer.concat([buf, d]);
+    for (let i; (i = buf.indexOf(0)) >= 0;) {
+      const m = JSON.parse(buf.subarray(0, i).toString("utf8"));
+      buf = buf.subarray(i + 1);
+      const w = m.id && waiting.get(m.id);
+      if (w) {
+        if (m.error) w.no(new Error(w.method + ": " + m.error.message));
+        else w.ok(m.result);
+      } else if (m.method === "Runtime.exceptionThrown" && pages.has(m.sessionId)) {
+        const x = m.params.exceptionDetails;
+        pages.get(m.sessionId).errors.push((x.exception && x.exception.description) || x.text);
+      }
+    }
+  });
+}
+
+// send asks the browser. One that does not answer is a failure with a name,
+// not a test that hangs.
+function send(method, params = {}, sessionId, ms = 30000) {
   if (gone) return Promise.reject(new Error("the browser ended: " + trouble));
   const id = ++ids;
   return new Promise((ok, no) => {
-    waiting.set(id, { ok, no, method });
+    const done = (f) => (x) => { clearTimeout(late); waiting.delete(id); f(x); };
+    const late = setTimeout(() => waiting.get(id).no(new Error(method + ": no answer from the browser in " + ms / 1000 + " s. " + trouble)), ms);
+    waiting.set(id, { ok: done(ok), no: done(no), method });
     browser.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
   });
+}
+
+// On Windows two accounts that start a browser at the same moment without a
+// desktop, as in the test PC's SSH sessions, get in each other's way.
+async function startBrowser() {
+  for (let n = 1; ; n++) {
+    start(process.env.GITBOX_PROFILE + "/" + n);
+    try {
+      return await send("Browser.getVersion", {}, undefined, 15000);
+    } catch (e) {
+      browser.kill();
+      if (n === 3) throw e;
+      await sleep(1000 * n);
+    }
+  }
 }
 
 // open gives a page of its own, signed in to a scene, in a window of its own:
@@ -400,6 +428,7 @@ async function stops(p, where, least = 2) {
 
 let code = 0;
 try {
+  await startBrowser();
   await Promise.all(scenes.map(async (s) => {
     const p = await open(s, { signedIn: s.check !== "login" && s.check !== "breaks" });
     try {

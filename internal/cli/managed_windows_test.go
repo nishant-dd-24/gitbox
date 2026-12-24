@@ -572,7 +572,7 @@ func askedToClose(t *testing.T, message uintptr) {
 		c.Process.Kill()
 		t.Fatalf("it runs on: %s", out)
 	}
-	p.has("the end", out.String(), "The web interface has stopped")
+	p.has("the end", out.String(), "The page is closed.")
 	o, _ := p.run(true, "", "recover", "list", "octo/WebShop")
 	p.has("copies", o, "session-end")
 	if strings.Contains(o, "cut off") {
