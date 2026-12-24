@@ -1,74 +1,92 @@
 # DESIGN.md — Gitbox UI Specification
 
 ## 1. Design Brief
-- **Purpose:** Host-side controller for disposable, sandboxed Linux dev sessions and safe Git workflows (embedded in Go binary via `//go:embed`, served on `127.0.0.1` with per-session auth token; paired with Bubbletea TUI fallback).
-- **Primary users:** Beginners (guided checkpoints/recovery), Advanced devs (diffs/branches/rebasing), Experts (sandbox/cgroup/broker telemetry).
-- **Primary tasks:** Verify host & authenticate via phone (`Preflight / Device Auth`), review/checkpoint/sync (`Workbench`), inspect history & restore snapshots (`Activity`), audit live isolation (`Inspector`), verify deterministic wipe (`Teardown`).
-- **Aesthetic direction:** Archival Workbench — high-density utilitarian instrument, warm archival paper canvas, ink-charcoal typography, 1px hairline grid, zero card bloat, zero decorative status pills.
-- **Persistence cue:** Ephemeral session/sandbox state lives in the recessed top ledger bar; persistent workspace and recovery data live on base/elevated paper below the hairline.
-- **Surfaces:** Base `#F5F4EF`, recessed `#ECEAE3`, elevated `#FAF9F6`, hairline `#D6D3C9` (no pure `#000`/`#fff`).
-- **Ink & Accent:** Primary ink `#18191B`, muted `#55585C`; single interactive accent Prussian blue `#1B4D7E`; semantic only: ok `#1F6E43`, warn `#9A5B13`, danger `#B42318`.
-- **Typography:** Self-hosted `IBM Plex Sans` (400/500/600; 13/14/18/24px scale; 45–75ch prose) + `IBM Plex Mono` (`tabular-nums`; strictly for paths, diffs, commit hashes, telemetry, and device auth codes).
-- **Geometry:** Tight radii (`2px` controls, `4px` containers/dialogs); 4px spacing scale (`4, 8, 12, 16, 24, 32`); dividers and surface tone shifts instead of drop shadows.
-- **Motion:** One view-level entrance/transition max (`180ms ease-out`, `opacity`/`transform` only); full `prefers-reduced-motion` support; no pulsing dots or bounce easing.
-- **Copy:** Verb + object labels (`Save checkpoint`, `Upload 2 checkpoints`, `End session and wipe`); plain-language errors with cause + fix; experience level changes copy & exposed drawers, never security guarantees.
-- **Verification:** Embedded assets only (zero external CDN/font requests); responsive `360px`–`1440px`; tested with 0/1/100+ files, long paths, 500-char messages, and WCAG AA contrast (`4.5:1` body / `3:1` large).
+
+Accepted by Nishant on 24 December 2026 (D-087). It replaces the "Archival Workbench" brief. The reasons, the parts and the pictures are in [`docs/product-ux/DESIGN_SYSTEM.md`](../product-ux/DESIGN_SYSTEM.md).
+
+- **Purpose:** the place beside Visual Studio that answers "where is my work, and what do I do next?"
+- **Audience:** first, students new to Git on shared Windows PCs. Then developers on Linux, who choose more detail.
+- **Main task of each view:** Home, open a project. Work, do the next step. History, find or bring back something. Details, look underneath.
+- **Direction:** quiet confidence. Paper and ink by day, ink and paper by night, one Prussian blue for what can be pressed. A large plain sentence at the top, quiet rows below.
+- **Type:** IBM Plex Sans for all language: 28, 18, 16, 15, 13. IBM Plex Mono for code (14) and the GitHub code (32) only.
+- **Colour:** light `#FAF9F7` and `#18191B`, dark `#161719` and `#EAE9E6`. Green, brown and red only for state, always with words.
+- **Shape:** 6 for controls, 10 for what holds them. Space before lines, lines before boxes. A shadow only for the message box, menus and dialogs.
+- **Spacing:** 4, 8, 12, 16, 24, 32, 48, 80.
+- **Motion:** 120 ms for an answer, 180 ms for a new view, none with reduced motion. Only tone, opacity and transform.
+- **Icons:** six signs, one line width, never without a word.
+- **Voice:** says what is, then what to do. Uses names, days and file names. Never blames.
+- **Rejected:** two equal panes, because the main button left the screen. Cards, a side bar, a component library, because one page with three places needs none.
+- **Verification:** no request to another address; 360 to 1440 pixels wide; 0, 1 and 100 files, long paths, messages of 500 characters; text at least 4.5 to 1 and edges of fields at least 3 to 1, in both themes.
+
+The views of section 3 stay as they are until the tasks of [`docs/product-ux/IMPLEMENTATION_ROADMAP.md`](../product-ux/IMPLEMENTATION_ROADMAP.md) rebuild them. Until W-12 the page is fixed to the light theme.
 
 ---
 
 ## 2. Design Tokens (`tokens.css`)
-**Rule:** Define all tokens in `tokens.css` first. Components must **only** consume CSS custom properties—no raw hex values, pixel sizes, or font-family strings inside component styles.
+**Rule:** Define all tokens in `tokens.css` first. Components must **only** consume CSS custom properties—no raw hex values, pixel sizes, or font-family strings inside component styles. A colour is one line with both themes, light first. The terminal interface takes the light values.
 
 ```css
 :root {
-  /* Surfaces (tinted toward warm archival paper; no pure #000/#fff) */
-  --bg-base: #F5F4EF;
-  --bg-recessed: #ECEAE3;
-  --bg-elevated: #FAF9F6;
-  --bg-hover: #E9E7DF;
-  --bg-warn-subtle: #FAF3E6;
-  --bg-danger-subtle: #FBECEB;
-  --bg-ok-subtle: #EAF4EE;
+  /* Follows Windows. A choice in Details sets data-theme on <html> */
+  color-scheme: light dark;
+
+  /* Surfaces: paper by day, ink by night (first value light, second dark) */
+  --bg-base: light-dark(#FAF9F7, #161719);
+  --bg-recessed: light-dark(#F2F1EE, #0F1013);
+  --bg-elevated: light-dark(#FEFEFD, #1E2023);
+  --bg-hover: light-dark(#EBEAE7, #26282B);
+  --bg-warn-subtle: light-dark(#FAF2E6, #2F2416);
+  --bg-danger-subtle: light-dark(#FBEEEC, #381E1C);
+  --bg-ok-subtle: light-dark(#ECF6EF, #19281E);
 
   /* Borders */
-  --border-hairline: #D6D3C9;
-  --border-strong: #B8B4A7;
+  --border-hairline: light-dark(#E4E3E0, #2C2E31);  /* between parts */
+  --border-soft: light-dark(#CAC9C5, #45484C);      /* buttons */
+  --border-strong: light-dark(#8C8B84, #71747B);    /* text boxes, 3:1 */
 
   /* Ink */
-  --ink-primary: #18191B;
-  --ink-secondary: #55585C;
-  --ink-inverse: #FAF9F6;
+  --ink-primary: light-dark(#18191B, #EAE9E6);
+  --ink-secondary: light-dark(#54575B, #A7A9AE);
+  --ink-inverse: #FAFAF9;                           /* on a filled button */
 
-  /* Brand Accent (sole interactive hue) */
-  --accent-primary: #1B4D7E;
-  --accent-hover: #143B61;
-  --accent-subtle: #E8EFF6;
+  /* Brand accent (sole interactive hue) */
+  --accent-primary: light-dark(#1B4D7E, #8FBAE8);   /* words, focus */
+  --accent-hover: light-dark(#143B61, #AECEF1);
+  --accent-subtle: light-dark(#E9F1F9, #192A3C);
+  --button-bg: light-dark(#1B4D7E, #346CA3);        /* the main button */
+  --button-hover: light-dark(#143B61, #3C74AB);
 
   /* Semantic (state only) */
-  --state-ok: #1F6E43;
-  --state-warn: #9A5B13;
-  --state-danger: #B42318;
+  --state-ok: light-dark(#1F6E43, #7EC798);
+  --state-warn: light-dark(#8C5210, #E4B572);
+  --state-danger: light-dark(#B42318, #F08F87);
+  --button-danger: light-dark(#B42318, #B4433A);
 
-  /* Diff */
-  --diff-add-bg: #E9F5EE;
-  --diff-add-ink: #165232;
-  --diff-del-bg: #FCECEB;
-  --diff-del-ink: #8E1B13;
+  /* Diff (from the advanced level up) */
+  --diff-add-bg: light-dark(#E9F5EE, #19281E);
+  --diff-add-ink: light-dark(#165232, #A6DDB8);
+  --diff-del-bg: light-dark(#FCECEB, #381E1C);
+  --diff-del-ink: light-dark(#8E1B13, #F6B4AE);
 
-  /* Typography */
+  /* Typography (100% = the size the student chose, normally 16px) */
   --font-sans: "IBM Plex Sans", sans-serif;
   --font-mono: "IBM Plex Mono", monospace;
 
-  --text-xs: 0.75rem;    /* 12px - tabular metadata */
-  --text-sm: 0.8125rem;  /* 13px - dense UI controls */
-  --text-base: 0.875rem; /* 14px - body & prose */
-  --text-lg: 1.125rem;   /* 18px - section headings */
-  --text-xl: 1.5rem;     /* 24px - page titles & device auth code */
+  --text-sm: 0.8125rem;  /* 13px - times, file names, hints */
+  --text-code: 0.875rem; /* 14px - lines of code */
+  --text-ui: 0.9375rem;  /* 15px - buttons, rows, menus */
+  --text-base: 1rem;     /* 16px - sentences, text boxes */
+  --text-lg: 1.125rem;   /* 18px - sections */
+  --text-xl: 1.75rem;    /* 28px - the headline of a view */
+  --text-display: 2rem;  /* 32px - the GitHub code, nothing else */
 
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
 
+  --leading-tight: 1.2;  /* headlines */
+  --leading-body: 1.5;
+  --tracking-tight: -0.014em;
   --measure-prose: 65ch;
 
   /* Spacing (4px base scale) */
@@ -78,27 +96,56 @@
   --space-4: 1rem;     /* 16px */
   --space-6: 1.5rem;   /* 24px */
   --space-8: 2rem;     /* 32px */
+  --space-12: 3rem;    /* 48px */
+  --space-20: 5rem;    /* 80px */
 
   /* Geometry */
-  --radius-control: 2px;
-  --radius-container: 4px;
+  --radius-control: 6px;
+  --radius-container: 10px;
   --border-width: 1px;
+  --control-height: 2.25rem;       /* 36px */
+  --control-height-main: 2.5rem;   /* 40px, also a row */
+  --control-height-small: 1.75rem; /* 28px, beside a fact */
+  --icon-size: 1.125rem;           /* 18px */
 
   /* Layout */
-  --topbar-height: 3rem;       /* 48px */
-  --rail-width: 18.75rem;      /* 300px */
-  --gate-max-width: 40rem;     /* 640px */
+  --topbar-height: 3.5rem;    /* 56px */
+  --page-width: 66rem;        /* 1056px */
+  --side-width: 18.5rem;      /* 296px */
+  --reading-width: 44rem;     /* 704px */
+
+  /* Elevation: raised for the message box, float for menus and dialogs */
+  --shadow-raised: 0 1px 2px light-dark(rgb(24 25 27 / 0.05), rgb(0 0 0 / 0.35)),
+    0 2px 8px light-dark(rgb(24 25 27 / 0.04), rgb(0 0 0 / 0));
+  --shadow-float: 0 8px 28px light-dark(rgb(24 25 27 / 0.14), rgb(0 0 0 / 0.5));
 
   /* Motion */
+  --duration-quick: 120ms;
   --duration-view: 180ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
-  /* Focus */
+  /* Focus: a line, not a shadow, so that high contrast keeps it */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+
+  /* Until the last view that uses them is rebuilt, then they go */
+  --text-xs: 0.8125rem;        /* 13px, as --text-sm: nothing is smaller */
+  --rail-width: 18.75rem;      /* 300px */
+  --gate-max-width: 44rem;     /* as --reading-width */
   --focus-ring: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--accent-primary);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
+    --duration-quick: 0ms;
     --duration-view: 0ms;
   }
 }
@@ -154,6 +201,8 @@
 
 ## 4. Progressive Disclosure Matrix
 Experience level changes copy and exposed drawers **only**—never security isolation.
+
+In Managed Mode (Windows, students) the level is Beginner until somebody chooses another one in the page. There is no isolation to show there, and a beginner sees no word of Git's own.
 
 | Area | Beginner | Advanced | Expert |
 | :--- | :--- | :--- | :--- |

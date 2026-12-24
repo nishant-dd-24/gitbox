@@ -428,3 +428,8 @@ Design and research: `docs/TRUSTED-MODE.md`. Nishant: "Start the research" (16 D
   - *The page signs the student out before its last answer,* and says what came of it: that GitHub no longer accepts the sign-in, or, if GitHub did not confirm that, until when it works and where to end it. The terminal says it once, as before.
   - In Managed Mode the page does not list its own file. The terminal still says if that could not be removed.
   - *Work in the backup is not "on this computer only".* Whoever can see the project on GitHub can see the backup, so the explanations of a checkpoint and an upload, and what is said after one, have other words where there is a backup (`BackupLink.Explain`, `NotUploaded`, `LeftOut`).
+
+## The product UX plan (docs/product-ux, 2026-12-24)
+
+**D-087 The page is rebuilt for students first.** *Accepted 24 Dec; being built (docs/product-ux/IMPLEMENTATION_ROADMAP.md, phase 1).* The plan in `docs/product-ux/` came from running Gitbox as a student with nobody to ask. Nishant accepted its first three questions: the new design becomes the spec, the new words, and a page that stays open. The recommendations to the other nine wait until their phase.
+- (a) *The spec (changes D-031's document, D-066 and D-067).* `docs/ui/DESIGN.md` has a new brief and new tokens. A colour is one line with a light and a dark value, `light-dark(#…, #…)`, which works from Edge and Chrome 123, Firefox 120 and Safari 17.5. The page is fixed to the light theme with `data-theme` until every view has been looked at in both (W-12). The terminal interface has the light values only. The contrast tests hold both themes to 4.5 to 1 for text and 3 to 1 for the edge of a field, and the exception for warnings is gone.

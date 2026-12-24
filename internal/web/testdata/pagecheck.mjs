@@ -390,7 +390,7 @@ function audit(step) {
 // :not(), :has(), and :focus-visible for the element given as focused,
 // none when checking text), with specificity and source order. Every piece of text is
 // checked with each element above it hovered in turn and at a wide and
-// a narrow width, so a hover or a media rule cannot hide a pair. The
+// a narrow width and in both themes, so none of them can hide a pair. The
 // colour is inherited, the background is the nearest painted one, and
 // a link the stylesheet does not colour gets the browser's own blue,
 // which is a failure in itself. WCAG AA for body text: 4.5:1.
@@ -504,7 +504,7 @@ function matchSel(e, sel, x, k = sel.parts.length - 1) {
   for (let a = up(e); a; a = up(a)) if (matchSel(a, sel, x, k - 1)) return true;
   return false;
 }
-let styles = null, tokens = null;
+let styles = null, tokens = null, theme = "light";
 function loadStyles() {
   tokens = new Map();
   const t = fs.readFileSync(path.join(assets, "tokens.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -528,7 +528,8 @@ function value(e, prop, x) {
 function token(v) {
   const m = /^var\((--[\w-]+)\)$/.exec(v);
   if (!m || !tokens.has(m[1])) return null;
-  const hex = tokens.get(m[1]);
+  const both = /^light-dark\((#[0-9a-f]{6}), (#[0-9a-f]{6})\)$/i.exec(tokens.get(m[1]));
+  const hex = both ? both[theme === "light" ? 1 : 2] : tokens.get(m[1]);
   return /^#[0-9a-f]{6}$/i.test(hex) ? { name: m[1], hex } : null;
 }
 function inkOf(e, x) {
@@ -604,11 +605,12 @@ function contrast(step, sink = failures) {
         contrastChecked++;
         const chain = [];
         for (let a = e; a; a = up(a)) chain.push(a);
-        for (const narrow of [false, true]) {
+        for (const [narrow, th] of [[false, "light"], [true, "light"], [false, "dark"], [true, "dark"]]) {
+          theme = th;
           for (let h = -1; h < chain.length; h++) {
             const x = { narrow, hovered: new Set(h < 0 ? [] : chain.slice(h)) };
             const ink = inkOf(e, x), paper = paperOf(e, x);
-            const where = (h < 0 ? "" : ", " + chain[h].tagName.toLowerCase() + (chain[h].className ? "." + chain[h].className.split(/\s+/).join(".") : "") + " hovered") + (narrow ? ", narrow" : "");
+            const where = (h < 0 ? "" : ", " + chain[h].tagName.toLowerCase() + (chain[h].className ? "." + chain[h].className.split(/\s+/).join(".") : "") + " hovered") + (narrow ? ", narrow" : "") + ", " + theme;
             if (ink.ua || paper.ua || !ink.hex || !paper.hex) {
               sink.push(step + ": \"" + c.data.trim().slice(0, 40) + "\" is drawn in " + ink.name + " on " + paper.name + where);
               continue;
@@ -1061,21 +1063,22 @@ try {
 }
 if (FakeEventSource.last) FakeEventSource.last.close();
 // The contrast check is checked too, on text put on the page after the
-// scenario: warning ink on the ledger's paper must be refused, a link
+// scenario: ink in the colour of an edge must be refused, a link
 // the stylesheet does not colour must be refused (the link rules are
 // taken away for this), and a diff's added line must pass.
 {
   const probe = new Element("header");
   probe.className = "ledger";
-  const warn = new Element("span"); warn.className = "warn"; warn.append("warn on the ledger");
+  const faint = new Element("span"); faint.className = "self-test-faint"; faint.append("too faint");
+  styles = [...styles, ...cssRules(".self-test-faint { color: var(--border-strong); }", null, [])];
   const a = new Element("a"); a.setAttribute("href", "#x"); a.append("a link");
   const line = new Element("div"); line.className = "dl add";
   const t = new Element("span"); t.className = "t"; t.append("added line"); line.append(t);
-  probe.append(warn, a);
+  probe.append(faint, a);
   doc.body.append(probe, line);
   const run = () => { contrastSeen.clear(); const got = []; contrast("self-test", got); return got.join("\n"); };
   let said = run();
-  if (!/"warn on the ledger" is --state-warn on --bg-recessed at /.test(said)) failures.push("contrast self-test: warning ink on the ledger was not refused: " + said);
+  for (const th of ["light", "dark"]) if (!new RegExp('"too faint" is --border-strong on --bg-recessed at .*, ' + th).test(said)) failures.push("contrast self-test: faint ink was not refused, " + th + ": " + said);
   if (/"a link"|"added line"/.test(said)) failures.push("contrast self-test: a passing pair was refused: " + said);
   const kept = styles;
   styles = styles.filter((r) => !r.selectors.some((sel) => sel.parts.length === 1 && sel.parts[0].c.tag === "A"));

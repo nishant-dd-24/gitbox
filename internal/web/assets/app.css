@@ -28,8 +28,8 @@ button { padding: var(--space-1) var(--space-3); border: var(--border-width) sol
   background: var(--bg-elevated); cursor: pointer; font-weight: var(--weight-medium); font-size: var(--text-sm); }
 button:hover:not(:disabled) { background: var(--bg-hover); }
 button:disabled { cursor: not-allowed; color: var(--ink-secondary); border-color: var(--border-hairline); }
-button.primary { background: var(--accent-primary); border-color: var(--accent-primary); color: var(--ink-inverse); }
-button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+button.primary { background: var(--button-bg); border-color: var(--button-bg); color: var(--ink-inverse); }
+button.primary:hover:not(:disabled) { background: var(--button-hover); border-color: var(--button-hover); }
 button.primary:disabled { background: var(--bg-recessed); color: var(--ink-secondary); border-color: var(--border-hairline); }
 button.danger { color: var(--state-danger); border-color: var(--state-danger); }
 button.danger:hover:not(:disabled) { background: var(--bg-danger-subtle); }

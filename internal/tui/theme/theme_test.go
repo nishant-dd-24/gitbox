@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"image/color"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,20 +11,28 @@ import (
 	"testing"
 )
 
-// The tokens are Nishant's spec §2 exactly: every colour there is here
-// under its name with its value, and nothing else is (D-031, D-066).
-func TestTokensMatchSpec(t *testing.T) {
+// specColours reads every colour of the spec's token block: its light
+// value and its dark one, which are the same where only one is given.
+func specColours(t *testing.T) (light, dark map[string]string) {
+	t.Helper()
 	b, err := os.ReadFile("../../../docs/ui/DESIGN.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := map[string]string{}
-	for _, m := range regexp.MustCompile(`(?m)^\s*(--[a-z0-9-]+):\s*#([0-9A-Fa-f]{6});`).FindAllStringSubmatch(string(b), -1) {
-		spec[m[1]] = strings.ToUpper(m[2])
+	light, dark = map[string]string{}, map[string]string{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*(--[a-z0-9-]+):\s*(?:#([0-9A-Fa-f]{6})|light-dark\(#([0-9A-Fa-f]{6}), #([0-9A-Fa-f]{6})\));`).FindAllStringSubmatch(string(b), -1) {
+		light[m[1]], dark[m[1]] = strings.ToUpper(m[2]+m[3]), strings.ToUpper(m[2]+m[4])
 	}
-	if len(spec) < 20 {
-		t.Fatalf("read only %d colours from the spec", len(spec))
+	if len(light) < 20 {
+		t.Fatalf("read only %d colours from the spec", len(light))
 	}
+	return light, dark
+}
+
+// The tokens are the spec's §2 exactly: every colour there is here under
+// its name with its light value, and nothing else is (D-031, D-066, D-087).
+func TestTokensMatchSpec(t *testing.T) {
+	spec, _ := specColours(t)
 	seen := map[string]bool{}
 	for _, tok := range Tokens {
 		c := tok.Value
@@ -42,35 +51,46 @@ func TestTokensMatchSpec(t *testing.T) {
 
 func hex2(v uint8) string { return string("0123456789ABCDEF"[v>>4]) + string("0123456789ABCDEF"[v&15]) }
 
-// Every ink the TUI writes on a surface it paints reads at WCAG AA
-// (4.5:1), exactly and as the nearest 256 colours. The spec's warn ink
-// falls just short on the hover and recessed surfaces (4.37 and 4.496),
-// so the TUI never puts them together: a warning in the top bar sits on
-// the warn surface (D-066).
+// Every ink reads on every surface at WCAG AA (4.5:1): in the light
+// theme exactly and as the terminal's nearest 256 colours, in the dark
+// theme, which only the page has, exactly. The words on a filled button
+// do too, and the edge of a text box has 3:1 where one can stand (D-087).
 func TestContrast(t *testing.T) {
-	inks := []Token{InkPrimary, InkSecondary, AccentPrimary, StateOk, StateWarn, StateDanger, DiffAddInk, DiffDelInk}
+	inks := []Token{InkPrimary, InkSecondary, AccentPrimary, AccentHover, StateOk, StateWarn, StateDanger, DiffAddInk, DiffDelInk}
 	surfaces := []Token{BgBase, BgRecessed, BgElevated, BgHover, BgWarnSubtle, BgDangerSubtle, BgOkSubtle, DiffAddBg, DiffDelBg, AccentSubtle}
-	check := func(ink, on Token) {
-		for _, c := range []float64{Contrast(ink.Value, on.Value), Contrast(Color256(Index256(ink.Value)), Color256(Index256(on.Value)))} {
-			if c < 4.5 {
-				t.Errorf("%s on %s: %.2f", ink.Name, on.Name, c)
+	light, dark := specColours(t)
+	for theme, spec := range map[string]map[string]string{"light": light, "dark": dark} {
+		check := func(ink, on Token, least float64) {
+			a, b := parse(t, spec[ink.Name]), parse(t, spec[on.Name])
+			if c := Contrast(a, b); c < least {
+				t.Errorf("%s: %s on %s: %.2f", theme, ink.Name, on.Name, c)
+			}
+			if c := Contrast(Color256(Index256(a)), Color256(Index256(b))); theme == "light" && least >= 4.5 && c < least {
+				t.Errorf("256 colours: %s on %s: %.2f", ink.Name, on.Name, c)
 			}
 		}
-	}
-	for _, ink := range inks {
 		for _, on := range surfaces {
-			if ink == StateWarn && (on == BgHover || on == BgRecessed) {
-				continue
+			for _, ink := range inks {
+				check(ink, on, 4.5)
 			}
-			check(ink, on)
+		}
+		for _, on := range []Token{ButtonBg, ButtonHover, ButtonDanger} {
+			check(InkInverse, on, 4.5)
+		}
+		for _, on := range []Token{BgBase, BgElevated, BgRecessed} {
+			check(BorderStrong, on, 3)
+			check(AccentPrimary, on, 3) // the focus line
 		}
 	}
-	check(InkInverse, AccentPrimary) // a pressed or focused primary action
-	for _, on := range []Token{BgHover, BgRecessed} {
-		if Contrast(StateWarn.Value, on.Value) >= 4.5 {
-			t.Errorf("warn on %s now passes; drop the exception", on.Name)
-		}
+}
+
+func parse(t *testing.T, hex string) color.RGBA {
+	t.Helper()
+	n, err := strconv.ParseUint(hex, 16, 32)
+	if err != nil || len(hex) != 6 {
+		t.Fatalf("not a colour: %q", hex)
 	}
+	return rgb(uint8(n>>16), uint8(n>>8), uint8(n))
 }
 
 func TestIndex256(t *testing.T) {
@@ -116,7 +136,7 @@ func TestDetect(t *testing.T) {
 func TestStyle(t *testing.T) {
 	s := Fg(StateDanger).On(BgBase).Strong()
 	for p, want := range map[Profile]string{
-		TrueColor: "\x1b[1;38;2;180;35;24;48;2;245;244;239mx\x1b[m",
+		TrueColor: "\x1b[1;38;2;180;35;24;48;2;250;249;247mx\x1b[m",
 		Colors256: "\x1b[1;38;5;" + itoa(Index256(StateDanger.Value)) + ";48;5;" + itoa(Index256(BgBase.Value)) + "mx\x1b[m",
 		Colors16:  "\x1b[1;31mx\x1b[m",
 		NoColor:   "\x1b[1mx\x1b[m",
