@@ -65,14 +65,15 @@ func TestUnifiedAppliesWithPatch(t *testing.T) {
 		f := filepath.Join(dir, "f")
 		os.WriteFile(f, []byte(strings.Join(a, "")), 0o600)
 		p := "--- f\n+++ f\n" + strings.Join(lines, "")
-		c := exec.Command("patch", "-s", "--no-backup-if-mismatch", f)
+		// --binary: some builds for Windows write CRLF otherwise.
+		c := exec.Command("patch", "-s", "--binary", "--no-backup-if-mismatch", f)
 		c.Stdin = strings.NewReader(p)
 		if out, err := c.CombinedOutput(); err != nil {
 			t.Fatalf("context %d: patch: %v %s\n%s", ctx, err, out, p)
 		}
 		got, _ := os.ReadFile(f)
 		if string(got) != strings.Join(b, "") {
-			t.Fatalf("context %d: patched text differs\n%s", ctx, p)
+			t.Fatalf("context %d: patched text differs: %q\n%s", ctx, got, p)
 		}
 	}
 }
