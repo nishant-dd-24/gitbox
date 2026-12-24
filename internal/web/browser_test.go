@@ -146,6 +146,16 @@ func TestPageInABrowser(t *testing.T) {
 				return app.BackupState{Repo: "wad-lab/CampusEvents", Editor: "Visual Studio", CanSign: true, Account: "asha-k", Time: time.Date(2026, 12, 24, 13, 23, 0, 0, time.Local)}
 			}, SignOut: func(context.Context) error { return nil }, Later: func() {}}
 			o.Editor = ws.editor()
+			if name == "combining" {
+				ws.st.Files, ws.st.Ahead = nil, 1
+				ws.getErr = &app.Problem{Kind: app.ProblemDiverged, What: "Both you and GitHub have new checkpoints on main.", Safe: "Nothing was changed.", Next: "Combine the two first."}
+				o.Before = func(context.Context) Ending { return Ending{Title: "GitHub has your work", Safe: true} }
+				o.Last = func(context.Context) ([]string, bool) {
+					return []string{"GitHub has all your work.", "You are signed out of GitHub."}, true
+				}
+				end := o.End
+				o.End = func() { end(); go srv.Close() }
+			}
 			if name == "steps" { // nobody is signed in to GitHub
 				ws.saveErr = noName
 				o.Backup.State = func() app.BackupState {
@@ -198,6 +208,7 @@ func TestPageInABrowser(t *testing.T) {
 	add("typing", "typing", 8, false)
 	add("closed", "closed", 8, false)
 	add("steps", "steps", 8, false)
+	add("combining", "combining", 0, false)
 	add("break", "breaks", 0, false)
 
 	script, _ := filepath.Abs("testdata/browsercheck.mjs")

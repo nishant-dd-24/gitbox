@@ -3,7 +3,7 @@
 
 import { S, el, byId, button, api } from "./core.js";
 import { plural } from "./words.js";
-import { problem, working, setMain, focusHeading } from "./parts.js";
+import { problem, working, setMain, focusHeading, headline } from "./parts.js";
 import { drawAll, drawTask, loadStatus, showChanges } from "./work.js";
 import { drawFacts } from "./facts.js";
 import { runReview, tell } from "./review.js";
@@ -224,7 +224,7 @@ export function dropTask() {
   const go = button(on ? working("Delete the backup", "Deleting\u2026") : "Delete the backup", () => answer("backup/delete", "decline"), "danger filled");
   const keep = button("Keep it", showChanges);
   keep.disabled = on;
-  return [el("div", { class: "lead", "data-key": "lead" }, el("h1", { id: "headline", tabindex: "-1", text: "Delete this backup on GitHub?" }),
+  return [el("div", { class: "lead", "data-key": "lead" }, headline("Delete this backup on GitHub?"),
     el("p", { text: "Nobody can bring it back after that. The files in this folder stay as they are." })),
   S.stepProblem ? problem(S.stepProblem) : null,
   el("div", { class: "actions next", "data-key": "drop" }, go, keep)];

@@ -4,7 +4,7 @@
 
 import { S, el, byId, update, button, api } from "./core.js";
 import { plural, lab, plain, beginner, managedMode } from "./words.js";
-import { problem, lines, setMain, sign, working, waiting, focusHeading } from "./parts.js";
+import { problem, lines, setMain, sign, working, waiting, focusHeading, headline } from "./parts.js";
 import { signIn, putOff, bring, drop, dropTask } from "./connect.js";
 import { drawFacts, saveInEditor } from "./facts.js";
 import { drawChanges, loadCounts } from "./rows.js";
@@ -14,7 +14,7 @@ import { goSettle, finishCombining } from "./combine.js";
 export function drawWork() {
   setMain(el("div", { class: "work" },
     el("section", { class: "task", id: "task", "aria-labelledby": "headline", onpointerleave: () => { S.over = false; if (S.waits) drawTask(); } },
-      el("div", { class: "lead", "data-key": "lead" }, el("h1", { id: "headline", text: S.state.repo.split("/").pop() })), waiting(3, "Still reading the project.", loadStatus)),
+      el("div", { class: "lead", "data-key": "lead" }, headline(S.state.repo.split("/").pop())), waiting(3, "Still reading the project.", loadStatus)),
     el("aside", { class: "where", id: "where", "aria-labelledby": "where-h", hidden: true }),
     el("section", { class: "changes", id: "changes", "aria-labelledby": "changes-h", hidden: true })));
   S.said = "";
@@ -43,7 +43,7 @@ export async function loadStatus(done) {
     if (seq !== S.statusSeq || S.view !== "work" || !byId("task")) return;
     S.status = null; // what was known is not true any more
     byId("where").hidden = byId("changes").hidden = true;
-    update(byId("task"), el("div", { class: "lead", "data-key": "lead" }, el("h1", { id: "headline", text: "Gitbox cannot read the project" })),
+    update(byId("task"), el("div", { class: "lead", "data-key": "lead" }, headline("Gitbox cannot read the project")),
       problem(e), el("div", { class: "actions" }, button("Try again", loadStatus, "primary")));
     return;
   }
@@ -190,7 +190,7 @@ async function takeBack() {
 
 function stateTask(n) {
   const lead = el("div", { class: "lead", "data-key": "lead" },
-    el("h1", { id: "headline", dir: "auto", text: n.headline }),
+    headline(n.headline),
     n.sentence ? el("p", { dir: "auto", text: n.sentence }) : null,
     n.note ? el("p", { text: n.note }) : null);
   if (!n.main) return [lead];

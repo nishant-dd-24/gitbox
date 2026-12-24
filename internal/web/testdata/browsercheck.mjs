@@ -228,6 +228,25 @@ const stopNow = () => {
 const views = ["#work", "#history", "#details"];
 const sizes = [[360, 740], [768, 1024], [1280, 800], [1440, 900]];
 
+// lookAt takes a view in both themes and all sizes, and measures it.
+const lookAt = (p) => async (where) => {
+  for (const theme of ["light", "dark"]) {
+    await p.theme(theme);
+    for (const s of await p.eval(edges)) fail("UX-34", where + ", " + theme + ": " + s);
+    for (const [w, h] of sizes) {
+      await p.size(w, h);
+      await p.still();
+      const more = await p.eval(wide);
+      if (more > 0) fail("", where + ", " + w + "x" + h + ": the page is " + more + " pixels wider than the window");
+      await p.shot("steps-" + where + "-" + theme + "-" + w);
+    }
+  }
+  for (const s of await p.eval(textSizes)) fail("UX-21", where + ": " + s);
+  await p.theme("light");
+  await p.size(1280, 800);
+  await p.still();
+};
+
 const checks = {
   // UX-01: the button that saves is on the first screen.
   async place(p) {
@@ -245,6 +264,8 @@ const checks = {
     await p.size(640, 400, 2);
     await p.still();
     const b = await p.eval(box, "button.primary"), list = await p.eval(box, "button.row");
+    const nav = await p.eval(box, ".bar nav"), end = await p.eval(box, ".bar #end");
+    if (nav.top < end.bottom) fail("UX-39", p.name + ", Work at 200 %: the places are not below the way out");
     if (b && list && b.top > list.top) fail("UX-01", p.name + ', Work at 200 %: "' + b.text + '" comes after the list of files');
     await p.shot(p.name + "-200");
   },
@@ -303,23 +324,7 @@ const checks = {
 
   // The views that have no address: a refusal, the end, and the level.
   async steps(p) {
-    const look = async (where) => {
-      for (const theme of ["light", "dark"]) {
-        await p.theme(theme);
-        for (const s of await p.eval(edges)) fail("UX-34", where + ", " + theme + ": " + s);
-        for (const [w, h] of sizes) {
-          await p.size(w, h);
-          await p.still();
-          const more = await p.eval(wide);
-          if (more > 0) fail("", where + ", " + w + "x" + h + ": the page is " + more + " pixels wider than the window");
-          await p.shot("steps-" + where + "-" + theme + "-" + w);
-        }
-      }
-      for (const s of await p.eval(textSizes)) fail("UX-21", where + ": " + s);
-      await p.theme("light");
-      await p.size(1280, 800);
-      await p.still();
-    };
+    const look = lookAt(p);
     await p.size(1280, 800);
     await p.go();
     await look("connect");
@@ -355,6 +360,33 @@ const checks = {
     // Help, over a view with a list.
     await p.press("Help", "header");
     await look("help");
+  },
+
+  // Both sides changed the same files, and then the end with all of it safe.
+  async combining(p) {
+    const look = lookAt(p);
+    await p.size(1280, 800);
+    await p.go();
+    await p.until(() => !!document.querySelector(".facts"), 5000);
+    await p.press("Get latest", "#where");
+    await p.until(() => /Combine with GitHub/.test(document.getElementById("task").innerText), 5000);
+    await p.still();
+    await look("clash");
+    await p.press("Combine with GitHub");
+    await p.until(() => !!document.querySelector(".versions"), 5000);
+    await p.still();
+    await look("combine");
+    for (const what of ["Keep both", "Keep GitHub's version", "Keep your version", "Keep GitHub's version"]) {
+      await p.press(what);
+      await p.still();
+    }
+    await p.press("Finish combining");
+    await p.until(() => /Combined/.test(document.getElementById("task").innerText), 5000);
+    await p.still();
+    await look("combined");
+    await p.press("End session", "header");
+    if (!(await p.until(() => /You can close this window/.test(document.body.innerText), 10000))) fail("UX-09", "with everything on GitHub the session does not end by itself");
+    await look("ended");
   },
 
   // The pages after a break.

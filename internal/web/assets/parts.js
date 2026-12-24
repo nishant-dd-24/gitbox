@@ -7,6 +7,10 @@ import { plain } from "./words.js";
 // The words beside it say the same.
 export const sign = (name) => byId("sign-" + name).content.firstElementChild.cloneNode(true);
 
+// headline is the first thing a view says. New words fade in at the place of
+// the old ones; the heading itself stays, with the keyboard if it is there, which only a script can put there.
+export const headline = (text) => el("h1", { id: "headline", dir: "auto", tabindex: "-1" }, el("span", { class: "fresh", "data-key": text, text }));
+
 // working is a label while its button works: the old one still takes its
 // place, so the button keeps its width.
 export const working = (label, now) => el("span", { class: "working" }, el("span", { class: "was", "aria-hidden": "true", text: label }), el("span", { text: now }));

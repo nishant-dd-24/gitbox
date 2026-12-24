@@ -3,7 +3,7 @@
 
 import { S, el, byId, button, api } from "./core.js";
 import { plural, lab, beginner, managedMode } from "./words.js";
-import { problem, lines, working, focusHeading } from "./parts.js";
+import { problem, lines, working, focusHeading, headline } from "./parts.js";
 import { signIn, signInButton } from "./connect.js";
 import { drawAll, drawTask, loadStatus, showChanges, undoWord } from "./work.js";
 import { editorButton } from "./facts.js";
@@ -75,11 +75,11 @@ export function reviewTask(rv) {
   const again = () => (rv.op === "finish" ? rv.retry() : startOp(rv.op, { paths: rv.paths, connect: rv.connect }));
   const back = button("Go back", showChanges, "quiet");
   back.disabled = !!S.doing;
-  const lead = (title) => el("div", { class: "lead", "data-key": "lead" }, el("h1", { id: "headline", tabindex: "-1", text: title }),
+  const lead = (title) => el("div", { class: "lead", "data-key": "lead" }, headline(title),
     rv.note ? el("p", { text: rv.note }) : null);
   if (no) {
     const yes = no.stands && no.do !== "connect" && rv.id ? yesButton(rv) : null;
-    return [lead(nothing[rv.op] || rv.title), el("div", { class: "asked", "data-key": "no:" + rv.id }, problem(no),
+    return [lead(nothing[rv.op] || rv.title), el("div", { class: "asked", "data-key": "no:" + rv.id }, problem(no.do === "connect" ? { ...no, next: "" } : no), // the button says the next step
       rv.waiting ? el("p", { text: "Once you are signed in, Gitbox goes on with this by itself." }) : null,
       el("div", { class: "actions" }, yes || nextStep(no, again), back))];
   }
@@ -203,7 +203,7 @@ export function undoTask() {
     showChanges();
   });
   keep.disabled = on;
-  return [el("div", { class: "lead", "data-key": "lead" }, el("h1", { id: "headline", tabindex: "-1", text: "Undo which changes?" }), el("p", { text: l.explain })),
+  return [el("div", { class: "lead", "data-key": "lead" }, headline("Undo which changes?"), el("p", { text: l.explain })),
     el("div", { class: "actions next", "data-key": "undo-acts" }, go, keep),
     n ? null : el("p", { class: "second small", "data-key": "none", text: "Choose at least one below." }),
     l.command ? el("p", { "data-key": "cmd" }, el("span", { class: "second small", text: "Git command: " }), el("code", { class: "command", text: l.command })) : null];

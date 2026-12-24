@@ -1,7 +1,8 @@
 /* The sign-in page: tokens only (D-067). */
 html { background: var(--bg-base); color: var(--ink-primary); font-family: var(--font-sans); font-size: 100%; }
 body { margin: 0; font-size: var(--text-base); }
-.gate { max-width: var(--reading-width); padding: var(--space-8) var(--space-6); }
+/* Where the page stands that it opens. */
+.gate { box-sizing: border-box; max-width: var(--page-width); margin: 0 auto; padding: var(--space-20) var(--space-8); }
 h1 { font-size: var(--text-xl); font-weight: var(--weight-semibold); margin: 0 0 var(--space-4); }
 p { max-width: var(--measure-prose); line-height: 1.5; color: var(--ink-secondary); margin: 0 0 var(--space-6); }
 form { display: grid; gap: var(--space-2); max-width: 20rem; }
@@ -16,3 +17,6 @@ input:focus-visible, button:focus-visible { outline: var(--focus-width) solid va
 .aside { font-size: var(--text-sm); margin: var(--space-6) 0 0; }
 a { color: var(--accent-primary); }
 a:focus-visible { outline: var(--focus-width) solid var(--accent-primary); outline-offset: var(--focus-offset); }
+@media (max-width: 39.99rem) {
+  .gate { padding: var(--space-8) var(--space-4); }
+}

@@ -36,6 +36,12 @@ button { box-sizing: border-box; min-height: var(--control-height); padding: var
   border-radius: var(--radius-control); background: var(--bg-elevated); cursor: pointer; font-weight: var(--weight-medium); font-size: var(--text-ui); }
 button:hover:not(:disabled) { background: var(--bg-hover); }
 button:disabled { cursor: not-allowed; color: var(--ink-secondary); border-color: var(--border-hairline); }
+/* Under the pointer the tone changes at once and fades back; a press gives
+   way a little. Only tone, opacity and transform move (DESIGN_SYSTEM.md, 7). */
+button, .bar nav a, .row svg { transition: background-color var(--duration-quick) var(--ease-out), transform var(--duration-quick) var(--ease-out); }
+button:hover, .bar nav a:hover, button:active { transition-duration: 0ms, 0ms; }
+button:active:not(:disabled):not([aria-disabled]) { transform: scale(0.985); }
+button.link:active:not(:disabled) { transform: none; }
 button.primary { min-height: var(--control-height-main); padding: var(--space-1) var(--space-4); font-weight: var(--weight-semibold); background: var(--button-bg); border-color: var(--button-bg); color: var(--ink-inverse); }
 button.primary:hover:not(:disabled) { background: var(--button-hover); border-color: var(--button-hover); }
 button.primary:disabled { background: var(--bg-recessed); color: var(--ink-secondary); border-color: var(--border-hairline); }
@@ -119,6 +125,11 @@ kbd { font: inherit; font-weight: var(--weight-medium); color: var(--ink-primary
 /* One entrance per view, opacity and transform only (spec §1). */
 /* Relative, so that what is hidden for the eye stays inside and makes no second scroll bar. */
 .view { position: relative; flex: 1 0 auto; height: 0; min-height: 20rem; overflow: auto; scrollbar-gutter: stable both-edges; display: flex; flex-direction: column; animation: enter var(--duration-view) var(--ease-out); }
+@keyframes fade { from { opacity: 0; } }
+@keyframes grow { from { opacity: 0; transform: scale(0.8); } }
+.fresh, .place-list { animation: fade var(--duration-quick) var(--ease-out); }
+.told .said svg { animation: grow var(--duration-view) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { button:active:not(:disabled):not([aria-disabled]) { transform: none; } }
 @keyframes enter { from { opacity: 0; transform: translateY(var(--space-1)); } to { opacity: 1; transform: none; } }
 
 /* Gates: preflight, sign-in, ending (spec A, B, F). */
@@ -344,16 +355,20 @@ details > summary { cursor: pointer; color: var(--accent-primary); }
 }
 @media (max-width: 47.99rem) {
   /* Two rows: the project and the way out, then the places and Help. */
-  .bar .in { padding: var(--space-2) var(--space-4); }
-  .bar .repo { flex: 1; margin: 0; }
+  .bar .in { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .bar .repo { margin: 0; }
   .bar .gap, .bar .who { display: none; }
-  .bar nav { order: 1; flex: 1; margin-left: calc(-1 * var(--space-3)); }
-  .bar #help { order: 1; }
-  .help .in, .strip .in { padding-inline: var(--space-4); }
+  .bar #end, .bar #help { grid-column: 2; justify-self: end; }
+  .bar #end { grid-row: 1; }
+  .bar nav { grid-row: 2; margin-left: calc(-1 * var(--space-3)); }
+  .bar #help { grid-row: 2; margin-right: calc(-1 * var(--space-2)); }
+  .bar .isolation, .bar .busy, .bar label { grid-column: 1 / -1; justify-self: start; }
+  .bar .busy:empty { display: none; }
   .help dl, .help-foot { grid-template-columns: minmax(0, 1fr); }
   .page .part { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 39.99rem) {
+  .bar .in, .help .in, .strip .in { padding-inline: var(--space-4); }
   .event { grid-template-columns: 3rem minmax(0, 1fr); }
   .event > * { grid-column: 2; }
   .event > time { grid-column: 1; }
