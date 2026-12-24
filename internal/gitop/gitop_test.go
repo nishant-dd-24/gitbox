@@ -1119,7 +1119,7 @@ func TestUndoRequests(t *testing.T) {
 		{Op: OpRevert, Rev: "HEAD", Parent: -1},
 		{Op: OpRevert, Rev: "HEAD", Mode: ResetHard},
 		{Op: OpReset, Rev: "HEAD"},
-		{Op: OpReset, Rev: "HEAD", Mode: "keep"},
+		{Op: OpReset, Rev: "HEAD", Mode: "wild"},
 		{Op: OpReset, Rev: "HEAD", Mode: ResetHard, Parent: 1},
 		{Op: OpReset, Rev: "HEAD", Mode: ResetHard, Paths: []string{"a"}},
 		{Op: OpDiff, Since: "HEAD~1"},

@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -165,9 +167,9 @@ func run(open func() (*gitRunner, *Result), remote string, local bool, in io.Rea
 	case OpDiscard:
 		r.Status, oerr = g.discard(req.Paths)
 	case OpRevert:
-		r.Combined, oerr = g.apply("revert", req.Rev, req.Parent, req.Identity)
+		r.Combined, oerr = g.apply("revert", req.Rev, req.Message, req.Parent, req.Identity)
 	case OpCopy:
-		r.Combined, oerr = g.apply("cherry-pick", req.Rev, req.Parent, req.Identity)
+		r.Combined, oerr = g.apply("cherry-pick", req.Rev, "", req.Parent, req.Identity)
 	case OpReset:
 		r.Moved, oerr = g.reset(req.Rev, req.Mode)
 	case OpAmend:
@@ -331,6 +333,11 @@ func (g *gitRunner) status() (*Status, *Error) {
 	}
 	if s.Merging, err = g.revID("MERGE_HEAD"); err != nil {
 		return nil, err
+	}
+	if s.Merging != "" {
+		if s.Settled, err = g.settledFiles(); err != nil {
+			return nil, err
+		}
 	}
 	if s.Copying, err = g.revID("CHERRY_PICK_HEAD"); err != nil {
 		return nil, err
@@ -1384,10 +1391,36 @@ func (g *gitRunner) mergeMessage(rev, id, into string) string {
 	return ""
 }
 
-// stages returns the index entries of a conflicted path by stage (1 base,
-// 2 ours, 3 theirs): their object ids.
-func (g *gitRunner) stages(path string) (map[int]string, *Error) {
-	out, err := g.run(MaxDetailBytes, "ls-files", "-u", "-z", "--", path)
+// settledFiles lists the files of a combination that conflicted and are
+// settled: Git keeps their versions until the commit.
+func (g *gitRunner) settledFiles() ([]string, *Error) {
+	out, err := g.run(MaxResultBytes/4, "ls-files", "--resolve-undo", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, rec := range strings.Split(string(out), "\x00") {
+		if _, p, ok := strings.Cut(rec, "\t"); ok && ValidPath(p) && !slices.Contains(paths, p) && len(paths) < MaxFiles {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
+}
+
+// stages returns the versions of a path that conflicts, or that did and is
+// settled, by stage (1 base, 2 ours, 3 theirs): their object ids.
+func (g *gitRunner) stages(path string) (st map[int]string, settled bool, err *Error) {
+	if st, err = g.staged(path, "-u"); err != nil || len(st) > 0 {
+		return st, false, err
+	}
+	if st, err = g.staged(path, "--resolve-undo"); err != nil || len(st) > 0 {
+		return st, true, err
+	}
+	return nil, false, &Error{Kind: ErrBadRequest, Detail: "not a conflicted file"}
+}
+
+func (g *gitRunner) staged(path, which string) (map[int]string, *Error) {
+	out, err := g.run(MaxDetailBytes, "ls-files", which, "-z", "--", path)
 	if err != nil {
 		return nil, err
 	}
@@ -1403,19 +1436,16 @@ func (g *gitRunner) stages(path string) (map[int]string, *Error) {
 		}
 		st[int(f[2][0]-'0')] = f[1]
 	}
-	if len(st) == 0 {
-		return nil, &Error{Kind: ErrBadRequest, Detail: "not a conflicted file"}
-	}
 	return st, nil
 }
 
 // conflict returns the versions of a conflicted file.
 func (g *gitRunner) conflict(path string) (*Conflict, *Error) {
-	st, err := g.stages(path)
+	st, settled, err := g.stages(path)
 	if err != nil {
 		return nil, err
 	}
-	c := &Conflict{Path: path}
+	c := &Conflict{Path: path, Settled: settled}
 	read := func(stage int, has *bool, text *string) *Error {
 		id, ok := st[stage]
 		if !ok {
@@ -1461,8 +1491,101 @@ func (g *gitRunner) conflict(path string) (*Conflict, *Error) {
 			c.Patch = string(out)
 		}
 	}
+	if settled {
+		if err := g.result(c, st); err != nil {
+			return nil, err
+		}
+	}
 	return c, nil
 }
+
+// result says how a settled file is now, wherever the versions differed.
+func (g *gitRunner) result(c *Conflict, st map[int]string) *Error {
+	out, err := g.run(MaxDetailBytes, "ls-files", "-s", "-z", "--", c.Path)
+	if err != nil {
+		return err
+	}
+	f := strings.Fields(string(out))
+	if len(f) < 3 {
+		c.Gone = true
+		return nil
+	}
+	if out, err = g.run(MaxDetailBytes, "diff", "--name-only", "-z", "--", c.Path); err != nil {
+		return err
+	}
+	c.Edited = len(out) > 0
+	if c.Binary || st[2] == "" || st[3] == "" {
+		return nil
+	}
+	text, over, err := g.runCut(MaxVersionBytes, "cat-file", "blob", f[1])
+	if err != nil {
+		return err
+	}
+	if over || !utf8.Valid(text) || bytes.IndexByte(text, 0) >= 0 {
+		c.Cut = c.Cut || over
+		return nil
+	}
+	var from [2]map[int]bool // the lines that are not in ours, and not in theirs
+	var at []int             // where a version differs from the result
+	for i, id := range []string{st[2], st[3]} {
+		from[i] = map[int]bool{}
+		out, _, err := g.runCut(MaxConflictPatch, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", id, f[1])
+		if err != nil {
+			return err
+		}
+		for _, l := range strings.Split(string(out), "\n") {
+			m := hunkRE.FindStringSubmatch(l)
+			if m == nil {
+				continue
+			}
+			first, _ := strconv.Atoi(m[1])
+			n := 1
+			if m[2] != "" {
+				n, _ = strconv.Atoi(m[2])
+			}
+			at = append(at, first)
+			for l := first; l < first+n; l++ {
+				from[i][l] = true
+				at = append(at, l)
+			}
+		}
+	}
+	lines := strings.Split(strings.TrimSuffix(string(text), "\n"), "\n")
+	show := map[int]bool{}
+	for _, n := range at {
+		for l := n - 2; l <= n+2; l++ {
+			show[l] = true
+		}
+	}
+	last := 0
+	for i, l := range lines {
+		n := i + 1
+		if !show[n] {
+			continue
+		}
+		if len(c.Result) >= MaxResultLines {
+			c.Cut = true
+			break
+		}
+		if n > last+1 && len(c.Result) > 0 {
+			c.Result = append(c.Result, ResultLine{From: FromGap})
+		}
+		last = n
+		r := ResultLine{Text: strings.TrimSuffix(l, "\r")}
+		switch notOurs, notTheirs := from[0][n], from[1][n]; {
+		case notOurs && notTheirs:
+			r.From = FromNeither
+		case notOurs:
+			r.From = FromTheirs
+		case notTheirs:
+			r.From = FromOurs
+		}
+		c.Result = append(c.Result, r)
+	}
+	return nil
+}
+
+var hunkRE = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
 // hasMarkers says whether text still holds conflict markers.
 func hasMarkers(text []byte) bool {
@@ -1546,10 +1669,14 @@ func (g *gitRunner) combineBoth(path string) *Error {
 func (g *gitRunner) resolve(paths []string, take string) (*Status, *Error) {
 	// Check every file first, so a refusal settles none of them.
 	gone := make([]bool, len(paths))
+	var again []string // settled before, and now in another way
 	for i, p := range paths {
-		st, err := g.stages(p)
+		st, settled, err := g.stages(p)
 		if err != nil {
 			return nil, err
+		}
+		if settled {
+			again = append(again, p)
 		}
 		switch take {
 		case TakeOurs, TakeTheirs:
@@ -1582,6 +1709,11 @@ func (g *gitRunner) resolve(paths []string, take string) (*Status, *Error) {
 	}
 	if take != TakeEdited {
 		if err := g.free(paths); err != nil {
+			return nil, err
+		}
+	}
+	if len(again) > 0 {
+		if _, err := g.run(MaxDetailBytes, append([]string{"update-index", "--unresolve"}, again...)...); err != nil {
 			return nil, err
 		}
 	}
@@ -1748,8 +1880,9 @@ const gitFollowsLinks = runtime.GOOS == "windows"
 // A merge commit needs the parent whose side is kept. When files
 // conflict it stops, as a combination does, and is finished or aborted.
 // apply records a new commit that undoes (revert) or repeats
-// (cherry-pick) the changes of rev on the current branch.
-func (g *gitRunner) apply(kind, rev string, parent int, id *Identity) (*Combined, *Error) {
+// (cherry-pick) the changes of rev on the current branch. With a message
+// the commit is called so, and conflicts end it as if it had not begun.
+func (g *gitRunner) apply(kind, rev, message string, parent int, id *Identity) (*Combined, *Error) {
 	if err := g.idle(); err != nil {
 		return nil, err
 	}
@@ -1798,6 +1931,11 @@ func (g *gitRunner) apply(kind, rev string, parent int, id *Identity) (*Combined
 		empty := strings.Contains(string(stdout), "nothing to commit") || strings.Contains(rerr.Detail, "nothing to commit") ||
 			strings.Contains(rerr.Detail, "is now empty")
 		switch {
+		case len(conflicts) > 0 && message != "":
+			if _, err := g.run(MaxDetailBytes, kind, "--abort"); err != nil {
+				return nil, err
+			}
+			return nil, &Error{Kind: ErrConflict, Detail: LaterChanges}
 		case len(conflicts) > 0:
 			c.Conflicts = conflicts
 			return c, nil
@@ -1818,6 +1956,11 @@ func (g *gitRunner) apply(kind, rev string, parent int, id *Identity) (*Combined
 			return nil, &Error{Kind: ErrNoIdentity, Detail: rerr.Detail}
 		}
 		return nil, rerr
+	}
+	if message != "" {
+		if _, err := g.run(MaxDetailBytes, append(g.identity(id), "commit", "--quiet", "--amend", "--only", "-m", message)...); err != nil {
+			return nil, err
+		}
 	}
 	if c.New, err = g.revID("HEAD"); err != nil {
 		return nil, err
@@ -1852,7 +1995,8 @@ func (g *gitRunner) onBranch(rev string) (*Combined, string, *Error) {
 // reset moves the current branch to rev. The commit it moves away from
 // is first kept at ResetRef, so no commit becomes unreachable. Soft keeps
 // every change staged, mixed keeps them in the files, hard puts the
-// files back as in rev (untracked files stay). Refused mid-combination
+// files back as in rev (untracked files stay), and keep only those in which
+// the two commits differ. Refused mid-combination
 // or mid-revert (abort those instead) and while files conflict.
 func (g *gitRunner) reset(rev, mode string) (*Moved, *Error) {
 	if err := g.idle(); err != nil {
@@ -1872,10 +2016,12 @@ func (g *gitRunner) reset(rev, mode string) (*Moved, *Error) {
 		return m, nil
 	}
 	var changes []change
-	if mode == ResetHard {
+	if mode == ResetHard || mode == ResetKeep {
 		if changes, err = g.writes(c.Old, target); err != nil {
 			return nil, err
 		}
+	}
+	if mode == ResetHard {
 		if err := g.changed(); err != nil {
 			return nil, err
 		}
@@ -1884,10 +2030,13 @@ func (g *gitRunner) reset(rev, mode string) (*Moved, *Error) {
 		return nil, err
 	}
 	args := []string{"reset", "--quiet", "--" + mode}
-	if mode == ResetHard {
+	if mode == ResetHard || mode == ResetKeep {
 		args = append(args, "--no-recurse-submodules")
 	}
 	if _, err := g.run(MaxDetailBytes, append(args, target)...); err != nil {
+		if mode == ResetKeep && (strings.Contains(err.Detail, "Cannot merge") || strings.Contains(err.Detail, "would be overwritten")) {
+			return nil, &Error{Kind: ErrLocalChanges, Detail: err.Detail}
+		}
 		return nil, err
 	}
 	if err := g.settled(changes); err != nil {

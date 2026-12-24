@@ -106,11 +106,18 @@ const EmptyAfterSettling = "nothing changes as settled"
 // commit of a rebase and the next one conflicts too.
 const NextConflicts = "the next commit conflicts too"
 
+// LaterChanges is the detail of ErrConflict when a commit cannot be undone
+// whole, because later ones changed the same lines.
+const LaterChanges = "later commits changed the same lines"
+
 // Reset modes.
 const (
 	ResetSoft  = "soft"  // keep every change, ready to record
 	ResetMixed = "mixed" // keep every change in the files, not ready to record
 	ResetHard  = "hard"  // put the files back as in the target commit
+	// ResetKeep puts back only the files in which the two commits differ, and
+	// refuses, changing nothing, when one of them has changes in no commit.
+	ResetKeep = "keep"
 )
 
 // ResetRef is where the commit a reset moved away from is kept, so a
@@ -377,7 +384,31 @@ type Conflict struct {
 	// text; Cut says that it goes on.
 	Patch string `json:"patch,omitempty"`
 	Cut   bool   `json:"cut,omitempty"`
+	// Settled: it conflicted and is settled. Gone says that it is deleted
+	// then, Edited that the file is another by now than what was settled, and
+	// Result how it is wherever the versions differed.
+	Settled bool         `json:"settled,omitempty"`
+	Gone    bool         `json:"gone,omitempty"`
+	Edited  bool         `json:"edited,omitempty"`
+	Result  []ResultLine `json:"result,omitempty"`
 }
+
+// ResultLine is a line of a settled file, and which version it is from: ""
+// for one that both have.
+type ResultLine struct {
+	From string `json:"from,omitempty"`
+	Text string `json:"text"`
+}
+
+const (
+	FromOurs    = "ours"
+	FromTheirs  = "theirs"
+	FromNeither = "neither"
+	FromGap     = "gap" // lines are left out here
+)
+
+// MaxResultLines bounds Conflict.Result.
+const MaxResultLines = 400
 
 // Moved is a branch that an upload or a get-latest moved; Old equals New
 // when there was nothing to do.
@@ -395,13 +426,16 @@ type Saved struct {
 
 // Status is the working tree and the checked-out branch.
 type Status struct {
-	Head      string `json:"head,omitempty"`      // commit id; "" before the first commit
-	Branch    string `json:"branch,omitempty"`    // "" when detached
-	Upstream  string `json:"upstream,omitempty"`  // e.g. origin/main
-	Missing   bool   `json:"missing,omitempty"`   // GitHub did not have Upstream when last fetched
-	Merging   string `json:"merging,omitempty"`   // the commit being combined in, mid-merge
-	Reverting string `json:"reverting,omitempty"` // the commit being undone, mid-revert
-	Copying   string `json:"copying,omitempty"`   // the commit being copied, mid-cherry-pick
+	Head     string `json:"head,omitempty"`     // commit id; "" before the first commit
+	Branch   string `json:"branch,omitempty"`   // "" when detached
+	Upstream string `json:"upstream,omitempty"` // e.g. origin/main
+	Missing  bool   `json:"missing,omitempty"`  // GitHub did not have Upstream when last fetched
+	Merging  string `json:"merging,omitempty"`  // the commit being combined in, mid-merge
+	// Mid-merge: the files that conflicted and are settled, which can be
+	// settled in another way until the end.
+	Settled   []string `json:"settled,omitempty"`
+	Reverting string   `json:"reverting,omitempty"` // the commit being undone, mid-revert
+	Copying   string   `json:"copying,omitempty"`   // the commit being copied, mid-cherry-pick
 	// Mid-rebase: the branch being rearranged (HEAD is detached until it
 	// ends) and the commit being placed when it stopped.
 	Rearranging string `json:"rearranging,omitempty"`
@@ -591,14 +625,14 @@ func (r *Request) Check() error {
 			return errors.New("bring-back takes the id of a backup")
 		}
 	case OpRevert, OpReset, OpCopy:
-		if !ValidRev(r.Rev) || r.Branch != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" {
-			return fmt.Errorf("%s takes a revision", r.Op)
+		if !ValidRev(r.Rev) || r.Branch != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" && r.Op != OpRevert || !validText(r.Message) {
+			return fmt.Errorf("%s takes a revision, and revert a message", r.Op)
 		}
 		if r.Parent < 0 || r.Parent > 64 {
 			return errors.New("the parent is out of range")
 		}
-		if r.Op == OpReset && (r.Identity != nil || r.Mode != ResetSoft && r.Mode != ResetMixed && r.Mode != ResetHard) {
-			return errors.New("reset takes a revision and soft, mixed or hard")
+		if r.Op == OpReset && (r.Identity != nil || r.Mode != ResetSoft && r.Mode != ResetMixed && r.Mode != ResetHard && r.Mode != ResetKeep) {
+			return errors.New("reset takes a revision and soft, mixed, hard or keep")
 		}
 	case OpRebase:
 		if !ValidRev(r.Rev) || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" {
@@ -891,7 +925,7 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 		c := r.Conflict
 		if c == nil || c.Path != req.Paths[0] || len(c.Base) > MaxVersionBytes || len(c.Ours) > MaxVersionBytes || len(c.Theirs) > MaxVersionBytes ||
 			(!c.HasBase && c.Base != "") || (!c.HasOurs && c.Ours != "") || (!c.HasTheirs && c.Theirs != "") || (c.Binary && c.Base+c.Ours+c.Theirs != "") ||
-			len(c.Patch) > MaxConflictPatch || (c.Patch != "" && (c.Binary || !c.HasOurs || !c.HasTheirs)) {
+			len(c.Patch) > MaxConflictPatch || len(c.Result) > MaxResultLines || len(c.Result) > 0 && (!c.Settled || c.Gone || c.Binary) || (c.Patch != "" && (c.Binary || !c.HasOurs || !c.HasTheirs)) {
 			err = errors.New("bad conflict")
 		}
 	default:
