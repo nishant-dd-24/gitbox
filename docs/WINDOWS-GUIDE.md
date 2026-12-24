@@ -78,17 +78,24 @@ there now.
   newest one as long as you have not uploaded it; your files stay as they are.
 - **Upload** sends your checkpoints to GitHub, where your team and your
   teacher see them.
-- **Get latest** brings in what others uploaded.
+- **Get latest** brings in what others uploaded and says who did what. While you
+  are signed in, Gitbox looks for it by itself every few minutes and tells you.
+  **Undo** goes back to before, as long as you have done nothing since.
 - **Undo changes** puts files back as they were at the last checkpoint. It first
-  asks which ones, and keeps a copy.
+  asks which ones, and keeps a copy. **Bring them back** is right there
+  afterwards. If you changed one of the files in between, it asks which one to
+  keep.
 
 One press is enough. Gitbox asks only when you have to decide something, for
 example when Visual Studio has something that is not saved yet. If it needs
 GitHub and you are not signed in, it asks for the sign-in and then goes on by
 itself.
 
-**History** lists day by day what you and your team did, and has the copies on
-this PC. **Details** has the folder, your GitHub account, how much Gitbox shows,
+**History** lists day by day what you and your team did. Press a line to see
+which pages it changed. What can be undone has its button beside it. A
+checkpoint that is on GitHub already is undone by a new one, so nobody loses
+anything. At the side are the copies on this PC, each with what it was made
+before. **Details** has the folder, your GitHub account, how much Gitbox shows,
 and whether the page is light or dark. What you choose there is kept for your
 GitHub account, not for the PC. **Help** explains the words, and copies a report
 for somebody who helps you.
@@ -97,22 +104,24 @@ for somebody who helps you.
 program, the page closes. Your files are as you left them. Choose **Open it
 again**.
 
-**When a teammate uploaded too.** GitHub then refuses your upload until you
-have their work. Choose **Get latest**; if both of you have new
-checkpoints, the page offers **Combine with GitHub**. Usually that is all.
-Where both of you changed the same lines, it shows both versions of each
-file:
+**When a teammate uploaded too.** Press **Upload** as always. Gitbox looks at
+GitHub first, and if somebody was faster it offers to combine their work with
+yours. Usually that is one more press, then run the site and upload. Where both
+of you changed the same lines, it shows both versions of each file, with the
+name of the person:
 
 - **Keep both** when each of you added something, for example a page in the
   project file (`.csproj`).
-- **Keep your version** or **Keep GitHub's version** keeps that whole file
+- **Keep your version** or **Keep Rohan's version** keeps that whole file
   and leaves out what only the other one has.
 - To mix them yourself, open the file in Visual Studio. Leave only the
   lines you want, delete the ones with `<<<<<<<`, `=======` and `>>>>>>>`,
   save, and choose **Use the file as I edited it**.
 
-Then **Finish combining**, run the site to see that it works, and
-**Upload**. Until you finish, **Go back to before combining** undoes it.
+With **Look at the result** you see what the file has now, and with **Choose
+again** you change your mind. Then **Finish combining**, run the site to see
+that it works, and **Upload**. Until you finish, **Go back to before combining**
+undoes it, and afterwards **Undo**, as long as it is not uploaded.
 
 **Your database is a special case.** The `.mdf` file in `App_Data` does not
 go to GitHub, because it is in use while your page runs. The page names it

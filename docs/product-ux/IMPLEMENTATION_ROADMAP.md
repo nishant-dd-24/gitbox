@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-How the plan becomes a product: 47 tasks in four phases, a pilot with three students, and what comes later. Phases 1 and 2 are built.
+How the plan becomes a product: 47 tasks in four phases, a pilot with three students, and what comes later. All four phases are built; the pilot is next.
 
 ## 1. In short
 
@@ -443,6 +443,15 @@ P1, size M. Needs W-09, S-10. Solves UX-45.
 ## 7. Phase 4: work together, and undo
 
 Students work in teams, and mistakes are daily. Both must cost one press, not a rescue.
+
+**Built on 25 December 2026.** The decisions are in D-088 (h) to (k). Undo and bringing back were used by hand on the Windows test PC with Visual Studio 2026 open, and every view was looked at in Chrome on Linux in both themes, from 360 to 1440 pixels. Different from what is written below, or still open:
+
+- T-01: two people were tried against a stand-in for GitHub, not yet at the real one.
+- T-02: after a clash there is one more press, "Finish combining", so that the result can be looked at first.
+- T-04: Visual Studio reads the files again by itself. If one of them is open there with changes that are not saved, Gitbox stops before it writes anything and names it.
+- T-05: the result shows at most 400 lines, the places where the two versions differed. A longer one is looked at in Visual Studio.
+- T-06: getting the latest is one line with the number and the names; the checkpoints that came stand below it as lines of their own.
+- T-08: an older checkpoint that is not on GitHub is also undone by a new one. Only the newest one can be taken back.
 
 | Task | Outcome | Priority | Size | Needs | Solves |
 |---|---|---|---|---|---|

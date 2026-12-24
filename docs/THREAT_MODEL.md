@@ -185,6 +185,10 @@ user can do.
   solutions in Visual Studio, and GitHub's sign-in page. It sends the wish and
   the number of a solution in a list that Gitbox made. No path, address or
   program name from the page reaches a command line (D-088 b).
+- While somebody is signed in, Gitbox asks GitHub for news of that one project
+  by itself, at least every five minutes, and fetches what is new into its
+  history. Files are not changed by that. With nobody signed in it asks nothing
+  (D-088 h).
 - It signs out by itself when Windows locks, sleeps, signs out or shuts
   down, and after a time without input on the whole PC, and asks GitHub to
   revoke the credential each time.
