@@ -72,9 +72,9 @@ At the left stands the task: what is, what to do, what changed. At the right sta
 |  |                                                  |      Today at 13:23,             |
 |  | Ctrl+Enter              [[ Save checkpoint ]]    |      with everything             |
 |  +--------------------------------------------------+                                  |
-|                                                          o  Shared                     |
-|  What changed                        Undo changes           2 checkpoints to share     |
-|  --------------------------------------------------         [ Share ]                  |
+|                                                          o  Uploaded                   |
+|  What changed                        Undo changes           2 checkpoints to upload    |
+|  --------------------------------------------------         [ Upload ]                 |
 |  > Register page   Register.aspx, .cs, …      New                                      |
 |  > Events page     Events.aspx, .cs      2 places        v  From the team              |
 |  > Master page     Site.Master            1 place           Nothing new at 13:20       |
@@ -105,7 +105,7 @@ The first row that is true wins. Everything else is still visible in the facts.
 | 7 | Changed files | **You changed 8 files since your last checkpoint** | The last one was "Event list with dates", today at 13:05. | Save checkpoint | Undo changes |
 | 8 | Both sides have new work | **You and Rohan both have new work** | Gitbox puts it together. Where both changed the same lines, you choose. | Combine | See what is new |
 | 9 | Only the team has new work | **Rohan shared 2 checkpoints** | Registration page. Check of the email address. | Get latest | See what is new |
-| 10 | Checkpoints not shared | **2 checkpoints are not shared yet** | Your team and your teacher cannot see them on GitHub yet. | Share 2 checkpoints | See what is in them |
+| 10 | Checkpoints not uploaded | **2 checkpoints are not uploaded yet** | Your team and your teacher cannot see them on GitHub yet. | Upload 2 checkpoints | See what is in them |
 | 11 | Just downloaded, nothing done yet | **CampusEvents is ready** | Open it in Visual Studio and start working. Gitbox notices when you save. | Open in Visual Studio ◇ | Show the folder ◇ |
 | 12 | Nothing to do | **Everything is saved and shared** | Last checkpoint: "Event list with dates", today at 13:05. | Open in Visual Studio ◇ | Finish and sign out |
 
@@ -124,7 +124,7 @@ The first row that is true wins. Everything else is still visible in the facts.
 | **Saved** | Everything is in a checkpoint | Register.aspx.cs is not saved in Visual Studio · *Save it there* | |
 | **Backed up** | Today at 13:23, with everything | Not since 12:50: GitHub cannot be reached. Gitbox keeps trying | Working on it |
 | | | No. Your work is only on this PC · *Connect GitHub* | |
-| **Shared** | Everything | 2 checkpoints to share · *Share* | |
+| **Uploaded** | Everything | 2 checkpoints to upload · *Upload* | |
 | **From the team** | Nothing new at 13:20 | 2 checkpoints from Rohan · *Get latest* | Not checked since 12:50 · *Check for updates* |
 
 Each fact has one of three signs: a check mark for done, a circle for still to do, a triangle for "needs a look". The words always say it too. "Changed files" and "to share" are ordinary states of a working day; they have the circle and stay quiet. What is not known has the circle as well, and says so. No line joins the four, because work can be backed up while nothing is saved.
@@ -213,23 +213,23 @@ The result stands above the headline until the next change. Nothing slides in an
 ```
 |  v  Saved "Registration page with a check of the email address"   Undo ◇               |
 |                                                                                        |
-|  3 checkpoints are not shared yet                                                      |
+|  3 checkpoints are not uploaded yet                                                    |
 |  Your team and your teacher cannot see them on GitHub yet.                             |
 |                                                                                        |
-|  [[ Share 3 checkpoints ]]      See what is in them                                    |
+|  [[ Upload 3 checkpoints ]]     See what is in them                                    |
 ```
 
-### Sharing, when a teammate was faster
+### Uploading, when a teammate was faster
 
-Share looks at GitHub first, so there is no refusal. It leads through three steps, each a next step of its own.
+Upload looks at GitHub first, so there is no refusal. It leads through three steps, each a next step of its own.
 
 ```mermaid
 flowchart TB
-  A["Share 3 checkpoints"] --> L{"Gitbox looks:<br/>anything new?"}
-  L -->|"no"| S["Shared.<br/>Rohan and Meera can get it"]
-  L -->|"yes"| B["Rohan shared 2 checkpoints<br/>while you worked.<br/><b>Bring them in</b>"]
+  A["Upload 3 checkpoints"] --> L{"Gitbox looks:<br/>anything new?"}
+  L -->|"no"| S["Uploaded.<br/>Rohan and Meera can get it"]
+  L -->|"yes"| B["Rohan uploaded 2 checkpoints<br/>while you worked.<br/><b>Bring them in</b>"]
   B --> O{"same lines?"}
-  O -->|"no"| R["Rohan's work is in.<br/>Run your project once, then<br/><b>Share 4 checkpoints</b>"]
+  O -->|"no"| R["Rohan's work is in.<br/>Run your project once, then<br/><b>Upload 4 checkpoints</b>"]
   O -->|"yes"| C["Choose what to keep"] --> R
   R --> S
 ```
@@ -337,7 +337,7 @@ A student may dock Gitbox beside Visual Studio. Below 960 pixels everything stan
 | 5 | Work | presses "Open in Visual Studio" ◇ | opens the right solution |
 | 6 | Visual Studio | works, and saves with Ctrl+S | notices it, and backs up |
 | 7 | Work | writes one sentence, presses "Save checkpoint" | keeps the project as it is now |
-| 8 | Work | presses "Share" | puts it into the team's project |
+| 8 | Work | presses "Upload" | puts it into the team's project |
 | 9 | Work | presses "Finish and sign out" | makes a last backup, signs her out |
 
 Decisions a student makes: which project, what to call the checkpoint, when to share. Text typed on the PC: one sentence, the message.
@@ -359,7 +359,7 @@ sequenceDiagram
     G->>H: backup, by itself
   end
   A->>G: Save checkpoint, with a message
-  A->>G: Share
+  A->>G: Upload
   A->>G: Finish and sign out
   G->>H: last backup, signs out
 ```
@@ -398,7 +398,7 @@ Hints appear once, one at a time. They are remembered for each **GitHub account*
 | A backup was made | Backed up means: safe on GitHub. Your team does not get it until you share. | she shares, or closes it |
 | Visual Studio is open with the project | Visual Studio has a Git menu of its own. You do not need it; Gitbox does that part. | she closes it |
 
-**Always there, on request:** "What is a checkpoint?", "What does Share do?", "Who can see my backup?", "What does Combine do?", each beside its button, each two sentences.
+**Always there, on request:** "What is a checkpoint?", "What does Upload do?", "Who can see my backup?", "What does Combine do?", each beside its button, each two sentences.
 
 **Help** is in the header at the same place in every view. It holds these explanations, the shortcuts, and "Copy a report for support".
 

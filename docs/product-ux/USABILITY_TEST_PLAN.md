@@ -20,7 +20,7 @@ How we find out whether students can use Gitbox alone: three of them, in their W
 | Can they get out of a mistake? | Tasks 7, 8 and 9 |
 | Can they work as a team when both changed the same thing? | Task 6 |
 | Can they leave a shared PC safely? | Task 10 |
-| Do they understand *checkpoint* and *Share*? | The word test, and section 7 |
+| Do they understand *checkpoint*, and *Uploaded* beside *Backed up*? | The word test, and section 7 |
 | Would they use it if nobody asked them to? | The two weeks after |
 
 ## 3. Stages
@@ -36,7 +36,7 @@ How we find out whether students can use Gitbox alone: three of them, in their W
 
 **Why so few people?** Small rounds with repairs in between find more than one large round. By the often-used formula of Nielsen and Landauer, one person shows about a third of the problems, two about half, three about two thirds [1]. After four people in rehearsal and three in the pilot, most of what stops people has been seen. Percentages from three people prove nothing. What counts is *why* somebody stopped.
 
-**The word test.** Show one line at a time, for example "Save checkpoint", "Share 2 checkpoints", "Backed up today at 13:23". Ask: "What happens when you press this?" and "Who can see your work then?" If fewer than four of five are right, try the second choice: *version* for checkpoint, *Send to the team* for Share. Decide before the words go into the program.
+**The word test.** Show one line at a time, for example "Save checkpoint", "Upload 2 checkpoints", "Backed up today at 13:23". Ask: "What happens when you press this?", "This PC breaks now. What is gone?" and "Can your teacher see your work?" If fewer than four of five are right, try the second choice: *version* for checkpoint. *Upload* stays, as the class knows it from Google Drive; if students take *Backed up* and *Uploaded* for the same thing, the sentences beside them change. Decide before the words go into the program.
 
 ## 4. Before the first lecture
 
@@ -117,7 +117,7 @@ In the rehearsals all tasks run in one sitting of about 45 minutes. An observer 
 | **Workflows covered** | The sixteen of the audit | 14 of 16. Not counted: installing (1), and her own project (16) |
 | **Time to the open project** | From the Start menu, phone included | At most 10 minutes the first time, 3 the second |
 | **Time to save** | From coming back to Gitbox to "Saved" | At most 60 seconds the first time, 15 in the third lecture |
-| **Words** | "What is a checkpoint? What does Share do?" at the end, in her own words | Two of three right for each word. If not, the word changes |
+| **Words** | "What is a checkpoint? What does Upload do?" at the end, in her own words | Two of three right for each word. If not, the word changes |
 | **Questions to people** | Every question about Gitbox to anybody | At most one for each student in the third lecture |
 | **How easy** | After each task: "1 is very hard, 7 is very easy" | Average 5.5 or more, no task under 4 |
 

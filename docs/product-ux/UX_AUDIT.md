@@ -179,7 +179,7 @@ The strong words come when nothing can be done any more.
 **UX-08 · No plain answer to "is my work safe?"** · everywhere · seen
 - *What:* five different words for kept work: saved in Visual Studio, checkpoint, uploaded, backup, recovery snapshot. Their states are spread over the branch line, two notes, a strip, Activity and the console.
 - *Student:* cannot tell "safe" from "shared". Thinks a checkpoint reaches the team, or that a backup does.
-- *Do:* one block with four facts: Saved, Backed up, Shared with the team, New from the team (W-02, W-03).
+- *Do:* one block with four facts: Saved, Backed up, Uploaded, New from the team (W-02, W-03).
 
 **UX-09 · The warning comes after ending** · Ending · seen
 - *What:* before ending: "They stay in the project's folder on this computer". After: "NOT on GitHub: 9 files with changes in no checkpoint. It is only on this PC", and "Gitbox has stopped. You can close this tab."

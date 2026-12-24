@@ -9,7 +9,7 @@ How the plan becomes a product: 47 tasks in four phases, a pilot with three stud
 | **1. Make today's page trustworthy** | No defect that hides, loses or misstates work | The Save button is there. What she types stays. The page says when Gitbox is closed |
 | **2. One clear workspace** | The new Work view, in the new look, light and dark | She sees what is, what to do, and where her work is |
 | **3. Start without help** | From the Start menu to an open project on a page | No black window, nothing to type except one address |
-| **4. Work together, and undo** | Sharing without refusals, mistakes that cost one click | "Rohan shared 2 checkpoints", "Bring them back" |
+| **4. Work together, and undo** | Sharing without refusals, mistakes that cost one click | "Rohan uploaded 2 checkpoints", "Bring them back" |
 | **Pilot** | Three students, in their WAD lectures | |
 | **5. Later** | What nobody is stopped without | |
 
@@ -437,7 +437,7 @@ Students work in teams, and mistakes are daily. Both must cost one press, not a 
 | Task | Outcome | Priority | Size | Needs | Solves |
 |---|---|---|---|---|---|
 | T-01 | She hears that Rohan shared something | P0 | M | W-02 | UX-15 |
-| T-02 | Sharing never ends in a refusal | P0 | M | W-02, W-04 | UX-14 |
+| T-02 | Uploading never ends in a refusal | P0 | M | W-02, W-04 | UX-14 |
 | T-03 | Getting the latest is one press | P0 | S | W-04 | UX-22 |
 | T-04 | "Bring them back", right where the undo was | P0 | L | F-04, W-07 | UX-05 |
 | T-05 | In a clash she sees names and the result | P0 | M | W-01, W-05 | UX-30, UX-31 |
@@ -452,11 +452,11 @@ P0, size M. Needs W-02. Solves UX-15.
 - *Done when:* What a teammate shares appears within five minutes, with the name, without a press. Her own work from another PC is called hers. While not connected, no request leaves the PC and the fact says since when it is not known.
 - *Test:* `internal/managed` tests against the stand-in for GitHub: another author, two authors, her own, nothing new, offline.
 
-**T-02 · Sharing never ends in a refusal**
+**T-02 · Uploading never ends in a refusal**
 P0, size M. Needs W-02, W-04. Solves UX-14.
-- *Do:* "Share" looks at GitHub first (`PlanUpload` can do it with `fetch`). If a teammate was faster, the page leads through: bring the work in, choose where both changed the same lines, run the project once, share. Nothing is ever forced.
+- *Do:* "Upload" looks at GitHub first (`PlanUpload` can do it with `fetch`). If a teammate was faster, the page leads through: bring the work in, choose where both changed the same lines, run the project once, upload. Nothing is ever forced.
 - *Files:* `internal/web/api.go` (`plan`: upload), `combine.go`, `internal/app/sync.go`, `work.js`
-- *Done when:* Nothing new: one press. New work without a clash: two presses and the advice to run it. With a clash: the choice in between. If somebody shares in the last second, it starts again by itself and says so.
+- *Done when:* Nothing new: one press. New work without a clash: two presses and the advice to run it. With a clash: the choice in between. If somebody uploads in the last second, it starts again by itself and says so.
 - *Test:* `api_test.go` against the stand-in: all four cases. `pagecheck.mjs`: the steps.
 
 **T-03 · Getting the latest is one press**
@@ -540,7 +540,7 @@ Before any of them: does the pilot show that somebody was stopped without it?
 | | Question | Recommendation | Before |
 |---|---|---|---|
 | **Q1** | New brief, students first, both themes, sizes and corners: does [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) become the spec? | Yes. It changes D-031's document, which is the owner's own | Phase 1 (F-13) |
-| **Q2** | The words: *checkpoint* stays, *Upload* becomes **Share**, *Sign in* becomes **Connect GitHub**, *End session* becomes **Finish and sign out** | Yes, and test *checkpoint* and *Share* with students first | Phase 1 (F-07) |
+| **Q2** | The words: *checkpoint* stays, *Upload* stays, *Sign in* becomes **Connect GitHub**, *End session* becomes **Finish and sign out** | Yes, and test the words with students first. *Share* was proposed for *Upload*; the owner decided on 24 Dec 2026 to keep *Upload*, which the class knows from Google Drive | Phase 1 (F-07) |
 | **Q3** | May the page stay open as long as somebody uses the PC? Changes D-068 for Managed Mode | Yes. On a shared Windows account whoever sits there can open the folder anyway; the GitHub sign-in still ends after 15 minutes | Phase 1 (F-12) |
 | **Q4** | The QR picture, and one way to GitHub's page from a student's own PC (P-ADR-12) | Yes. The address is fixed in the program | Phase 2 (W-06), S-11 |
 | **Q5** | Hints, level and theme for each GitHub account, kept on the PC (D-024) | Yes. Only the account's number and three choices | Phase 2 (W-11) |

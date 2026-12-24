@@ -64,7 +64,7 @@ This is a requirement of the product, not an extra. For every workflow the quest
 | Guided first-time workflows | The first project is the guide: connect, choose, open in Visual Studio, save, share. Each step is the real thing, not a sample |
 | Actions found without a manual | A named button beside the thing it acts on. No icon without a word, nothing behind a right click |
 | Empty places that help | Every empty view says what belongs there and has a button for it |
-| Clear status | Four facts in words: Saved, Backed up, Shared, New from the team |
+| Clear status | Four facts in words: Saved, Backed up, Uploaded, New from the team |
 | Recovery instructions | Every refusal ends in a button. Every undo has its own way back beside it |
 | Consistent patterns | One form for all statuses, results and refusals: what happened, is it safe, what next |
 | No accidental damage | A copy before every change, nothing forced, a red button only where something is lost |
@@ -94,9 +94,9 @@ One line before the button, the rest one click away, the way back in the result.
 
 | Action | What happens | Why do it | My files? | If it goes wrong | Way back |
 |---|---|---|---|---|---|
-| **Save checkpoint** | Keeps the project as it is now | You can come back to it, and it is what you share | Not touched | Nothing is saved, and your message stays in the box | Undo the last checkpoint ¹ |
-| **Share** | Puts your checkpoints into the project on GitHub | Your team and your teacher can see and use them | Touched only if a teammate was faster: their work comes in first | Nothing is sent; try again later | What was shared stays visible; an undo is a new checkpoint ¹ |
-| **Get latest** | Brings in what the team has shared | You work on the newest version | Yes: files the others changed. Never over changes of yours | It stops and changes nothing | Undo this ¹ |
+| **Save checkpoint** | Keeps the project as it is now | You can come back to it, and it is what you upload | Not touched | Nothing is saved, and your message stays in the box | Undo the last checkpoint ¹ |
+| **Upload** | Puts your checkpoints into the project on GitHub | Your team and your teacher can see and use them | Touched only if a teammate was faster: their work comes in first | Nothing is sent; try again later | What was uploaded stays visible; an undo is a new checkpoint ¹ |
+| **Get latest** | Brings in what the team has uploaded | You work on the newest version | Yes: files the others changed. Never over changes of yours | It stops and changes nothing | Undo this ¹ |
 | **Combine** | Puts your work and a teammate's together | Both of you have new work | Yes | Where both changed the same lines, you choose | "Go back to before combining" |
 | **Undo changes** | Puts chosen files back as they were at the last checkpoint | A try did not work | Yes, only those you chose | Nothing changes | "Bring them back" ¹, kept for at least 30 days |
 | **Finish and sign out** | Makes a last backup, signs out of GitHub, closes Gitbox | The next person at this PC is somebody else | Not touched | It says what is only on this PC, before anything closes | Open Gitbox again, here or at another PC |
@@ -110,7 +110,7 @@ Go writes every sentence, so a word is changed once for all interfaces. The tabl
 | Git, or Gitbox today | A student reads | Why this word |
 |---|---|---|
 | commit, "Save checkpoint" | **Save checkpoint** (kept) | "Save" alone is Ctrl+S in Visual Studio. A checkpoint is known from games: a place you can return to |
-| push, "Upload" | **Share** ("Share 2 checkpoints") | The backup also puts work on GitHub. *Backed up* means safe, *shared* means the others have it. "Upload" cannot tell the two apart |
+| push, "Upload" | **Upload** (kept, "Upload 2 checkpoints") | Students know it from Google Drive, where they put work to keep it; "Share" needs an idea of teamwork that most do not have yet (decided 24 Dec 2026). The word alone does not tell it from the backup, so the sentence beside it does: *backed up* means safe, *uploaded* means that team and teacher see it |
 | fetch | **Check for updates** | Known from every phone |
 | pull, "Get latest" | **Get latest** (kept) | Says what you receive |
 | merge | **Combine** (kept) | Says what happens to the work |
@@ -139,11 +139,11 @@ flowchart LR
   V["Visual Studio<br/>you type and save"] --> P["This PC<br/>your files"]
   P -->|"Save checkpoint<br/>you decide when"| K["Checkpoints<br/>places to come back to"]
   P -.->|"by itself,<br/>while connected"| B["Backed up<br/>safe on GitHub, apart<br/>from the team's version"]
-  K -->|"Share<br/>you decide when"| T["The project on GitHub<br/>your team and teacher<br/>see and use it"]
+  K -->|"Upload<br/>you decide when"| T["The project on GitHub<br/>your team and teacher<br/>see and use it"]
   T -->|"Get latest"| P
 ```
 
-Three facts carry all of it: **Saved** (a checkpoint), **Backed up** (safe), **Shared** (the others have it). One honest limit belongs to it: everybody with access to the project can find the backup on GitHub. Gitbox says so once, at the moment of connecting.
+Three facts carry all of it: **Saved** (a checkpoint), **Backed up** (safe), **Uploaded** (the others have it). One honest limit belongs to it: everybody with access to the project can find the backup on GitHub. Gitbox says so once, at the moment of connecting.
 
 ## 7. What "SaaS-grade" means here
 

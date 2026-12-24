@@ -313,7 +313,7 @@ It changes in place. The text box is never rebuilt while it has the keyboard. If
 |---|---|---|
 | **Main** | Filled blue, 40 high, 16 at the sides | One per view |
 | **Other** | Raised paper with a soft edge, 36 high, 12 at the sides | An alternative of equal standing: "Finish anyway", "Keep mine" |
-| **Small** | The same, 28 high, text 13 | Beside the fact or event it acts on: "Share", "Undo" |
+| **Small** | The same, 28 high, text 13 | Beside the fact or event it acts on: "Upload", "Undo" |
 | **Quiet** | Blue words, no edge, 36 high | A side path: "Undo changes", "See what is in them" |
 | **Danger** | Red words and edge; filled red only inside a question about losing something | "Undo changes to 2 files" |
 
@@ -338,7 +338,7 @@ One box for one thought: the question "What did you do?", the text, and the butt
 
 *Two facts need a look. Each has a sign, words, and the button that solves it. The main button does both things that are needed, in the right order.*
 
-Four facts in a fixed order: Saved, Backed up, Shared, From the team. Three signs: ✓ done, ○ still to do, and a triangle for "needs a look". The value always says it in words, with its time.
+Four facts in a fixed order: Saved, Backed up, Uploaded, From the team. Three signs: ✓ done, ○ still to do, and a triangle for "needs a look". The value always says it in words, with its time.
 
 - "Still to do" is an ordinary part of a working day and stays quiet. Only the triangle has colour and asks for something.
 - **No line joins the four.** It would promise an order, and there is none: work can be backed up while nothing is saved.
@@ -484,7 +484,7 @@ Only the sign is coloured. The words stay in ink. Unsaved files are ordinary, no
 |---|---|---|
 | Save checkpoint | No. Only if something needs a decision: unsaved typing, part of a page left out, a very large file | It can be undone and nobody else sees it |
 | Get latest, check for updates | No | Moves only forward, never over changes, a copy comes first |
-| Share | No question. The button carries the number, the sentence says who will see it | The student chose it by its name |
+| Upload | No question. The button carries the number, the sentence says who will see it | The student chose it by its name |
 | Bring in a teammate's work before sharing | One step of its own | The combined project should run once before others get it |
 | Undo changes | One view: choose the rows, then one red button that names their number. No second question once "Bring them back" exists (T-04); until then the review stays | Work disappears from the screen |
 | Finish | Only if something is only on this PC | Otherwise there is nothing to decide |
