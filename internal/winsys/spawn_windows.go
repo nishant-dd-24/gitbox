@@ -420,6 +420,9 @@ type Program struct {
 	// NoConsole starts it without one, not even a hidden one: a program
 	// with a tight OwnToken ends at once if it is to get a console.
 	NoConsole bool
+	// HiddenConsole gives it a console of its own without a window, which
+	// what it starts then uses too.
+	HiddenConsole bool
 }
 
 type startupInfoEx struct {
@@ -482,6 +485,7 @@ const (
 	detachedProcess   = 0x00000008
 	createUnicodeEnv  = 0x00000400
 	createExtended    = 0x00080000
+	createNoWindow    = 0x08000000
 	groupEnabled      = 0x4
 	useStandardHandle = 0x100
 )
@@ -578,6 +582,9 @@ func Spawn(p *Program) (process syscall.Handle, pid uint32, err error) {
 	}
 	if p.NoConsole {
 		flags |= detachedProcess
+	}
+	if p.HiddenConsole {
+		flags |= createNoWindow
 	}
 	inherit := uintptr(0)
 	if len(handles) > 0 {

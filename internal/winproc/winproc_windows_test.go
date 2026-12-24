@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/nishant-dd-24/gitbox/internal/winsys"
 )
@@ -28,6 +29,11 @@ func TestMain(m *testing.M) {
 		n, _ := os.Stdin.Read(b)
 		fmt.Printf("%s|%s", b[:n], strings.Join(os.Args[1:], "|"))
 		os.Exit(7)
+	case "both":
+		for range 200 {
+			fmt.Fprintln(os.Stdout, "out")
+			fmt.Fprintln(os.Stderr, "err")
+		}
 	case "parent": // starts a child that would live for a minute, and ends
 		c := exec.Command(os.Args[0])
 		c.Env = append(os.Environ(), "WINPROC_TEST=sleep")
@@ -46,6 +52,14 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	case "sleep":
 		time.Sleep(time.Minute)
+	case "steps": // a Gitbox that runs one step after the other
+		os.Setenv("WINPROC_TEST", "echo")
+		fmt.Println("begun")
+		for {
+			c := exec.Command(os.Args[0])
+			c.Stdin, c.Stdout = strings.NewReader("x"), &bytes.Buffer{}
+			Run(context.Background(), c, 0)
+		}
 	case "handle": // is the handle named in the arguments ours?
 		h, _ := strconv.ParseUint(os.Args[1], 10, 64)
 		var d syscall.ByHandleFileInformation
@@ -92,6 +106,21 @@ func TestRun(t *testing.T) {
 	if err := Run(context.Background(), exec.Command(filepath.Join(t.TempDir(), "none.exe")), 0); err == nil {
 		t.Error("a program that is not there ran")
 	}
+	c, out = self(t, "both") // into one buffer
+	c.Stderr = out
+	if err := Run(context.Background(), c, 0); err != nil || out.String() != strings.Repeat("out\nerr\n", 200) {
+		t.Errorf("both outputs: %v %q", err, out)
+	}
+	c, _ = self(t, "both") // nobody reads it
+	c.Stdout = nil
+	if err := Run(context.Background(), c, 0); err != nil {
+		t.Errorf("no outputs: %v", err)
+	}
+	c, _ = self(t, "breakaway") // ends without reading a long input
+	c.Stdin = strings.NewReader(strings.Repeat("x", 1<<20))
+	if err := Run(context.Background(), c, 0); err != nil {
+		t.Errorf("a long input: %v", err)
+	}
 }
 
 // Nothing outlives the step, not even a child that detached itself.
@@ -112,6 +141,63 @@ func TestNothingIsLeftRunning(t *testing.T) {
 	c, out = self(t, "breakaway")
 	if err := Run(context.Background(), c, 0); err != nil || !strings.Contains(out.String(), "denied") {
 		t.Errorf("leaving the job: %v, %v", out, err)
+	}
+}
+
+// started are the running processes that process pid started.
+func started(t *testing.T, pid int) []int {
+	t.Helper()
+	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.CloseHandle(snap)
+	var all []int
+	e := syscall.ProcessEntry32{}
+	e.Size = uint32(unsafe.Sizeof(e))
+	for err = syscall.Process32First(snap, &e); err == nil; err = syscall.Process32Next(snap, &e) {
+		if int(e.ParentProcessID) == pid && alive(int(e.ProcessID)) {
+			all = append(all, int(e.ProcessID))
+		}
+	}
+	return all
+}
+
+// A Gitbox that is killed while it starts a step leaves nothing behind that
+// never runs and never ends: such a process also keeps gitbox.exe from
+// being replaced. The step itself may finish.
+func TestKilledWhileStarting(t *testing.T) {
+	for i := range 30 {
+		c, _ := self(t, "steps")
+		c.Stdout = nil
+		out, err := c.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := out.Read(make([]byte, 1)); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(time.Duration(i) * 700 * time.Microsecond)
+		c.Process.Kill()
+		c.Wait()
+		var left []int
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if left = started(t, c.Process.Pid); len(left) == 0 {
+				break
+			}
+		}
+		for _, pid := range left {
+			t.Errorf("killed %d00 µs after its first step began, it left process %d", i*7, pid)
+			if p, err := os.FindProcess(pid); err == nil {
+				p.Kill()
+			}
+		}
+		if t.Failed() {
+			return
+		}
 	}
 }
 
@@ -169,11 +255,17 @@ func TestOnlyListedHandles(t *testing.T) {
 	if err := Run(context.Background(), c, 0); err != nil || out.String() != "false" {
 		t.Errorf("the program got the handle: %q %v", out, err)
 	}
-	// The same handle, listed: the check can tell.
+	// Started by Go with the same handle, listed: the check can tell.
 	c, out = self(t, "handle", strconv.FormatUint(uint64(h), 10))
 	c.SysProcAttr = &syscall.SysProcAttr{AdditionalInheritedHandles: []syscall.Handle{h}}
-	if err := Run(context.Background(), c, 0); err != nil || out.String() != "true" {
+	if err := c.Run(); err != nil || out.String() != "true" {
 		t.Errorf("a listed handle: %q %v", out, err)
+	}
+	// Run would not pass it on, and says so.
+	c, _ = self(t, "handle", strconv.FormatUint(uint64(h), 10))
+	c.SysProcAttr = &syscall.SysProcAttr{AdditionalInheritedHandles: []syscall.Handle{h}}
+	if err := Run(context.Background(), c, 0); err == nil {
+		t.Error("a command that asks for more ran")
 	}
 }
 
