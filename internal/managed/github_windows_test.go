@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/courier"
 	"github.com/nishant-dd-24/gitbox/internal/courier/couriertest"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
@@ -322,6 +323,13 @@ func TestPrivateProject(t *testing.T) {
 			t.Errorf("%d: told %d times, %d sign-ins, %+v", i, ended, o.hub.SignIns(), o.gh.Grant())
 		}
 	}
+	// It is shown to this account, which may not upload.
+	o.hub.ReadOnly(true)
+	_, err = o.do(gitop.Request{Op: gitop.OpPush, Branch: "main"})
+	if !errors.As(err, &ne) || ne.SignIn() || ne.shutOut() != noApp || !strings.Contains(ne.Ask(), "octo-student") {
+		t.Errorf("an upload that GitHub refuses: %v, %+v", err, ne)
+	}
+	o.hub.ReadOnly(false)
 	if err := s.End(t.Context()); err != nil {
 		t.Error(err)
 	}
@@ -329,7 +337,7 @@ func TestPrivateProject(t *testing.T) {
 	other := o.github()
 	other.Settings.Repo = "Secret"
 	defer other.Close()
-	if _, err := Clone(t.Context(), root, "octo/Secret", folder, other); !errors.As(err, &ne) || ne.SignIn() {
+	if _, err := Clone(t.Context(), root, "octo/Secret", folder, other); !errors.As(err, &ne) || ne.SignIn() || ne.shutOut() != noAccess {
 		t.Errorf("no such repository: %v", err)
 	}
 }
@@ -448,6 +456,47 @@ func TestUploaded(t *testing.T) {
 		var e *gitop.Error
 		if errors.As(err, &e); (want == "") != (err == nil) || err != nil && e.Kind != want {
 			t.Errorf("%q: %v, want %q", out, err, want)
+		}
+	}
+}
+
+// Each reason that GitHub gives has its own sentence and one thing to do
+// (S-06), and none of them ends with "ask somebody" alone.
+func TestShutOut(t *testing.T) {
+	who := func(login string, includes bool) *auth.Grant {
+		return &auth.Grant{Who: auth.Account{ID: 1, Login: login}, Reach: &auth.Reach{Includes: includes}}
+	}
+	const link = "https://github.com/apps/gitbox-lab/installations/new"
+	for _, c := range []struct {
+		name, kind string
+		grant      *auth.Grant
+		app        string
+		what, next string
+		ask        []string // nil has no message
+	}{
+		{"hidden", courier.Unseen, who("asha-k", false), "gitbox-lab", "does not show wad-lab/CampusEvents", "wad-lab has to let you", []string{"1. ", "2. ", "asha-k", link}},
+		{"hidden, unknown app", courier.Unseen, who("asha-k", false), "", "does not show", "Send them this message", []string{"asha-k", "Applications"}},
+		{"only for reading", courier.ReadOnly, who("asha-k", true), "gitbox-lab", "cannot change it yet", "Send them this message", []string{"asha-k", "role Write"}},
+		{"the app is not allowed", courier.ReadOnly, who("asha-k", false), "gitbox-lab", "does not let Gitbox upload", "Send them this message", []string{"asha-k", link}},
+		{"nothing is known of the sign-in", courier.ReadOnly, nil, "", "does not let Gitbox upload", "Send them this message", []string{"add my account."}},
+		{"one's own", courier.Unseen, who("WAD-lab", false), "gitbox-lab", "does not let Gitbox into", link, nil},
+		{"the rules for uploads", courier.Refused, who("asha-k", true), "gitbox-lab", "was not accepted", "show the details", nil},
+		{"nobody is signed in", courier.NoSignIn, nil, "", "needs a sign-in", "type the code", nil},
+		{"no network", courier.Offline, who("asha-k", true), "", "cannot reach GitHub", "internet connection", nil},
+	} {
+		e := &NetworkError{Repo: "wad-lab/CampusEvents", Err: &courier.Problem{Kind: c.kind, Text: "x"}, App: c.app, Grant: c.grant}
+		what, safe, next := e.Plain()
+		if !strings.Contains(what, c.what) || safe == "" || !strings.Contains(next, c.next) {
+			t.Errorf("%s: %q, %q, %q", c.name, what, safe, next)
+		}
+		ask := e.Ask()
+		if (ask == "") != (c.ask == nil) || strings.Contains(next, "message") != (ask != "") {
+			t.Errorf("%s: the message is %q", c.name, ask)
+		}
+		for _, w := range c.ask {
+			if !strings.Contains(ask, w) {
+				t.Errorf("%s: %q is not in %q", c.name, w, ask)
+			}
 		}
 	}
 }

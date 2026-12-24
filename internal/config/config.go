@@ -44,6 +44,9 @@ type Network struct {
 type Auth struct {
 	ClientID string   `json:"client_id"`
 	Scopes   []string `json:"scopes"`
+	// App is the GitHub App's short name, as in github.com/apps/NAME. With it
+	// Gitbox can say where a project's owner allows it.
+	App string `json:"app,omitempty"`
 	// IdleSignOut is after how long without a key or the mouse, in
 	// whatever program, Managed Mode signs out of GitHub; "" is
 	// DefaultIdleSignOut (D-086 s).
@@ -342,6 +345,9 @@ func (c *Config) Validate() error {
 	}
 	if id := c.Auth.ClientID; id != "" && !regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`).MatchString(id) {
 		add("auth.client_id %q has unexpected characters", id)
+	}
+	if a := c.Auth.App; a != "" && !regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,98}$`).MatchString(a) {
+		add("auth.app %q is no short name of a GitHub App, as in github.com/apps/NAME", a)
 	}
 	for _, s := range c.Auth.Scopes {
 		if !regexp.MustCompile(`^[a-z:_]{1,40}$`).MatchString(s) {

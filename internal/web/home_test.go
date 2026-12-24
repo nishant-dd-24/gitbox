@@ -106,7 +106,8 @@ func newHomeRig(t *testing.T, rows []HomeRow, mod func(*homeRig, *HomeOptions)) 
 				r.say("open:" + c.ID + c.Repo)
 				switch {
 				case strings.HasSuffix(c.Repo, "/Broken"):
-					r.Failed(&app.Problem{What: "GitHub did not allow that for octo/Broken.", Safe: "Nothing was downloaded.", Next: "Ask its owner."})
+					r.Failed(&app.Problem{What: "GitHub did not allow that for octo/Broken.", Safe: "Nothing was downloaded.", Next: "Its owner has to let you in. Send them this message.",
+						Ask: "Hello, I want to work on octo/Broken with Gitbox.\n\n1. Add me.\n2. Allow Gitbox."})
 				case strings.HasSuffix(c.Repo, "/Slow"):
 					r.Progress(12_400_000)
 					<-c.Ctx.Done()

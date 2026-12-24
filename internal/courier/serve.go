@@ -47,6 +47,7 @@ type server struct {
 	refused *broker.PushRefused
 	lost    error
 	ended   bool // GitHub does not know the credential any more
+	shut    int  // the status with which GitHub refused the request
 }
 
 // question is one that is being answered.
@@ -224,7 +225,7 @@ func (s *server) open(set *Settings) error {
 	}
 	log := logx.New(noteLog{s.out}, logx.LevelInfo)
 	b := &broker.Broker{Owner: set.Owner, Repo: set.Repo, Upstream: s.place.Git, Transport: tr, Log: log,
-		Refused: func(p *broker.PushRefused) { s.refused = p }, Lost: func(err error) { s.lost = err }, Ended: func() { s.ended = true }}
+		Refused: func(p *broker.PushRefused) { s.refused = p }, Lost: func(err error) { s.lost = err }, Ended: func() { s.ended = true }, Shut: func(status int) { s.shut = status }}
 	if err := b.Prepare(); err != nil {
 		return err
 	}
@@ -336,7 +337,7 @@ func (s *server) gitRequest(q *question) error {
 		}
 		defer s.git.ClearGrants()
 	}
-	s.refused, s.lost, s.ended = nil, nil, false
+	s.refused, s.lost, s.ended, s.shut = nil, nil, false, 0
 	w := &reply{out: s.out, head: http.Header{}, status: http.StatusOK}
 	err = serve(s.git, w, r)
 	switch {
@@ -366,6 +367,10 @@ func (s *server) gitRequest(q *question) error {
 		kind = Offline
 	case w.status == http.StatusForbidden && s.tok == nil:
 		kind = NoSignIn
+	case s.shut == http.StatusNotFound:
+		kind = Unseen
+	case s.shut == http.StatusForbidden && g.Service == "git-receive-pack":
+		kind = ReadOnly
 	}
 	return &Problem{kind, strings.TrimPrefix(strings.TrimSpace(w.text.String()), "gitbox: ")}
 }

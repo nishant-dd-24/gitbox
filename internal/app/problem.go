@@ -45,7 +45,9 @@ type Problem struct {
 	Next    string // what to do
 	Step    string // the step that does it, when the kind does not say (Lead)
 	Details string
-	Err     error
+	// Ask is a message that the user can send to whoever can solve it.
+	Ask string
+	Err error
 }
 
 // Steps that lead on after a refusal: an interface offers each as a button.
@@ -124,6 +126,10 @@ func InWords(err error) error {
 		}
 	}
 	p.What, p.Safe, p.Next = plain.Plain()
+	var other interface{ Ask() string }
+	if errors.As(err, &other) {
+		p.Ask = other.Ask()
+	}
 	return p
 }
 

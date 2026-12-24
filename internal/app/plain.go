@@ -137,8 +137,6 @@ var plainWords = []string{
 	" makes one, and with it Gitbox would leave your files out.",
 	" leads to another place, outside the project, and Git would write there.",
 	" leads to another place, outside the project, and Gitbox would write there.",
-	"may work on this repository, and that the Gitbox app is installed for it. Your teacher or the repository's owner can tell you.",
-	"may work on this project, and that the Gitbox app is installed for it. Your teacher or the project's owner can tell you.",
 	"Uploading sends your saved checkpoints on this branch to GitHub",
 	"Uploading sends your checkpoints to GitHub",
 	"Getting the latest brings checkpoints others uploaded to GitHub into this branch.",

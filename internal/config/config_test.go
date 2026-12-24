@@ -88,6 +88,7 @@ func TestLoadRejects(t *testing.T) {
 		"relative workspace": `{"workspace_root":"gitbox"}`,
 		"trailing data":      `{} {}`,
 		"bad client id":      `{"auth":{"client_id":"a b"}}`,
+		"bad app":            `{"auth":{"app":"https://github.com/apps/x"}}`,
 		"empty editor":       `{"editor":[]}`,
 		"blank editor":       `{"editor":[""]}`,
 		"editor escape":      `{"editor":["nvim","\u001b[2J"]}`,

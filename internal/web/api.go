@@ -487,6 +487,8 @@ type problemJSON struct {
 	Safe    string `json:"safe,omitempty"`
 	Next    string `json:"next,omitempty"`
 	Details string `json:"details,omitempty"`
+	// Ask is a message to send to whoever can solve it.
+	Ask string `json:"ask,omitempty"`
 	// Kind is one of app's Problem values: the page offers the next step
 	// for some.
 	Kind string `json:"kind,omitempty"`
@@ -511,7 +513,7 @@ func (a *API) failed(w http.ResponseWriter, err error, stands bool) {
 	if errors.As(err, &p) {
 		writeJSON(w, http.StatusConflict, map[string]any{"problem": problemJSON{
 			What: textsafe.Line(a.words(p.What), 400), Safe: textsafe.Line(a.words(p.Safe), 400),
-			Next: textsafe.Line(a.words(p.Next), 400), Details: textsafe.Text(p.Details, 2000, ""), Kind: p.Kind,
+			Next: textsafe.Line(a.words(p.Next), 400), Details: textsafe.Text(p.Details, 2000, ""), Kind: p.Kind, Ask: textsafe.Text(p.Ask, 1000, ""),
 			Do: p.Lead(a.o.Backup != nil && a.o.Backup.State().CanSign), Stands: stands,
 		}})
 		return

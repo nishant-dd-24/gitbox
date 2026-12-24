@@ -107,7 +107,7 @@ func (s *managedSession) newGitHub(repo string, cfg *config.Config) (*managed.Gi
 	}
 	s.repo = repo
 	return &managed.GitHub{
-		Start: startCourier,
+		Start: startCourier, App: cfg.Auth.App,
 		Settings: courier.Settings{Owner: id.Owner, Repo: id.Repo, ClientID: cfg.Auth.ClientID, Scopes: cfg.Auth.Scopes,
 			Proxy: cfg.Network.UpstreamProxy},
 		Show: func(c *courier.Code) {

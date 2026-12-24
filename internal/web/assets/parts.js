@@ -1,6 +1,6 @@
 // Parts that every view uses.
 
-import { S, el, byId } from "./core.js";
+import { S, el, byId, button } from "./core.js";
 import { plain } from "./words.js";
 
 // sign copies one of the drawn signs from the page (DESIGN_SYSTEM.md, 6.13).
@@ -20,8 +20,23 @@ export function problem(p) {
     el("p", { class: "what", text: p.what || "Gitbox could not do that." }),
     p.safe ? el("p", { text: p.safe }) : null,
     p.next ? el("p", { text: p.next }) : null,
+    p.ask ? message(p.ask) : null,
     !p.details ? null : plain() ? el("details", {}, el("summary", { text: "Details for somebody who helps you" }), el("pre", { class: "details", text: p.details }))
       : el("pre", { class: "details", text: p.details }));
+}
+
+// message is a text for somebody else, ready to be sent.
+function message(text) {
+  const copy = button("Copy the message", async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      copy.textContent = "Copied";
+    } catch (e) {
+      copy.textContent = "Select the text to copy it";
+    }
+    setTimeout(() => { copy.textContent = "Copy the message"; }, 2000);
+  }, "small");
+  return el("div", { class: "message" }, el("p", { class: "words", text }), el("div", { class: "actions" }, copy));
 }
 
 // Lines the API wrote for a review or a result (D-069).

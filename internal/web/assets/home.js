@@ -111,7 +111,7 @@ const said = (h) => (h.told ? el("div", { class: "told", "data-key": "told", rol
 
 const trouble = (h) => {
   const p = S.homeProblem || S.stepProblem || h.problem;
-  return p ? el("div", { "data-key": "problem" }, problem(p), p.ask ? message(p.ask) : null) : null;
+  return p ? el("div", { "data-key": "problem" }, problem(p)) : null;
 };
 
 // ---- The first time. ----
@@ -158,20 +158,6 @@ function others(h, title) {
 function none(h) {
   if (h.rows.length) return el("p", { class: "second", text: "Every project that Gitbox may open for you is on this PC already. If one is missing, its owner has to allow Gitbox for it once." });
   return el("p", { class: "second", text: "GitHub shows Gitbox no project of yours yet. The owner of the project has to allow Gitbox for it once." });
-}
-
-// message is a text for somebody else, ready to be sent.
-function message(text) {
-  const copy = button("Copy the message", async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      copy.textContent = "Copied";
-    } catch (e) {
-      copy.textContent = "Select the text to copy it";
-    }
-    setTimeout(() => { copy.textContent = "Copy the message"; }, 2000);
-  }, "small");
-  return el("div", { class: "message" }, el("p", { class: "words", text }), el("div", { class: "actions" }, copy));
 }
 
 // ---- By address. ----

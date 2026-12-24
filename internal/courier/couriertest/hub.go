@@ -6,6 +6,7 @@ package couriertest
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/cgi"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +38,8 @@ type Hub struct {
 	private  bool   // only shown to who is signed in
 	revoked  bool   // the token is not accepted any more
 	answer   string // to the token request, instead of the token
+	readOnly bool   // it takes no upload
+	reaches  []string
 	signIns  int
 	requests []string
 	before   func(r *http.Request) // runs before each request of Git's
@@ -87,6 +91,13 @@ func (h *Hub) Private(yes bool) { h.mu.Lock(); h.private = yes; h.mu.Unlock() }
 // {"error":"access_denied"}; "" is the token.
 func (h *Hub) Answer(json string) { h.mu.Lock(); h.answer = json; h.mu.Unlock() }
 
+// ReadOnly has GitHub refuse every upload, as it does to an account that may
+// only read.
+func (h *Hub) ReadOnly(yes bool) { h.mu.Lock(); h.readOnly = yes; h.mu.Unlock() }
+
+// Reaches has the app be allowed for these repositories, OWNER/REPO.
+func (h *Hub) Reaches(repos ...string) { h.mu.Lock(); h.reaches = repos; h.mu.Unlock() }
+
 // Before has f run before each request of Git's.
 func (h *Hub) Before(f func(r *http.Request)) { h.mu.Lock(); h.before = f; h.mu.Unlock() }
 
@@ -113,7 +124,7 @@ func (h *Hub) Close() { h.srv.Close() }
 func (h *Hub) serve(git http.Handler, w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	h.requests = append(h.requests, r.Method+" "+r.URL.RequestURI())
-	private, revoked, answer, before := h.private, h.revoked, h.answer, h.before
+	private, revoked, answer, before, readOnly, reaches := h.private, h.revoked, h.answer, h.before, h.readOnly, h.reaches
 	h.mu.Unlock()
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+Token))
 	a := r.Header.Get("Authorization")
@@ -136,7 +147,27 @@ func (h *Hub) serve(git http.Handler, w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/user" && signedIn:
 		io.WriteString(w, `{"id":4711,"login":"octo-student","name":"Asha Rao"}`)
 	case r.URL.Path == "/user/installations" && signedIn:
-		io.WriteString(w, `{"total_count":0,"installations":[]}`)
+		if len(reaches) == 0 {
+			io.WriteString(w, `{"total_count":0,"installations":[]}`)
+			return
+		}
+		io.WriteString(w, `{"total_count":1,"installations":[{"id":1}]}`)
+	case r.URL.Path == "/user/installations/1/repositories" && signedIn:
+		type repo struct {
+			ID   int    `json:"id"`
+			Name string `json:"full_name"`
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		out := struct {
+			Total int    `json:"total_count"`
+			Repos []repo `json:"repositories"`
+		}{Total: len(reaches), Repos: []repo{}}
+		for i := (page - 1) * 100; i < min(page*100, len(reaches)); i++ {
+			out.Repos = append(out.Repos, repo{i + 1, reaches[i]})
+		}
+		json.NewEncoder(w).Encode(out)
+	case readOnly && strings.Contains(r.URL.RequestURI(), "git-receive-pack"):
+		w.WriteHeader(http.StatusForbidden)
 	case r.URL.Path == "/credentials/revoke":
 		h.mu.Lock()
 		h.revoked = true

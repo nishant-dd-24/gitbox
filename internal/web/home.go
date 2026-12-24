@@ -239,10 +239,13 @@ func (h *Home) Failed(err error) {
 }
 
 func homeProblem(err error) *problemJSON {
-	var e app.Explained
-	if errors.As(err, &e) {
-		what, safe, next := e.Plain()
-		return &problemJSON{What: line(app.Student(what)), Safe: line(app.Student(safe)), Next: line(app.Student(next)), Details: textsafe.Text(e.Error(), 2000, "")}
+	var p *app.Problem
+	if errors.As(app.InWords(err), &p) {
+		details := p.Details
+		if details == "" && p.Err != nil {
+			details = p.Err.Error()
+		}
+		return &problemJSON{What: line(app.Student(p.What)), Safe: line(app.Student(p.Safe)), Next: line(app.Student(p.Next)), Details: textsafe.Text(details, 2000, ""), Ask: textsafe.Text(p.Ask, 1000, "")}
 	}
 	return &problemJSON{What: "Gitbox could not open the project.", Safe: "Your files are as they were.", Next: "Try again. If it happens again, show the details to somebody who can help.",
 		Details: textsafe.Text(err.Error(), 2000, "")}

@@ -1369,7 +1369,10 @@ const scenarios = {
     await get("");
     expect(has("There is no address yet."), "no address");
     await get("github.com/octo/Broken");
-    await until("the refusal", () => has("GitHub did not allow that for octo/Broken."));
+    await until("the refusal", () => has("GitHub did not allow that for octo/Broken.") && !has("Gitbox could not open the project."));
+    expect(has("1. Add me.") && doc.body.querySelectorAll(".problem .message").length === 1, "the message to send: " + shown().slice(0, 900));
+    await press("Copy the message");
+    expect(clip.at(-1) === "Hello, I want to work on octo/Broken with Gitbox.\n\n1. Add me.\n2. Allow Gitbox.", "what was copied: " + JSON.stringify(clip.at(-1)));
     await get("octo/Slow");
     await until("the amount", () => has("12.4 MB so far") && headline() === "Getting Slow from GitHub");
     expect(doc.title === "Getting Slow from GitHub" && doc.getElementById("end").disabled, "the window while it downloads");

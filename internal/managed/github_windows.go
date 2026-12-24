@@ -23,6 +23,8 @@ type GitHub struct {
 	Start func() (*courier.Client, error)
 	// Settings are for the courier; the repository is filled in.
 	Settings courier.Settings
+	// App is the GitHub App's short name, "" when it is not known.
+	App string
 	// Show gets the code to type on GitHub, and nil when it is over.
 	Show func(*courier.Code)
 	// Signed hears of each sign-in that worked.
@@ -638,8 +640,10 @@ func orZero(id string) string {
 // NetworkError is why GitHub was not asked or did not do it, in words for
 // the user (app.Explained).
 type NetworkError struct {
-	Repo string
-	Err  error
+	Repo  string
+	Err   error
+	App   string      // the GitHub App's short name, if it is known
+	Grant *auth.Grant // the sign-in at that time, nil without one
 }
 
 func (e *NetworkError) Error() string { return e.Err.Error() }
@@ -664,7 +668,7 @@ func (e *NetworkError) Plain() (what, safe, next string) {
 		return "The sign-in was refused on GitHub.", safe, "Try again, and choose Authorize on GitHub's page."
 	case courier.IsProblem(e.Err, courier.Expired):
 		return "The code was not typed on GitHub in time.", safe, "Try again for a new code. It works for 15 minutes."
-	case errors.Is(e.Err, ErrLater):
+	case errors.Is(e.Err, ErrLater), courier.IsProblem(e.Err, courier.NoSignIn):
 		return "This needs a sign-in to GitHub.", safe, "Try again, and type the code on GitHub's page."
 	case errors.Is(e.Err, ErrAway):
 		return "Gitbox has just signed out of GitHub.", safe, "Sign in again, then try once more."
@@ -677,11 +681,84 @@ func (e *NetworkError) Plain() (what, safe, next string) {
 		return "GitHub no longer accepts your sign-in.", safe, "Sign in again, then try once more."
 	case courier.IsProblem(e.Err, courier.Offline):
 		return "Gitbox cannot reach GitHub.", safe, "Check the internet connection, then try again."
-	case courier.IsProblem(e.Err, courier.Refused), courier.IsProblem(e.Err, courier.NoSignIn):
-		return "GitHub did not allow that for " + e.Repo + ".", safe,
-			"Check that your GitHub account may work on this repository, and that the Gitbox app is installed for it. Your teacher or the repository's owner can tell you."
+	case e.shutOut() == noAccess:
+		return "GitHub does not show " + e.Repo + " to Gitbox.", safe,
+			"Check the name first. If it is right, " + e.owner() + " has to let you and Gitbox in. Send them this message."
+	case e.shutOut() == noWriting:
+		return "You can see " + e.Repo + ", but you cannot change it yet.", safe,
+			"Its owner, " + e.owner() + ", has to allow it. Send them this message."
+	case e.shutOut() == noApp:
+		return "GitHub does not let Gitbox upload to " + e.Repo + " yet.", safe,
+			"Its owner, " + e.owner() + ", has to allow it. Send them this message."
+	case e.shutOut() == ownProject:
+		return "GitHub does not let Gitbox into " + e.Repo + " yet.", safe,
+			"It is on your own account, so you can allow it. If the name is right, " + e.allow() + " Then try again."
+	case courier.IsProblem(e.Err, courier.Refused):
+		return "That was not accepted for " + e.Repo + ".", safe, "Try again. If it happens again, show the details to somebody who can help."
 	}
 	return "Gitbox could not finish that with GitHub.", safe, "Try again. If it happens again, report it with the details."
+}
+
+// Why GitHub keeps somebody out who is signed in.
+type shutOut int
+
+const (
+	letIn      shutOut = iota
+	noAccess           // GitHub shows no such project
+	noWriting          // the app is allowed there, and the account may only read
+	noApp              // the project can be seen; the app, or the account, is not allowed
+	ownProject         // the same or noAccess, in a project of the account's own
+)
+
+// shutOut tells the reasons apart, as far as GitHub does: whether a project
+// does not exist or is hidden, it says to nobody.
+func (e *NetworkError) shutOut() shutOut {
+	unseen, readOnly := courier.IsProblem(e.Err, courier.Unseen), courier.IsProblem(e.Err, courier.ReadOnly)
+	switch g := e.Grant; {
+	case !unseen && !readOnly:
+		return letIn
+	case g != nil && strings.EqualFold(g.Who.Login, e.owner()):
+		return ownProject
+	case unseen:
+		return noAccess
+	case g != nil && g.Reach != nil && g.Reach.Includes:
+		return noWriting
+	}
+	return noApp
+}
+
+func (e *NetworkError) owner() string {
+	owner, _, _ := strings.Cut(e.Repo, "/")
+	return owner
+}
+
+// allow is what an owner does so that Gitbox's app may work on a project.
+func (e *NetworkError) allow() string {
+	if e.App != "" {
+		return "open https://github.com/apps/" + e.App + "/installations/new and choose the project."
+	}
+	return "on github.com, open Settings, then Applications, choose the app that Gitbox uses, and add the project."
+}
+
+// Ask is the message for the project's owner, "" when nobody has to be asked.
+func (e *NetworkError) Ask() string {
+	me := "my account"
+	if e.Grant != nil && e.Grant.Who.Login != "" {
+		me = "my account, " + e.Grant.Who.Login
+	}
+	begin := "Hello, I want to work on " + e.Repo + " with Gitbox, "
+	invite := "In the project on github.com, open Settings, then Collaborators, and add " + me + ". If I am there already, give me the role Write."
+	switch e.shutOut() {
+	case noWriting:
+		return begin + "and I can see it but not upload to it. Could you please change that?\n\n" + invite + "\n\nThank you!"
+	case noAccess, noApp:
+		how := "and GitHub does not let me in yet."
+		if e.shutOut() == noApp {
+			how = "and GitHub does not let me upload yet."
+		}
+		return begin + how + " Could you please do two things?\n\n1. " + invite + "\n2. Allow Gitbox for the project: " + e.allow() + "\n\nThank you!"
+	}
+	return ""
 }
 
 // Explain puts err into words, but for those that have some.
@@ -692,5 +769,5 @@ func (g *GitHub) Explain(err error) error {
 	if err == nil || errors.As(err, &said) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrEnded) {
 		return err
 	}
-	return &NetworkError{Repo: g.Settings.Owner + "/" + g.Settings.Repo, Err: err}
+	return &NetworkError{Repo: g.Settings.Owner + "/" + g.Settings.Repo, Err: err, App: g.App, Grant: g.Grant()}
 }

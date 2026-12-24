@@ -59,6 +59,10 @@ type Broker struct {
 	// more. That happens in the middle of a session: GitHub ends all of a
 	// user's sign-ins to an app when one of them is revoked.
 	Ended func()
+	// Shut, if set, is told that GitHub refused a request with this status:
+	// 404 to somebody who may not see the repository, and 403 to one who may
+	// see it and not do that.
+	Shut func(status int)
 	// OnFailure, if set, is called once if the broker stops serving other
 	// than by Close, or a request's handler panics (PLAN 9.2).
 	OnFailure func(error)
@@ -352,6 +356,9 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.refuse(w, r, http.StatusForbidden, "GitHub no longer accepts this session's sign-in. It ends when another Gitbox session of the same account ends; to sign in again, start a new session")
 		return
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound:
+		if b.Shut != nil {
+			b.Shut(resp.StatusCode)
+		}
 		msg := "GitHub refused access to " + b.Owner + "/" + b.Repo
 		if b.Token == nil {
 			msg += " (no GitHub sign-in in this session)"

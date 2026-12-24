@@ -103,8 +103,13 @@ file of the user's own, `%APPDATA%\Gitbox\config.json`, comes on top of it.
 For example, to sign out after 5 minutes without input instead of 15:
 
 ```json
-{ "auth": { "client_id": "YOUR_CLIENT_ID", "idle_sign_out": "5m" } }
+{ "auth": { "client_id": "YOUR_CLIENT_ID", "app": "your-app-name", "idle_sign_out": "5m" } }
 ```
+
+`app` is the short name of the GitHub App, as in
+`github.com/apps/your-app-name`. With it, Gitbox can give a student whom
+GitHub does not let into a project a message for the project's owner that
+says where to allow it.
 
 If Windows refuses to run `install.ps1` although it was started as above, a
 group policy allows signed scripts only. Smart App Control, where it is on,
