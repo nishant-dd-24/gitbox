@@ -1,3 +1,5 @@
+//go:build !windows
+
 package trusted
 
 import (
@@ -10,6 +12,7 @@ import (
 
 	"github.com/nishant-dd-24/gitbox/internal/fdguard"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
+	"github.com/nishant-dd-24/gitbox/internal/gitstate"
 )
 
 // The local steps run as the user's own git, in the native repository,
@@ -97,7 +100,7 @@ func SeedRemotes(ctx context.Context, dir string, t *Transfer) error {
 // then the branch itself by the user's own `git push` to a path, so their
 // pre-push hook runs here, with no credential anywhere.
 func Stage(ctx context.Context, dir string, t *Transfer, branch string) error {
-	if !validRef("refs/heads/" + branch) {
+	if !gitstate.ValidRef("refs/heads/" + branch) {
 		return fmt.Errorf("unusable branch name %q", branch)
 	}
 	if err := SeedRemotes(ctx, dir, t); err != nil {

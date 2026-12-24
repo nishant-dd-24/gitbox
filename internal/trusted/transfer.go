@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package trusted is Gitbox's Trusted Mode (D-071 to D-077): the user's
 // own repository and tools on the host, and a sandbox only for the step
 // that reaches GitHub with a credential.
@@ -12,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
+	"github.com/nishant-dd-24/gitbox/internal/gitstate"
 )
 
 // Transfer is a transfer repository (D-072): a bare repository that
@@ -115,7 +118,7 @@ func Config(format string) string {
 func (t *Transfer) Seed(refs map[string]string) error {
 	names := make([]string, 0, len(refs))
 	for name, id := range refs {
-		if !validRef(name) || !gitop.ValidID(id) {
+		if !gitstate.ValidRef(name) || !gitop.ValidID(id) {
 			return fmt.Errorf("transfer repository: unusable reference %q", name)
 		}
 		names = append(names, name)
@@ -127,21 +130,6 @@ func (t *Transfer) Seed(refs map[string]string) error {
 		b.WriteString(refs[n] + " " + n + "\n")
 	}
 	return writeNew(filepath.Join(t.Dir, "packed-refs"), b.String())
-}
-
-// validRef says whether name is a full reference name Gitbox writes:
-// under refs/, valid for git, and with no part that reads as an option.
-func validRef(name string) bool {
-	rest, ok := strings.CutPrefix(name, "refs/")
-	if !ok || !gitop.ValidRefName(rest) {
-		return false
-	}
-	for _, part := range strings.Split(rest, "/") {
-		if part == "" || part[0] == '-' || part[0] == '.' {
-			return false
-		}
-	}
-	return true
 }
 
 // Remove deletes the transfer repository.

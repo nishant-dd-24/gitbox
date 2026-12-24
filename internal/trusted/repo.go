@@ -1,3 +1,5 @@
+//go:build !windows
+
 package trusted
 
 import (
@@ -10,10 +12,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"syscall"
 
+	"github.com/nishant-dd-24/gitbox/internal/gitstate"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
@@ -175,67 +177,18 @@ func GitHubOf(url string) string {
 	return ""
 }
 
-// gitLockNames are Git's own lock files at the top of the Git directory.
-var gitLockNames = []string{"index.lock", "HEAD.lock", "ORIG_HEAD.lock", "FETCH_HEAD.lock", "config.lock", "packed-refs.lock", "shallow.lock", "MERGE_HEAD.lock"}
-
-// maxRefEntries bounds the walk of refs/ when looking for lock files.
-const maxRefEntries = 100000
-
-// GitLocks lists Git's lock files present in the repository, relative to
-// its Git directory. Gitbox never creates, removes or waits out one: an
-// operation that meets one stops and names it (D-074, TR-REPO-006).
-func GitLocks(gitDir string) ([]string, error) {
-	var out []string
-	for _, n := range gitLockNames {
-		if _, err := os.Lstat(filepath.Join(gitDir, n)); err == nil {
-			out = append(out, n)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-	}
-	seen := 0
-	refs := filepath.Join(gitDir, "refs")
-	err := filepath.WalkDir(refs, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) && p == refs {
-				return filepath.SkipAll
-			}
-			return err
-		}
-		if seen++; seen > maxRefEntries {
-			return fmt.Errorf("%s holds more than %d entries", refs, maxRefEntries)
-		}
-		if !d.IsDir() && strings.HasSuffix(d.Name(), ".lock") {
-			rel, _ := filepath.Rel(gitDir, p)
-			out = append(out, rel)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
 // LockedError says which of Git's lock files stopped an operation.
-type LockedError struct{ Files []string }
+type LockedError = gitstate.LockedError
 
-func (e *LockedError) Error() string {
-	return fmt.Sprintf("another program is using Git in this repository (%s exists); Gitbox stopped without changing anything. When that program has finished, try again; Gitbox never removes Git's lock files", strings.Join(e.Files, ", "))
-}
+// GitLocks lists Git's lock files present in the repository.
+func GitLocks(gitDir string) ([]string, error) { return gitstate.Locks(gitDir) }
 
 // CheckGitLocks returns a *LockedError when any of Git's lock files exist.
-func CheckGitLocks(gitDir string) error {
-	l, err := GitLocks(gitDir)
-	if err != nil {
-		return err
-	}
-	if len(l) > 0 {
-		return &LockedError{Files: l}
-	}
-	return nil
-}
+func CheckGitLocks(gitDir string) error { return gitstate.CheckLocks(gitDir) }
+
+// InProgress lists, in plain words, the Git operations that the
+// repository's Git directory says are unfinished.
+func InProgress(gitDir string) ([]string, error) { return gitstate.InProgress(gitDir) }
 
 // Origin is what the native repository's origin says.
 type Origin struct {
@@ -273,34 +226,4 @@ func OriginOf(ctx context.Context, r *Repo) (Origin, error) {
 		o.Why = "its origin is not a repository on github.com, so it is local only: uploads and fetches are refused"
 	}
 	return o, nil
-}
-
-// operationNames says in plain words what each of Git's in-progress
-// markers means.
-var operationNames = map[string]string{
-	"MERGE_HEAD":       "a merge",
-	"CHERRY_PICK_HEAD": "a cherry-pick",
-	"REVERT_HEAD":      "a revert",
-	"rebase-merge":     "a rebase",
-	"rebase-apply":     "a rebase",
-	"sequencer":        "a series of cherry-picks or reverts",
-}
-
-// InProgress lists, in plain words and without duplicates, the Git
-// operations that the repository's Git directory says are unfinished.
-// It only looks; it never reads or changes Git's files.
-func InProgress(gitDir string) ([]string, error) {
-	var out []string
-	seen := map[string]bool{}
-	for _, n := range gitMarkers {
-		if _, err := os.Lstat(filepath.Join(gitDir, n)); err == nil {
-			if w := operationNames[n]; !seen[w] {
-				seen[w] = true
-				out = append(out, w)
-			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-	}
-	return out, nil
 }
