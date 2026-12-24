@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -859,22 +860,73 @@ type diffLine struct {
 	New  int    `json:"new,omitempty"`
 }
 
+var hunkHead = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+
+// hunkRange reads where a hunk starts and how many lines it has: one when
+// it does not say.
+func hunkRange(start, count string) (int, int) {
+	s, _ := strconv.Atoi(start)
+	if count == "" {
+		return s, 1
+	}
+	n, _ := strconv.Atoi(count)
+	return s, n
+}
+
+// onlyCRLF says whether every line of a patch's files ends as Windows ends
+// lines: then the page need not show it on each of them.
+func onlyCRLF(lines []string) bool {
+	any := false
+	for _, l := range lines {
+		if l == "" || !strings.Contains("+- ", l[:1]) || strings.HasPrefix(l, "+++ ") || strings.HasPrefix(l, "--- ") {
+			continue
+		}
+		if !strings.HasSuffix(l, "\r") {
+			return false
+		}
+		any = true
+	}
+	return any
+}
+
 // maxDiffLines bounds what one answer carries; the rest is counted.
 const maxDiffLines = 5000
 
 func splitPatch(patch string) (out []diffLine, more int) {
-	var oldN, newN int
-	for _, l := range strings.Split(strings.TrimSuffix(patch, "\n"), "\n") {
+	var oldN, newN, oldLeft, newLeft int
+	all := strings.Split(strings.TrimSuffix(patch, "\n"), "\n")
+	crlf := onlyCRLF(all)
+	for _, l := range all {
 		if len(out) >= maxDiffLines {
 			more++
 			continue
 		}
+		// Inside a hunk a line that was "-- x" reads "--- x", and is no
+		// file's name.
+		inside := (oldLeft > 0 || newLeft > 0) && l != "" && strings.Contains("+- ", l[:1])
+		if inside && crlf {
+			l = strings.TrimSuffix(l, "\r")
+		}
 		d := diffLine{Text: textsafe.Line(l, 2000)}
 		switch {
+		case inside:
+			if l[0] != '-' {
+				d.New, newN, newLeft = newN, newN+1, newLeft-1
+			}
+			if l[0] != '+' {
+				d.Old, oldN, oldLeft = oldN, oldN+1, oldLeft-1
+			}
+			d.Kind = map[byte]string{'+': "add", '-': "del", ' ': "ctx"}[l[0]]
 		case strings.HasPrefix(l, "diff --git"), strings.HasPrefix(l, "+++ "), strings.HasPrefix(l, "--- "):
 			d.Kind = "file"
 		case strings.HasPrefix(l, "@@"):
 			d.Kind = "hunk"
+			oldLeft, newLeft = 0, 0
+			if m := hunkHead.FindStringSubmatch(l); m != nil {
+				oldN, oldLeft = hunkRange(m[1], m[2])
+				newN, newLeft = hunkRange(m[3], m[4])
+				break
+			}
 			fmt.Sscanf(l, "@@ -%d", &oldN)
 			if i := strings.Index(l, " +"); i >= 0 {
 				fmt.Sscanf(l[i:], " +%d", &newN)

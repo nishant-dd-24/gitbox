@@ -391,6 +391,31 @@ func TestAPIUploadGetDiscard(t *testing.T) {
 	}
 }
 
+// A line that was "-- x", as in SQL, is no file's name; and that every
+// line ends as Windows ends lines is not said on each of them.
+func TestSplitPatch(t *testing.T) {
+	kinds := func(patch string) string {
+		ls, _ := splitPatch(patch)
+		out := ""
+		for _, l := range ls {
+			out += l.Kind[:1]
+		}
+		return out
+	}
+	head := "diff --git a/x.sql b/x.sql\n--- a/x.sql\n+++ b/x.sql\n"
+	if got := kinds(head + "@@ -1,2 +1,2 @@\n-- old\n+++ new\n x\n@@ -9 +9 @@\n--- last\n+-- lost\n"); got != "fffhdachda" {
+		t.Errorf("comment lines: %q", got)
+	}
+	ls, _ := splitPatch(head + "@@ -4,2 +7,2 @@\n a\r\n-b\r\n+c\r\n")
+	if l := ls[len(ls)-1]; l.Text != "+c" || l.New != 8 || ls[4].Old != 4 || ls[4].New != 7 {
+		t.Errorf("all CRLF: %+v", ls)
+	}
+	ls, _ = splitPatch(head + "@@ -1 +1 @@\n-b\r\n+b\n")
+	if l := ls[len(ls)-2]; l.Text != `-b\x0d` {
+		t.Errorf("only the line ending changed: %+v", ls)
+	}
+}
+
 func TestAPIOneOperationAtATime(t *testing.T) {
 	r := newAPIRig(t, nil)
 	r.ws.block = make(chan struct{})
