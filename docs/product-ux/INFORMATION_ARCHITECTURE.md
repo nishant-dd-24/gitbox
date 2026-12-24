@@ -59,7 +59,7 @@ It is the first thing on Work and stays in view while the list scrolls under it.
 
 ```
 +----------------------------------------------------------------------------------------+
-|  CampusEvents       Work   History   Details        asha-k      Finish and sign out    |
+|  CampusEvents   Work   History   Details        Help   asha-k   Finish and sign out    |
 +----------------------------------------------------------------------------------------+
 |                                                                                        |
 |  You changed 8 files since your last checkpoint                                        |
@@ -72,20 +72,21 @@ It is the first thing on Work and stays in view while the list scrolls under it.
 |                                                                                        |
 |  Saved          8 changed files are in no checkpoint yet                               |
 |  Backed up      Today at 13:23, with everything                                        |
-|  Shared         2 checkpoints to share                               Share             |
-|  From the team  Nothing new at 13:20                                 Check for updates |
+|  Shared         2 checkpoints to share           Share                                 |
+|  From the team  Nothing new at 13:20             Check for updates                     |
 |                                                                                        |
 +----------------------------------------------------------------------------------------+
 |  What changed                                                       Undo changes       |
 |                                                                                        |
 |  Register page    new         Register.aspx, .aspx.cs, .aspx.designer.cs         Show  |
-|  Events page      4 places    Events.aspx, Events.aspx.cs                        Show  |
+|  Events page      2 places    Events.aspx, Events.aspx.cs                        Show  |
+|  Master page      1 place     Site.Master                                        Show  |
 |  Styles           2 places    Site.css                                           Show  |
-|  Project file     changed     CampusEvents.csproj                                Show  |
+|  Project file     1 place     CampusEvents.csproj                                Show  |
 +----------------------------------------------------------------------------------------+
 ```
 
-`[[ … ]]` is the main button; there is never more than one. `[ … ]` is another button. Words at the right edge are quiet buttons.
+`[[ … ]]` is the main button; there is never more than one. `[ … ]` is another button. "Share", "Show" and the like are quiet buttons, beside the thing they act on. Mock-ups with the real fonts are in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
 
 ### The next step in every state
 
@@ -128,7 +129,7 @@ A quiet fact is plain text. A fact that needs a look has an icon and a stronger 
 
 ```
 +----------------------------------------------------------------------------------------+
-|  Gitbox                                                                                |
+|  Gitbox                                                                       Help     |
 +----------------------------------------------------------------------------------------+
 |  Get your project in three steps                                                       |
 |                                                                                        |
@@ -145,7 +146,7 @@ A quiet fact is plain text. A fact that needs a look has an icon and a stronger 
 
 ```
 +----------------------------------------------------------------------------------------+
-|  Gitbox                                                        asha-k      Sign out    |
+|  Gitbox                                                 Help   asha-k      Sign out    |
 +----------------------------------------------------------------------------------------+
 |  Projects on this PC                                                                   |
 |                                                                                        |
@@ -196,7 +197,7 @@ Afterwards: "Connected as asha-k", and what was waiting goes on by itself. When 
 |  Saved          Everything is in a checkpoint                                          |
 |  Backed up      Everything is on GitHub                                                |
 |  Shared         Everything                                                             |
-|  From the team  Nothing new at 10:02                               Check for updates   |
+|  From the team  Nothing new at 10:02             Check for updates                     |
 ```
 
 ### Work, after a checkpoint
