@@ -25,8 +25,8 @@ jobs:
         run: go mod verify
       - name: make check (gofmt, vet, unit tests, build)
         env:
-          # The installer and release tests must run here, not skip.
-          GITBOX_TEST_REQUIRE: curl,shellcheck,ssh-keygen,git
+          # The installer, release and browser tests must run here, not skip.
+          GITBOX_TEST_REQUIRE: curl,shellcheck,ssh-keygen,git,browser
         run: make check
 
   # Gitbox for Windows (PLAN phase 19). The packages that only Linux has
