@@ -98,6 +98,21 @@ func (a *App) Around(ctx context.Context, st *gitop.Status) (last *gitop.Commit,
 	return last, news, nil
 }
 
+// NotUploaded lists the checkpoints of the current branch that GitHub does
+// not have, as last fetched, in whatever order two histories were combined.
+// It is empty for a branch that GitHub has no copy of.
+func (a *App) NotUploaded(ctx context.Context) ([]gitop.Commit, error) {
+	st, err := a.Status(ctx)
+	if err != nil || st.Ahead == 0 || st.Upstream == "" || st.Branch == "" {
+		return nil, err
+	}
+	l, err := a.between(ctx, "refs/heads/"+st.Branch, "refs/remotes/"+st.Upstream)
+	if err != nil {
+		return nil, err
+	}
+	return l.Commits, nil
+}
+
 // Me is the name on the user's checkpoints, "" while Gitbox knows none.
 func (a *App) Me() string {
 	if id := a.identity(); id != nil {

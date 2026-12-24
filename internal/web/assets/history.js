@@ -116,19 +116,13 @@ const seconds = (t) => new Date(t).getTime() / 1000;
 // checkpoint was saved is said by the checkpoint itself.
 function eventsOf(h, done, branches, recovery) {
   const now = branches.find((b) => b.current && !b.remote);
-  // The first ones wait for an upload, as far as they follow each other;
-  // behind two that were combined the order says nothing.
-  let ahead = now && h[0] && now.head && h[0].id.startsWith(now.head) ? now.ahead : 0;
   const left = [...done];
   const events = h.map((c, i) => {
     const e = { time: c.when, who: c.mine ? "You" : c.author, what: c.subject, checkpoint: true, id: c.short };
-    if (ahead > 0) {
-      e.note = "Not uploaded yet";
-      if (i === 0 && c.parents === 1) e.undo = c.id;
-      ahead = c.parents === 1 ? ahead - 1 : 0;
-    }
-    // Without a copy on GitHub all of it is here only.
-    if (i === 0 && now && now.head && c.id.startsWith(now.head) && c.parents === 1 && !branches.some((b) => b.remote)) e.undo = c.id;
+    if (c.waits) e.note = "Not uploaded yet";
+    // Only the newest, and only while nobody else can have it: without a
+    // copy on GitHub all of it is here alone.
+    if (i === 0 && now && now.head && c.id.startsWith(now.head) && c.parents === 1 && (c.waits || !branches.some((b) => b.remote))) e.undo = c.id;
     const n = left.findIndex((x) => x.op === "save" && seconds(x.time) - c.when >= 0 && seconds(x.time) - c.when < 60);
     if (n >= 0) e.entry = left.splice(n, 1)[0];
     return e;

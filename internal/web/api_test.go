@@ -123,6 +123,14 @@ func (f *fakeWS) UndoCheckpoint(ctx context.Context, id string) (string, error) 
 	return m, nil
 }
 
+func (f *fakeWS) NotUploaded(ctx context.Context) ([]gitop.Commit, error) {
+	var out []gitop.Commit
+	if f.hist != nil {
+		out = f.hist.Commits[:min(f.st.Ahead, len(f.hist.Commits))]
+	}
+	return out, nil
+}
+
 func (f *fakeWS) Me() string { return "Asha Kulkarni" }
 
 func (f *fakeWS) editor() *app.EditorLink {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -761,6 +762,17 @@ func TestAround(t *testing.T) {
 	}
 	if _, news, err = a.Around(ctx, st); err != nil || len(news) != 1 || news[0].Subject != "Their page" {
 		t.Fatalf("%v %v", news, err)
+	}
+	// Combined, mine and the combination wait, wherever they stand in the
+	// list; theirs does not.
+	if w, err := a.NotUploaded(ctx); err != nil || len(w) != 0 {
+		t.Fatalf("nothing waits yet: %v %v", w, err)
+	}
+	commitFile(t, l.dir, "mine.aspx", "y\n", "My page")
+	git(t, l.dir, "merge", "-q", "--no-edit", "origin/main")
+	w, err := a.NotUploaded(ctx)
+	if err != nil || len(w) != 2 || !slices.ContainsFunc(w, func(c gitop.Commit) bool { return c.Subject == "My page" }) {
+		t.Fatalf("what waits: %v %v", w, err)
 	}
 	if last, news, err := a.Around(ctx, &gitop.Status{}); last != nil || news != nil || err != nil {
 		t.Fatalf("before the first checkpoint: %v %v %v", last, news, err)

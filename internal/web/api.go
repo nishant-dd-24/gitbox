@@ -50,6 +50,7 @@ type Workspace interface {
 	FinishCombine(ctx context.Context) (*gitop.Saved, error)
 	AbortCombine(ctx context.Context) (*gitop.Saved, error)
 	Around(ctx context.Context, st *gitop.Status) (last *gitop.Commit, news []gitop.Commit, err error)
+	NotUploaded(ctx context.Context) ([]gitop.Commit, error)
 	Me() string
 	UndoCheckpoint(ctx context.Context, id string) (message string, err error)
 }
@@ -1113,6 +1114,7 @@ type commitJSON struct {
 	When    int64  `json:"when"`
 	Mine    bool   `json:"mine"`    // of the one who works here
 	Parents int    `json:"parents"` // more than one: two versions combined
+	Waits   bool   `json:"waits"`   // GitHub does not have it
 }
 
 func commitOut(c gitop.Commit) commitJSON {
@@ -1140,10 +1142,18 @@ func (a *API) history(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
+	waits := map[string]bool{}
+	// Without this the list says less, and nothing wrong.
+	if ahead, err := a.o.App.NotUploaded(r.Context()); err == nil {
+		for _, c := range ahead {
+			waits[c.ID] = true
+		}
+	}
 	cs := []commitJSON{}
 	me := a.o.App.Me()
 	for _, c := range l.Commits {
 		o := commitOut(c)
+		o.Waits = waits[c.ID]
 		o.Mine = me != "" && c.Author == me
 		if a.plain() {
 			o.Short, o.Subject = "", plainSubject(o.Subject)
@@ -1222,7 +1232,7 @@ func (a *API) activity(w http.ResponseWriter, r *http.Request) {
 		}
 		sum, branch, undo := e.Summary, e.Branch, e.Undo
 		if a.plain() {
-			sum, branch, undo = app.Student(sum), "", plainUndo[e.Op]
+			sum, branch, undo = app.Student(onGitHub.ReplaceAllString(sum, "GitHub's work")), "", plainUndo[e.Op]
 		}
 		out = append(out, entryJSON{e.Time, e.Op, textsafe.Line(sum, 400), textsafe.Line(branch, 200), files, e.MoreFiles,
 			e.Where, e.Where == activity.GitHub, e.Reversible, textsafe.Line(undo, 400), e.Stopped})
@@ -2009,6 +2019,8 @@ func plainState(s string) string {
 }
 
 // plainSubject is a checkpoint's message, but for the ones that Git writes.
+var onGitHub = regexp.MustCompile(`\borigin/\S+`) // GitHub's copy of a branch
+
 func plainSubject(s string) string {
 	if strings.HasPrefix(s, "Merge remote-tracking branch ") || strings.HasPrefix(s, "Merge branch ") {
 		return "Combined two versions"

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nishant-dd-24/gitbox/internal/activity"
 	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/uiview"
@@ -147,7 +148,17 @@ func TestStudentsKeepTheirNames(t *testing.T) {
 // The page at the beginner level of Managed Mode, against the other levels
 // and modes, which keep their words.
 func TestAPIPlainWords(t *testing.T) {
-	managed := func(o *Options) { o.Trusted = &uiview.Trusted{Managed: true} }
+	managed := func(o *Options) {
+		o.Trusted = &uiview.Trusted{Managed: true}
+		o.Activity = func(int) ([]activity.Entry, int, error) {
+			var es []activity.Entry
+			for _, said := range []string{"Combining origin/main stopped at conflicts in 1 file.", "Combined origin/main into this branch.", "Finished after settling conflicts.",
+				"Settled 1 file by keeping both.", "Discarded changes since the last checkpoint.", "Went back to before the operation that stopped at conflicts.", "Uploaded main to GitHub."} {
+				es = append(es, activity.Entry{Op: "x", Summary: said})
+			}
+			return es, 0, nil
+		}
+	}
 	all := func(r *apiRig) string {
 		var out []string
 		for _, c := range []struct {

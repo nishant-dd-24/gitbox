@@ -189,6 +189,8 @@ var plainWords = []string{
 	"is in a backup, under the name ",
 	" stopped at conflicts in ",
 	" stopped, as both sides had changed the same lines, in ",
+	" into this branch.",
+	" with your work.",
 	"Discarded the changes to every tracked file since the last checkpoint.",
 	"Undid all changes since the last checkpoint.",
 	"Discarded changes since the last checkpoint.",

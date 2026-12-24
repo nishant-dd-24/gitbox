@@ -198,6 +198,18 @@ P0, size M. Needs nothing. Solves UX-17, UX-23, UX-41, UX-42.
 
 The heart of the product: one place that says what is, what comes next and where the work is. From here on every view is made in both themes at once.
 
+**Built on 24 December 2026.** Every view was looked at in Chrome on Linux, in both themes, from 320 to 1440 pixels, at 200 % and in an emulated contrast theme, and the real program was used on Linux and in Edge on the Windows test PC. Different from what is written below, or still open:
+
+- The buttons keep their old words (Save checkpoint, Upload, Get latest, Sign in to GitHub, End session) until the word test, and nobody who has not seen the page has tried it yet.
+- W-07: "Undo" beside a result, and in History, exists for the newest checkpoint only. Getting the latest, combining and undone changes follow with T-04.
+- W-08: taking the project off the PC is offered in Details and in the question on leaving, not after an end without a question.
+- W-05: files open one page at a time; there is no view with the changes of all files.
+- W-10: no "Cancel" after 10 seconds. An upload or a download of changes ends as a whole; "Cancel" comes with the first download on the page (S-07).
+- W-06 has a consequence: the page does not ask for the sign-in by itself any more when it opens. The first button on Work does.
+- W-02: the terminal interface does not use the new sentences yet.
+- W-13: the owner and an experienced developer have still to go through every view. No phone's camera has read the QR picture from a screen; a program has.
+- Not tried: a screen reader, a real Windows contrast theme, and the check in CI.
+
 | Task | Outcome | Priority | Size | Needs | Solves |
 |---|---|---|---|---|---|
 | W-01 | The page's script is in parts that can be changed separately | P0 | M | F-02 | – |

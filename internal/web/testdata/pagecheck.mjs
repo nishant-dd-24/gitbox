@@ -1286,7 +1286,7 @@ const scenarios = {
     expect(has("The history could not be read.") && buttonNamed("Try again"), "a history that fails");
     audit("history, failing");
     const now = Date.now() / 1000;
-    const commits = [["1111", true, "Registration page", 60, 1], ["2222", false, "Contact page", 120, 1], ["3333", false, "Combined two versions", 90000, 2]].map(([id, mine, subject, ago, parents]) => ({ id: id + "aaaa", short: "", mine, author: mine ? "Asha" : "Rohan", subject, when: now - ago, parents }));
+    const commits = [["1111", true, "Registration page", 60, 1], ["2222", false, "Contact page", 120, 1], ["3333", false, "Combined two versions", 90000, 2]].map(([id, mine, subject, ago, parents]) => ({ id: id + "aaaa", short: "", mine, author: mine ? "Asha" : "Rohan", subject, when: now - ago, parents, waits: id === "1111" }));
     answer = (p) => (p.startsWith("/api/history") ? says({ commits, more: false }) : p.startsWith("/api/branches") ? says({ branches: [{ name: "main", current: true, remote: false, ahead: 1, behind: 0, head: "1111aaaa" }], default: "main" })
       : p === "/api/undo" ? says({ text: "Registration page", said: "Took back \u201cRegistration page\u201d", lines: [] })
       : p.startsWith("/api/activity") ? says({ entries: [{ time: new Date((now - 59) * 1000), op: "save", summary: "Saved a checkpoint.", files: [], reversible: "yes" }, { time: new Date((now - 100) * 1000), op: "get", summary: "Got the latest.", files: [], reversible: "yes" }], unreadable: 0 }) : null);
