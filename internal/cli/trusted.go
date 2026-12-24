@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -332,6 +333,15 @@ func (s *trustedSession) params() *session.Params {
 		return nil
 	}
 	return &s.steps.Params
+}
+
+// sayTo has the session report to w from now on, its network step's
+// sign-in included, which would otherwise write over an interface.
+func (s *trustedSession) sayTo(w io.Writer) {
+	s.env.Stderr = w
+	if p := s.params(); p != nil {
+		p.Stderr = w
+	}
 }
 
 // openStep gives the network step for one operation (trusted.Network.Open).

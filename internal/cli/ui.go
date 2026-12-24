@@ -87,7 +87,7 @@ func runInterface(ctx context.Context, opts *Options, cfg *config.Config, env En
 		name = "default"
 	}
 	if ts != nil {
-		ts.env = senv
+		ts.sayTo(notes)
 		name = ts.app().Repo
 	}
 	o := tuiOptions(cfg, path, name, notes, in, out)

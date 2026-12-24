@@ -310,3 +310,61 @@ func TestUIEditKey(t *testing.T) {
 		t.Fatalf("gitbox ui did not quit:\n%q", h.out.String())
 	}
 }
+
+// In Trusted Mode, what the network step says of the sign-in goes into the
+// terminal interface and not over it, and is said again at the end. Found
+// on github.com.
+func TestTrustedUISignIn(t *testing.T) {
+	e := setup(t)
+	base := t.TempDir()
+	os.Chmod(base, 0o700)
+	cfg, dir := filepath.Join(base, "c.json"), filepath.Join(base, "app")
+	// No client ID, so the step says that there is no sign-in; and a proxy
+	// that is not there, so it reaches nobody.
+	if err := os.WriteFile(cfg, []byte(`{"workspace_root":"`+base+`/workspaces","profile":"standard","network":{"upstream_proxy":"http://127.0.0.1:1"},"ui":{"experience":"beginner","interface":"tui"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main", dir}, {"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"},
+		{"-C", dir, "remote", "add", "origin", "https://github.com/octo/hello"},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	h := newHostTerminal(t)
+	pty.SetSize(h.slave.Fd(), pty.Size{Rows: 30, Cols: 120})
+	var said syncBuffer
+	c := exec.Command(e.self, "ui", "--config", cfg, "--mode", "trusted", dir)
+	c.Env = append(os.Environ(), "TERM=xterm-256color")
+	c.Stdin, c.Stdout, c.Stderr = h.slave, h.slave, &said
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	t.Cleanup(func() {
+		if c.ProcessState == nil {
+			c.Process.Kill()
+			<-done
+		}
+	})
+	h.master.Write([]byte("y\r"))
+	h.waitFor(t, "TRUSTED MODE")
+	const says = "sign-in is not configured"
+	h.master.Write([]byte("g"))
+	h.waitFor(t, says)
+	if strings.Contains(said.String(), says) {
+		t.Errorf("written over the interface: %s", said.String())
+	}
+	h.master.Write([]byte("\x03"))
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the interface did not quit")
+	}
+	if !strings.Contains(said.String(), says) {
+		t.Errorf("not said again at the end: %s", said.String())
+	}
+}
