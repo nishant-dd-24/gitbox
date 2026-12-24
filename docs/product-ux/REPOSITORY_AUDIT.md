@@ -95,7 +95,7 @@ State: ● complete · ◐ partly · ○ missing. "Page" is Managed Mode on Wind
 | End, and take the project off a shared PC | ● | ● | Removal only when GitHub has everything |
 | Install | ◐ | – | Script built, checks a signed list of checksums; no release and no published key yet. For a PC that people share it needs an administrator. `-ForMe` installs without one, for one Windows account |
 
-**Planned, not built:** Windows code signature, MSI, a check for new Gitbox versions, the QR picture, a hosted test of private repositories. **Refused on purpose:** force upload on the page, Git hooks, submodules, LFS, starting programs from the page (D-070), opening a project unasked (`WINDOWS.md` S5).
+**Planned, not built:** Windows code signature, MSI, a check for new Gitbox versions, the QR picture. **Refused on purpose:** force upload on the page, Git hooks, submodules, LFS, starting programs from the page (D-070), opening a project unasked (`WINDOWS.md` S5).
 
 Nothing in the other documents shows a control for something in the ○ or ◐ rows without saying what must be built first.
 

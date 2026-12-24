@@ -59,7 +59,7 @@ At the left stands the task: what is, what to do, what changed. At the right sta
 
 ```
 +----------------------------------------------------------------------------------------+
-|  CampusEvents   Work   History   Details        Help   asha-k   [ Finish and sign out ] |
+|  CampusEvents   Work   History   Details        Help   asha-k   [ Finish and sign out ]|
 +----------------------------------------------------------------------------------------+
 |                                                                                        |
 |  You changed 8 files since your last checkpoint         Where your work is             |
@@ -224,7 +224,7 @@ The result stands above the headline until the next change. Nothing slides in an
 Share looks at GitHub first, so there is no refusal. It leads through three steps, each a next step of its own.
 
 ```mermaid
-flowchart LR
+flowchart TB
   A["Share 3 checkpoints"] --> L{"Gitbox looks:<br/>anything new?"}
   L -->|"no"| S["Shared.<br/>Rohan and Meera can get it"]
   L -->|"yes"| B["Rohan shared 2 checkpoints<br/>while you worked.<br/><b>Bring them in</b>"]
@@ -328,18 +328,17 @@ A student may dock Gitbox beside Visual Studio. Below 960 pixels everything stan
 
 ### The first time
 
-```mermaid
-flowchart LR
-  A["Start menu"] --> B["Home ◇<br/>Connect GitHub"]
-  B --> C["Phone:<br/>scan, type, authorize"]
-  C --> D["Choose the project ◇"]
-  D --> E["Download,<br/>with progress ◇"]
-  E --> F["Open in Visual Studio ◇"]
-  F --> G["Work, Ctrl+S"]
-  G --> H["Save checkpoint"]
-  H --> I["Share"]
-  I --> J["Finish and sign out"]
-```
+| | Where | Asha | Gitbox |
+|--:|---|---|---|
+| 1 | Start menu | opens Gitbox | shows Home ◇ |
+| 2 | Home | presses "Connect GitHub" | shows the picture and the code |
+| 3 | Her phone | scans, types the code, presses Authorize | goes on by itself |
+| 4 | Home | chooses CampusEvents ◇ | downloads it, with progress ◇ |
+| 5 | Work | presses "Open in Visual Studio" ◇ | opens the right solution |
+| 6 | Visual Studio | works, and saves with Ctrl+S | notices it, and backs up |
+| 7 | Work | writes one sentence, presses "Save checkpoint" | keeps the project as it is now |
+| 8 | Work | presses "Share" | puts it into the team's project |
+| 9 | Work | presses "Finish and sign out" | makes a last backup, signs her out |
 
 Decisions a student makes: which project, what to call the checkpoint, when to share. Text typed on the PC: one sentence, the message.
 

@@ -43,50 +43,21 @@ The title is the expected outcome. *Do* describes the work, *Files* names where 
 
 ```mermaid
 flowchart LR
-  subgraph one[Phase 1]
-    F13["F-13<br/>spec and colours"] --> F56["F-05, F-06<br/>sizes, edges"]
-    F09["F-09<br/>browser check"]
-    F02["F-02<br/>typing stays"] --> F08["F-08<br/>ways out"]
-    F04["F-04<br/>true changes"]
-    FX["F-01, F-03, F-07,<br/>F-10, F-11, F-12"]
-  end
-  subgraph two[Phase 2]
-    W01["W-01<br/>script in parts"] --> W03["W-03<br/>Work"]
-    W02["W-02<br/>what comes next"] --> W03
-    W03 --> W04["W-04<br/>one press"]
-    W03 --> W05["W-05<br/>pages"]
-    W03 --> W79["W-07, W-09, W-11"]
-    W01 --> W68["W-06 connect<br/>W-08 finish"]
-    W79 --> W12["W-12<br/>dark theme"] --> W13["W-13<br/>the last tenth"]
-  end
-  subgraph three[Phase 3]
-    S01["S-01<br/>Home"] --> S0["S-04, S-06, S-07,<br/>S-10, S-12"]
-    S05["S-05<br/>Visual Studio"]
-    S01 -.-> S02["S-02, S-03<br/>choose from a list"]
-  end
-  subgraph four[Phase 4]
-    T01["T-01<br/>news from the team"]
-    T03["T-03<br/>get in one press"]
-    T02["T-02<br/>share"]
-    T04["T-04<br/>bring back"]
-    T05["T-05<br/>clash"]
-  end
-  F02 --> W01
-  F04 --> W02
-  F13 --> W03
-  F08 --> W04
-  W01 --> S01
-  W02 --> S01
-  W03 --> S05
-  W02 --> T01
-  W04 --> T02
-  W04 --> T03
-  F04 --> T04
-  W79 --> T04
-  W05 --> T05
+  F02["F-02<br/>typing stays"] --> W01["W-01<br/>script in parts"]
+  F04["F-04<br/>true changes"] --> W02["W-02<br/>what comes next"]
+  F13["F-13<br/>spec and colours"] --> W03["<b>W-03</b><br/><b>Work</b>"]
+  W01 --> W03
+  W02 --> W03
+  W03 --> W09["W-09 header<br/>W-11 hints"] --> W12["W-12<br/>dark theme"] --> W13["W-13<br/>the last tenth"]
+  W03 --> W04["W-04<br/>one press"] --> T02["T-02 share<br/>T-03 get"]
+  W03 --> W05["W-05<br/>pages"] --> T05["T-05<br/>clash"]
+  W03 --> W07["W-07<br/>results"] --> T04["T-04<br/>bring back"]
+  W03 --> S05["S-05<br/>Visual Studio"]
+  W01 --> W06["W-06 connect<br/>W-08 finish"]
+  W01 --> S01["<b>S-01</b><br/><b>Home</b>"] --> S04["S-04, S-06, S-07,<br/>S-10, S-12"]
 ```
 
-*The main dependencies. Each task names all of its own.*
+*The backbone. Work and Home are the two large steps; everything at the right waits for one of them. The other tasks of phase 1 are free. Each task names all that it needs.*
 
 **One after another.** The longest chain of P0 tasks is F-02 → W-01 → W-03 → W-09 → W-12 → W-13. It decides how soon the pilot can begin, so F-02, W-01 and W-03 should never wait for anything else.
 
