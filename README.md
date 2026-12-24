@@ -82,9 +82,9 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
 | Fresh terminal, signals, terminal close ends session | Verified |
 | Cleanup leaves no processes or temporary state | Verified |
 | Git through the credential broker | Verified against a test GitHub server; anonymous clone, fetch and pull verified against real GitHub |
-| GitHub device sign-in | Verified against a test server. **Unverified** against real GitHub: no OAuth/GitHub App client ID is registered yet |
+| GitHub device sign-in | Verified against a test server, and against real GitHub with a GitHub App through Managed Mode on Windows. **Unverified** against real GitHub on Linux, and with an OAuth App |
 | Memory, process and CPU limits (cgroup v2) | Memory and process limits verified in CI by exceeding them, on Bubblewrap under a delegated cgroup and on rootless Podman; the CPU limit is checked as set, not measured. The strict profile refuses to start without them |
-| Remote token revocation | At the end of each signed-in session Gitbox asks GitHub to revoke the credential (`POST /credentials/revoke`, which needs no client secret; GitHub emails you each time) and calls it confirmed only when GitHub then refuses it. Verified against a test GitHub server; **Unverified** against real GitHub. If GitHub does not confirm, Gitbox says so and when the credential stops working |
+| Remote token revocation | At the end of each signed-in session Gitbox asks GitHub to revoke the credential (`POST /credentials/revoke`, which needs no client secret; GitHub emails you each time) and calls it confirmed only when GitHub then refuses it. Verified against a test GitHub server, and against real GitHub through Managed Mode on Windows; **Unverified** against real GitHub on Linux. If GitHub does not confirm, Gitbox says so and when the credential stops working |
 | Podman backend (rootless) | Verified in CI: the whole session conformance suite passes, including a killed supervisor (its container is removed at the next start) |
 | Docker backend (rootless) | The whole session conformance suite passes on rootless Docker in a virtual machine (Ubuntu 24.04); it is not run in CI |
 | System call filter (seccomp, amd64 and arm64) | Verified on amd64 for both backends: every refused call is tried each session and the filter's hash is checked. arm64 tables are checked at build time only |
@@ -93,7 +93,7 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
 | `gitbox recover upload` | Verified against a test GitHub server: after review, creates a new `gitbox/recovery/...` branch holding exactly the planned commit, without sensitive files, and never moves an existing branch. **Unverified** against real GitHub |
 | `--panic` | Verified: stops every running session at once, keeps workspaces and recovery data |
 | Trusted Mode | Verified as an unprivileged user on Bubblewrap, and in CI on Bubblewrap and rootless Podman: a hostile repository's hooks, helpers and transports never run where the credential is, the credential is in no process's arguments or environment, outside changes refuse a reviewed plan, crashes and signals leave the repository as it was. One sign-in per session on Bubblewrap; one per operation on Podman. **Unverified**: real GitHub, Docker, real desktop editors |
-| Managed Mode on Windows 11 | Verified in a virtual machine (24H2) with real Git, Visual Studio 2022 and 2026 and LocalDB, against a stand-in for GitHub: download, checkpoints, upload, backups with unsaved typing, signing out by itself, removal, installation. **Unverified**: real GitHub, sleep on PCs with Modern Standby |
+| Managed Mode on Windows 11 | Verified in a virtual machine (24H2) with real Git, Visual Studio 2022 and 2026 and LocalDB, against a stand-in for GitHub: download, checkpoints, upload, backups with unsaved typing, signing out by itself, removal, installation. Against real GitHub, with a public repository: sign-in and its end, download, upload, combining with a teammate's work, a merged pull request, a backup brought back under another account. **Unverified**: a private repository on real GitHub, sleep on PCs with Modern Standby |
 | `--list`, `--destroy` | Unit-tested: `--destroy` asks for the repository name, refuses a workspace in use and keeps its recovery snapshots |
 
 ## Requirements
@@ -314,10 +314,10 @@ owner.
 | 13 | Guided Git operations (`gitbox git`) | Done (unverified against real GitHub) |
 | 14 | Experience levels | Done |
 | 15 | Terminal UI (Bubbletea) | Done |
-| 16 | Local web UI | Done (unchecked in a real browser) |
+| 16 | Local web UI | Done (looked at in Chromium with Managed Mode; not yet in other browsers) |
 | 17 | Terminal editors inside the sandbox | Done; graphical editors not planned |
 | 18 | Trusted Mode: a native repository with your own tools, Gitbox for Git, recovery and sign-in | Done (unverified against real GitHub and on Docker) |
-| 19 | Windows: Managed Mode for Visual Studio on shared PCs | Built; real GitHub and the last checks at the desktop are open |
+| 19 | Windows: Managed Mode for Visual Studio on shared PCs | Done; first signed release pending |
 
 ## Contributing
 

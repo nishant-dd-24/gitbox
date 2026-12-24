@@ -213,5 +213,10 @@ user can do.
 - That nothing is lost while nobody is signed in, or without a network:
   then there are only the copies on this PC.
 
-**Not verified yet:** all of it against github.com itself (PLAN 19.20), and
-sleep on PCs with Modern Standby.
+**Verified against github.com itself** (24 Dec, PLAN 19.20), with a public
+repository: the sign-in, that GitHub refuses the credential after each end of
+a session, the author's noreply address, and what the backup branch holds and
+when it goes.
+
+**Not verified yet:** a private repository there, and sleep on PCs with Modern
+Standby.
