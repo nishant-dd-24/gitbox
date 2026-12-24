@@ -463,7 +463,8 @@ function parseCompound(s) {
       const k = m[1], v = m[2];
       c.tests.push((e) => e.hasAttribute(k) && (v === undefined || e.getAttribute(k) === v));
       c.spec = add(c.spec, [0, 1, 0]);
-    } else if ((m = /^::/.exec(s))) throw new Error("pseudo-element in the stylesheet, not handled: " + s);
+    } else if ((m = /^::placeholder/.exec(s))) c.tests.push(() => false); // browsercheck.mjs measures it
+    else if ((m = /^::/.exec(s))) throw new Error("pseudo-element in the stylesheet, not handled: " + s);
     else if ((m = /^:([\w-]+)/.exec(s))) {
       const name = m[1];
       let arg = null, len = m[0].length;
@@ -569,8 +570,8 @@ function sig(e) {
 }
 // keyboard checks that everything the page answers a click on can be
 // reached and used from the keyboard (a native control, no positive
-// tabindex), and that each such control, focused, wears the focus ring
-// and is not covered by a rule that sets its own shadow or outline.
+// tabindex), and that each such control, focused, has the focus line,
+// which no other rule may take away or draw as a shadow.
 const focusable = (e) => (e.tagName === "A" && e.hasAttribute("href")) || ["BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY"].includes(e.tagName);
 const ringSeen = new Set();
 function keyboard(step, sink = failures) {
@@ -585,9 +586,8 @@ function keyboard(step, sink = failures) {
     ringSeen.add(key);
     for (const narrow of [false, true]) {
       const x = { narrow, hovered: new Set(), focused: e };
-      const shadow = value(e, "box-shadow", x), outline = value(e, "outline", x);
-      if (!shadow || !shadow.includes("var(--focus-ring)")) sink.push(step + ": " + e.tagName.toLowerCase() + " \"" + e.textContent.trim().slice(0, 30) + "\" shows no focus ring when focused (box-shadow: " + shadow + ")" + (narrow ? ", narrow" : ""));
-      if (outline && outline !== "none") sink.push(step + ": " + e.tagName.toLowerCase() + " \"" + e.textContent.trim().slice(0, 30) + "\" draws an outline over the focus ring: " + outline);
+      const outline = value(e, "outline", x);
+      if (!outline || !/^var\(--focus-width\) solid var\(--accent-primary\)$/.test(outline)) sink.push(step + ": " + e.tagName.toLowerCase() + " \"" + e.textContent.trim().slice(0, 30) + "\" shows no focus line when focused (outline: " + outline + ")" + (narrow ? ", narrow" : ""));
     }
   }
 }
@@ -1100,7 +1100,7 @@ if (FakeEventSource.last) FakeEventSource.last.close();
   got.length = 0;
   keyboard("self-test", got);
   styles = keptRules;
-  if (!/"plain" shows no focus ring/.test(got.join("\n"))) failures.push("keyboard self-test: a button with no ring was not refused: " + got.join("\n"));
+  if (!/"plain" shows no focus line/.test(got.join("\n"))) failures.push("keyboard self-test: a button with no line was not refused: " + got.join("\n"));
   probe.remove(); line.remove();
 }
 seen.push("contrast: " + contrastChecked + " kinds of text checked");

@@ -25,11 +25,8 @@ import (
 // check sees and that are not repaired yet, each with the task that will.
 // One that is gone must be taken off, so that it cannot come back unseen.
 var openIssues = map[string]string{
-	"UX-01": "F-01",
 	"UX-02": "F-02",
 	"UX-03": "F-03",
-	"UX-21": "F-05",
-	"UX-24": "F-06",
 }
 
 // findBrowser is an installed Chrome, Edge or Chromium. GITBOX_BROWSER

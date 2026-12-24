@@ -82,6 +82,7 @@ var (
 	rawColour = regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(`)
 	rawPixels = regexp.MustCompile(`\b\d+(\.\d+)?px\b`)
 	fontName  = regexp.MustCompile(`(?i)font-family\s*:\s*[^v\s]|IBM Plex|\bsans-serif\b|\bmonospace\b|\bserif\b`)
+	noOutline = regexp.MustCompile(`outline(-style|-width)?\s*:\s*(none|0)\b`)
 	external  = regexp.MustCompile(`(?i)\bhttps?://|//[a-z0-9.-]+\.[a-z]{2,}/|@import`)
 )
 
@@ -102,6 +103,9 @@ func TestNoRawStyleOutsideTokens(t *testing.T) {
 		}
 		if p == "tokens.css" || p == "fonts.css" {
 			return nil
+		}
+		if m := noOutline.FindString(s); m != "" {
+			t.Errorf("%s has %q: without a line nobody sees where the keyboard is (F-06)", p, m)
 		}
 		for _, re := range []*regexp.Regexp{rawColour, rawPixels, fontName} {
 			if m := re.FindString(s); m != "" {

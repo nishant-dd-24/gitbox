@@ -1,7 +1,7 @@
 /* The sign-in page: tokens only (D-067). */
-html { background: var(--bg-base); color: var(--ink-primary); font-family: var(--font-sans); font-size: var(--text-base); }
-body { margin: 0; }
-.gate { max-width: var(--gate-max-width); padding: var(--space-8) var(--space-6); }
+html { background: var(--bg-base); color: var(--ink-primary); font-family: var(--font-sans); font-size: 100%; }
+body { margin: 0; font-size: var(--text-base); }
+.gate { max-width: var(--reading-width); padding: var(--space-8) var(--space-6); }
 h1 { font-size: var(--text-xl); font-weight: var(--weight-semibold); margin: 0 0 var(--space-4); }
 p { max-width: var(--measure-prose); line-height: 1.5; color: var(--ink-secondary); margin: 0 0 var(--space-6); }
 form { display: grid; gap: var(--space-2); max-width: 20rem; }
@@ -9,7 +9,7 @@ label { font-weight: var(--weight-medium); }
 input { font-family: var(--font-mono); font-size: var(--text-xl); font-weight: var(--weight-semibold); letter-spacing: 0.12em; text-transform: uppercase;
   padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--border-strong); border-radius: var(--radius-control);
   background: var(--bg-elevated); color: var(--ink-primary); }
-button { justify-self: start; font: inherit; font-weight: var(--weight-medium); padding: var(--space-2) var(--space-4);
+button { justify-self: start; box-sizing: border-box; min-height: var(--control-height-main); font: inherit; font-size: var(--text-ui); font-weight: var(--weight-semibold); padding: 0 var(--space-4);
   border: var(--border-width) solid var(--button-bg); border-radius: var(--radius-control); background: var(--button-bg); color: var(--ink-inverse); cursor: pointer; }
 button:hover { background: var(--button-hover); border-color: var(--button-hover); }
-input:focus-visible, button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+input:focus-visible, button:focus-visible { outline: var(--focus-width) solid var(--accent-primary); outline-offset: var(--focus-offset); }

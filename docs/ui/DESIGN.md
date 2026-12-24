@@ -128,11 +128,8 @@ The views of section 3 stay as they are until the tasks of [`docs/product-ux/IMP
   --focus-width: 2px;
   --focus-offset: 2px;
 
-  /* Until the last view that uses them is rebuilt, then they go */
-  --text-xs: 0.8125rem;        /* 13px, as --text-sm: nothing is smaller */
-  --rail-width: 18.75rem;      /* 300px */
-  --gate-max-width: 44rem;     /* as --reading-width */
-  --focus-ring: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--accent-primary);
+  /* Until Work is rebuilt (W-03), then it goes */
+  --rail-width: 20rem;         /* 320px */
 }
 
 :root[data-theme="light"] {

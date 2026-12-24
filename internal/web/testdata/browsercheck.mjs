@@ -173,6 +173,10 @@ const edges = () => {
   const out = [];
   for (const e of document.querySelectorAll('textarea, select, input:not([type="checkbox"]):not([type="radio"])')) {
     if (!e.getClientRects().length) continue;
+    if (e.placeholder) {
+      const r = ratio(rgb(getComputedStyle(e, "::placeholder").color).c, paper(e));
+      if (r < 4.5) out.push(e.tagName.toLowerCase() + "#" + e.id + ": the words in the empty field have " + r.toFixed(2) + " to 1");
+    }
     const edge = rgb(getComputedStyle(e).borderTopColor).c;
     for (const [where, p] of [["inside", paper(e)], ["around", paper(e.parentElement)]]) {
       const r = ratio(edge, p);

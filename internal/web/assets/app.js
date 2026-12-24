@@ -594,8 +594,8 @@
       el("button", { type: "button", "data-pane": "diff", onclick: () => { S.pane = "diff"; syncPaneTabs(); } }, "Diff"));
     const rail = el("aside", { class: "rail", "aria-label": "Changed files" },
       el("div", { class: "rail-head", id: "rail-head" }, el("p", { class: "second", text: "Reading the workspace." })),
-      el("div", { class: "files", id: "files" }),
-      el("div", { class: "composer", id: "composer" }));
+      el("div", { class: "composer", id: "composer" }),
+      el("div", { class: "files", id: "files" }));
     const pane = el("section", { class: "pane", id: "pane", "aria-label": "Changes" });
     setMain(el("div", { class: "split", id: "split" }, el("h1", { class: "visually-hidden", text: "Workbench" }), tabs, rail, pane));
     syncPaneTabs();
@@ -719,7 +719,7 @@
       });
       const code = f.code === "?" ? "Q" : f.code;
       return el("li", { class: "file" + (S.shown === f.path ? " shown" : ""), "data-file": f.path },
-        st.combining ? el("span") : pick,
+        st.combining ? el("span") : el("label", { class: "pick" }, pick),
         el("button", { type: "button", class: "open", title: f.path, "aria-label": "Show changes to " + f.path + ", " + f.state,
           onclick: () => { S.shown = f.path; S.pane = "diff"; syncPaneTabs(); markShown(); backToChanges(); } },
           el("span", { class: "name", text: name }),
@@ -756,7 +756,7 @@
     else if (both) primary = "combine";
     else if (st.ahead > 0 || st.fresh) primary = "upload";
     if (n > 0) {
-      const msg = el("textarea", { id: "msg", rows: 3, maxlength: 2000, placeholder: "Optional here; the review suggests one" });
+      const msg = el("textarea", { id: "msg", rows: 2, maxlength: 2000, placeholder: "Optional here; the review suggests one" });
       msg.value = S.message;
       msg.addEventListener("input", () => { S.message = msg.value; });
       kids.push(el("label", { for: "msg", text: beginner() ? "Checkpoint message" : "Commit message" }), msg);
