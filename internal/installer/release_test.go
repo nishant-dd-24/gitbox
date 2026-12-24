@@ -1,3 +1,5 @@
+//go:build !windows
+
 package installer
 
 import (
@@ -30,7 +32,7 @@ func must(t *testing.T, dir string, env []string, name string, args ...string) s
 
 func TestBuildReleaseIsReproducible(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds four binaries")
+		t.Skip("builds six binaries")
 	}
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go not on PATH")
@@ -41,7 +43,7 @@ func TestBuildReleaseIsReproducible(t *testing.T) {
 	}
 	sa, _ := os.ReadFile(filepath.Join(a, "SHA256SUMS"))
 	sb, _ := os.ReadFile(filepath.Join(b, "SHA256SUMS"))
-	if string(sa) != string(sb) || strings.Count(string(sa), "\n") != 2 {
+	if string(sa) != string(sb) || strings.Count(string(sa), "\n") != 3 {
 		t.Fatalf("not reproducible:\n%s\n%s", sa, sb)
 	}
 	name := "gitbox-v0.0.1-linux-" + runtime.GOARCH + ".tar.gz"
@@ -54,6 +56,9 @@ func TestBuildReleaseIsReproducible(t *testing.T) {
 			t.Fatalf("version: %q", v)
 		}
 	}
+	if list := must(t, a, nil, "tar", "-tzf", "gitbox-v0.0.1-windows-amd64.tar.gz"); list != "gitbox.exe\nLICENSE\nREADME.md\n" {
+		t.Fatalf("the archive for Windows: %q", list)
+	}
 	if out, err := run(t, "../..", nil, "sh", "scripts/build-release.sh", "v0.0.1", a); err == nil || !strings.Contains(out, "exists") {
 		t.Fatalf("reused output directory: %v %s", err, out)
 	}
@@ -63,7 +68,7 @@ func TestBuildReleaseIsReproducible(t *testing.T) {
 }
 
 // signFixture is a copy of this source tree as a git repository with the
-// tag v0.0.1, its install.sh carrying signers; a draft release built from
+// tag v0.0.1, its installers carrying signers; a draft release built from
 // it as CI would; and a stand-in for gh that serves that draft.
 type signFixture struct {
 	repo, draft, bin string
@@ -102,9 +107,15 @@ func newSignFixture(t *testing.T, signers string, keygen bool) *signFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ins := filepath.Join(f.repo, "install.sh")
-	b, _ := os.ReadFile(ins)
-	os.WriteFile(ins, []byte(strings.Replace(string(b), "SIGNERS=''", "SIGNERS='"+signers+"'", 1)), 0o755)
+	for name, key := range map[string]string{"install.sh": "\nSIGNERS='", "install.ps1": "\n$Signers = '"} {
+		b, _ := os.ReadFile(filepath.Join(f.repo, name))
+		s := strings.Replace(string(b), key+"'", key+signers+"'", 1)
+		if signers != "" && s == string(b) {
+			t.Fatalf("%s has no place for the key", name)
+		}
+		os.WriteFile(filepath.Join(f.repo, name), []byte(s), 0o755)
+		os.WriteFile(filepath.Join(f.draft, name), []byte(s), 0o644)
+	}
 	gover := strings.TrimPrefix(strings.TrimSpace(must(t, f.repo, nil, "go", "env", "GOVERSION")), "go")
 	os.WriteFile(filepath.Join(f.repo, ".go-version"), []byte(gover+"\n"), 0o644)
 	git := []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t",
@@ -117,11 +128,10 @@ func newSignFixture(t *testing.T, signers string, keygen bool) *signFixture {
 	// The draft, as the release workflow makes it.
 	ci := filepath.Join(t.TempDir(), "dist")
 	must(t, f.repo, nil, "sh", "scripts/build-release.sh", "v0.0.1", ci)
-	for _, n := range []string{"SHA256SUMS", "gitbox-v0.0.1-linux-amd64.tar.gz", "gitbox-v0.0.1-linux-arm64.tar.gz"} {
+	for _, n := range []string{"SHA256SUMS", "gitbox-v0.0.1-linux-amd64.tar.gz", "gitbox-v0.0.1-linux-arm64.tar.gz", "gitbox-v0.0.1-windows-amd64.tar.gz"} {
 		b, _ := os.ReadFile(filepath.Join(ci, n))
 		os.WriteFile(filepath.Join(f.draft, n), b, 0o644)
 	}
-	os.WriteFile(filepath.Join(f.draft, "install.sh"), []byte(strings.Replace(string(b), "SIGNERS=''", "SIGNERS='"+signers+"'", 1)), 0o644)
 	os.WriteFile(filepath.Join(f.draft, ".draft"), []byte("true\n"), 0o644)
 
 	os.WriteFile(filepath.Join(f.bin, "gh"), []byte(`#!/bin/sh
@@ -129,7 +139,7 @@ case "$1 $2" in
 "release view") cat "$FAKE_DRAFT/.draft" ;;
 "release download")
 	while [ $# -gt 0 ]; do [ "$1" = --dir ] && d=$2; shift; done
-	cp "$FAKE_DRAFT"/gitbox-*.tar.gz "$FAKE_DRAFT/SHA256SUMS" "$FAKE_DRAFT/install.sh" "$d/" ;;
+	cp "$FAKE_DRAFT"/gitbox-*.tar.gz "$FAKE_DRAFT/SHA256SUMS" "$FAKE_DRAFT/install.sh" "$FAKE_DRAFT/install.ps1" "$d/" ;;
 "release upload") cp "$4" "$FAKE_DRAFT/" ;;
 *) echo "fake gh: $*" >&2; exit 2 ;;
 esac
@@ -172,6 +182,14 @@ func TestSignReleaseRefuses(t *testing.T) {
 		t.Fatalf("unknown tag: %v %s", err, out)
 	}
 
+	// The installer for Windows is as much a part of it.
+	ps := filepath.Join(f.draft, "install.ps1")
+	b, _ := os.ReadFile(ps)
+	os.WriteFile(ps, append(b, "# more\n"...), 0o644)
+	out, err = f.sign(t, key)
+	signRefused(t, out, err, "the draft's install.ps1 is not the one in v0.0.1")
+	os.WriteFile(ps, b, 0o644)
+
 	// An archive that is not what the tag builds, with a SHA256SUMS to
 	// match, is refused by the rebuild.
 	name := "gitbox-v0.0.1-linux-amd64.tar.gz"
@@ -179,7 +197,7 @@ func TestSignReleaseRefuses(t *testing.T) {
 	must(t, x, nil, "tar", "-xzf", filepath.Join(f.draft, name))
 	os.WriteFile(filepath.Join(x, "README.md"), []byte("changed\n"), 0o644)
 	must(t, x, nil, "sh", "-c", "tar --owner=0 --group=0 -czf "+filepath.Join(f.draft, name)+" gitbox LICENSE README.md")
-	must(t, f.draft, nil, "sh", "-c", "sha256sum gitbox-v0.0.1-linux-*.tar.gz > SHA256SUMS")
+	must(t, f.draft, nil, "sh", "-c", "sha256sum gitbox-v0.0.1-*.tar.gz > SHA256SUMS")
 	out, err = f.sign(t, key)
 	signRefused(t, out, err, "README.md in "+name+" differs from the rebuild")
 

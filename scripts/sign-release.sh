@@ -4,12 +4,12 @@
 #   git fetch origin tag vX.Y.Z
 #   scripts/sign-release.sh vX.Y.Z ~/.ssh/gitbox-release
 #
-# It downloads the draft's archives, SHA256SUMS and install.sh with gh,
-# checks them against SHA256SUMS, rebuilds the tag from `git archive` with
-# the Go version in its .go-version and compares every file in every
-# archive with the rebuild, checks that the key matches the one in the
-# tag's install.sh, and only then signs SHA256SUMS and uploads
-# SHA256SUMS.sig. It does not publish: that stays your step.
+# It downloads the draft's archives, SHA256SUMS, install.sh and install.ps1
+# with gh, checks them against SHA256SUMS, rebuilds the tag from `git
+# archive` with the Go version in its .go-version and compares every file
+# in every archive with the rebuild, checks that the key matches the one in
+# the tag's install.sh and install.ps1, and only then signs SHA256SUMS and
+# uploads SHA256SUMS.sig. It does not publish: that stays your step.
 set -eu
 
 REPO="nishant-dd-24/gitbox"
@@ -37,7 +37,7 @@ mkdir "$tmp/dl" "$tmp/src" "$tmp/a" "$tmp/b"
 
 say "downloading the draft of $tag"
 gh release download "$tag" --repo "$REPO" --dir "$tmp/dl" \
-	--pattern 'gitbox-*.tar.gz' --pattern SHA256SUMS --pattern install.sh || die "download failed"
+	--pattern 'gitbox-*.tar.gz' --pattern SHA256SUMS --pattern install.sh --pattern install.ps1 || die "download failed"
 (cd "$tmp/dl" && sha256sum --check --strict --quiet SHA256SUMS) || die "the draft's files do not match its SHA256SUMS"
 for f in "$tmp"/dl/gitbox-*.tar.gz; do
 	n=$(basename "$f")
@@ -45,9 +45,12 @@ for f in "$tmp"/dl/gitbox-*.tar.gz; do
 done
 
 git archive "$commit" | tar -x -C "$tmp/src"
-cmp -s "$tmp/dl/install.sh" "$tmp/src/install.sh" || die "the draft's install.sh is not the one in $tag"
+for f in install.sh install.ps1; do
+	cmp -s "$tmp/dl/$f" "$tmp/src/$f" || die "the draft's $f is not the one in $tag"
+done
 signers=$(sed -n "s/^SIGNERS='\(.*\)'\$/\1/p" "$tmp/src/install.sh")
 [ -n "$signers" ] || die "install.sh in $tag has no release key; put the public key in it, then tag again"
+[ "$(sed -n "s/^\$Signers = '\(.*\)'\$/\1/p" "$tmp/src/install.ps1")" = "$signers" ] || die "install.ps1 in $tag does not have install.sh's release key"
 gover=$(cat "$tmp/src/.go-version")
 
 short=$(git rev-parse --short=12 "$commit")

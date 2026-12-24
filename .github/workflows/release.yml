@@ -1,7 +1,8 @@
 name: release
 
-# A v* tag makes a draft release (D-051): archives for linux/amd64 and
-# linux/arm64, SHA256SUMS, install.sh and build provenance. It never
+# A v* tag makes a draft release (D-051): archives for linux/amd64,
+# linux/arm64 and windows/amd64, SHA256SUMS, install.sh, install.ps1 and
+# build provenance. It never
 # publishes and holds no signing key: the maintainer signs SHA256SUMS on
 # their own machine with scripts/sign-release.sh, then publishes.
 
@@ -49,4 +50,4 @@ jobs:
           Built from ${GITHUB_SHA} with Go $(go env GOVERSION).
           NOTES
           gh release create "$TAG" --draft --verify-tag --title "Gitbox $TAG" \
-            --notes-file dist/NOTES.md dist/gitbox-*.tar.gz dist/SHA256SUMS install.sh
+            --notes-file dist/NOTES.md dist/gitbox-*.tar.gz dist/SHA256SUMS install.sh install.ps1

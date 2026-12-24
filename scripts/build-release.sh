@@ -32,18 +32,20 @@ fi
 mkdir -p "$out"
 
 mod=github.com/nishant-dd-24/gitbox/internal/version
-for arch in amd64 arm64; do
-	st="$out/.stage-$arch"
+for t in linux-amd64 linux-arm64 windows-amd64; do
+	st="$out/.stage-$t"
+	exe=gitbox
+	[ "${t%-*}" != windows ] || exe=gitbox.exe
 	mkdir "$st"
-	GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -trimpath -buildvcs=false \
-		-ldflags "-s -w -X $mod.Version=$v -X $mod.Commit=$commit" -o "$st/gitbox" ./cmd/gitbox
+	GOOS=${t%-*} GOARCH=${t#*-} CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+		-ldflags "-s -w -X $mod.Version=$v -X $mod.Commit=$commit" -o "$st/$exe" ./cmd/gitbox
 	cp LICENSE README.md "$st/"
-	chmod 0755 "$st/gitbox"
+	chmod 0755 "$st/$exe"
 	chmod 0644 "$st/LICENSE" "$st/README.md"
 	tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$epoch" --format=gnu \
-		-C "$st" -cf - gitbox LICENSE README.md | gzip -n -9 >"$out/gitbox-$v-linux-$arch.tar.gz"
+		-C "$st" -cf - "$exe" LICENSE README.md | gzip -n -9 >"$out/gitbox-$v-$t.tar.gz"
 	rm -r "${st:?}"
 done
-(cd "$out" && sha256sum gitbox-"$v"-linux-*.tar.gz >SHA256SUMS)
+(cd "$out" && sha256sum gitbox-"$v"-*.tar.gz >SHA256SUMS)
 printf 'build-release: %s\n' "$out/SHA256SUMS" >&2
 cat "$out/SHA256SUMS" >&2
