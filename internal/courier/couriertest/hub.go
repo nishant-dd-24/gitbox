@@ -1,0 +1,192 @@
+// Package couriertest is a GitHub for tests: the device sign-in, the few
+// questions that Gitbox asks about it, and repositories that Git's own
+// server program serves. Only tests import it.
+package couriertest
+
+import (
+	"context"
+	"encoding/base64"
+	"io"
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/auth"
+	"github.com/nishant-dd-24/gitbox/internal/courier"
+)
+
+// Token has the form of a GitHub App's. It opens nothing.
+const Token = "ghu_TESTtestTESTtest0123456789"
+
+// Hub is the GitHub. The repository OWNER/REPO is the bare one in
+// Root\OWNER\REPO.git.
+type Hub struct {
+	Root string
+	srv  *httptest.Server
+
+	mu       sync.Mutex
+	private  bool   // only shown to who is signed in
+	revoked  bool   // the token is not accepted any more
+	answer   string // to the token request, instead of the token
+	signIns  int
+	requests []string
+	before   func(r *http.Request) // runs before each request of Git's
+	at       map[string]string     // OWNER/REPO -> another bare repository
+}
+
+// Serve has repo be the bare repository in dir.
+func (h *Hub) Serve(repo, dir string) { h.mu.Lock(); h.at[repo] = dir; h.mu.Unlock() }
+
+// New starts a hub whose repositories are served by the Git of gitExe. It
+// skips the test if that has no server program, as Visual Studio's has not.
+func New(t testing.TB, gitExe string) *Hub {
+	t.Helper()
+	out, err := exec.Command(gitExe, "--exec-path").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := filepath.Join(filepath.FromSlash(strings.TrimSpace(string(out))), "git-http-backend")
+	if runtime.GOOS == "windows" {
+		backend += ".exe"
+	}
+	if _, err := os.Stat(backend); err != nil {
+		t.Skipf("this Git cannot serve a repository: %v", err)
+	}
+	h := &Hub{Root: t.TempDir(), at: map[string]string{}}
+	serve := func(w http.ResponseWriter, r *http.Request) {
+		root := h.Root
+		h.mu.Lock()
+		for repo, dir := range h.at {
+			if rest, ok := strings.CutPrefix(r.URL.Path, "/"+repo+".git/"); ok {
+				root, r.URL.Path = filepath.Dir(dir), "/"+filepath.Base(dir)+"/"+rest
+			}
+		}
+		h.mu.Unlock()
+		(&cgi.Handler{Path: backend, Dir: root, Stderr: io.Discard,
+			Env: []string{"GIT_PROJECT_ROOT=" + filepath.ToSlash(root), "GIT_HTTP_EXPORT_ALL=1", "REMOTE_USER=test", "GIT_CONFIG_NOSYSTEM=1",
+				"GIT_CONFIG_GLOBAL=" + filepath.Join(h.Root, "none"), "HOME=" + h.Root},
+			InheritEnv: []string{"SystemRoot", "PATH", "TEMP", "TMP"}}).ServeHTTP(w, r)
+	}
+	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.serve(http.HandlerFunc(serve), w, r) }))
+	t.Cleanup(h.srv.Close)
+	return h
+}
+
+// Private says whether the repositories are shown without a sign-in.
+func (h *Hub) Private(yes bool) { h.mu.Lock(); h.private = yes; h.mu.Unlock() }
+
+// Answer sets what GitHub says once the code was shown, such as
+// {"error":"access_denied"}; "" is the token.
+func (h *Hub) Answer(json string) { h.mu.Lock(); h.answer = json; h.mu.Unlock() }
+
+// Before has f run before each request of Git's.
+func (h *Hub) Before(f func(r *http.Request)) { h.mu.Lock(); h.before = f; h.mu.Unlock() }
+
+// SignIns is how often somebody signed in.
+func (h *Hub) SignIns() int { h.mu.Lock(); defer h.mu.Unlock(); return h.signIns }
+
+// Revoked is whether Gitbox had the sign-in taken back.
+func (h *Hub) Revoked() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.revoked }
+
+// Requests are the paths asked for so far.
+func (h *Hub) Requests() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.requests...)
+}
+
+// Close ends the hub, as if the network were gone.
+func (h *Hub) Close() { h.srv.Close() }
+
+func (h *Hub) serve(git http.Handler, w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	h.requests = append(h.requests, r.Method+" "+r.URL.RequestURI())
+	private, revoked, answer, before := h.private, h.revoked, h.answer, h.before
+	h.mu.Unlock()
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+Token))
+	a := r.Header.Get("Authorization")
+	signedIn := (a == basic || a == "Bearer "+Token) && !revoked
+	if a != "" && !signedIn {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	switch {
+	case r.URL.Path == "/login/device/code":
+		io.WriteString(w, `{"device_code":"dev-1","user_code":"WDJB-MJHT","verification_uri":"`+h.srv.URL+`/login/device","expires_in":900,"interval":1}`)
+	case r.URL.Path == "/login/oauth/access_token":
+		if answer == "" {
+			h.mu.Lock()
+			h.signIns, h.revoked = h.signIns+1, false
+			h.mu.Unlock()
+			answer = `{"access_token":"` + Token + `","token_type":"bearer","scope":"","expires_in":28800}`
+		}
+		io.WriteString(w, answer)
+	case r.URL.Path == "/user" && signedIn:
+		io.WriteString(w, `{"id":4711,"login":"octo-student","name":"Asha Rao"}`)
+	case r.URL.Path == "/user/installations" && signedIn:
+		io.WriteString(w, `{"total_count":0,"installations":[]}`)
+	case r.URL.Path == "/credentials/revoke":
+		h.mu.Lock()
+		h.revoked = true
+		h.mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	case strings.Contains(r.URL.Path, ".git/") && (signedIn || !private):
+		if before != nil {
+			before(r)
+		}
+		if r.ContentLength < 0 { // CGI has no word for that
+			f, err := os.CreateTemp(h.Root, "body")
+			if err != nil {
+				panic(err)
+			}
+			defer os.Remove(f.Name())
+			defer f.Close()
+			if r.ContentLength, err = io.Copy(f, r.Body); err != nil {
+				return
+			}
+			f.Seek(0, io.SeekStart)
+			r.Body, r.TransferEncoding = f, nil
+		}
+		git.ServeHTTP(w, r)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+// Place is the hub as the courier knows it.
+func (h *Hub) Place() courier.Place {
+	return courier.Place{
+		Endpoints: auth.Endpoints{DeviceCode: h.srv.URL + "/login/device/code", AccessToken: h.srv.URL + "/login/oauth/access_token", API: h.srv.URL},
+		Git:       h.srv.URL,
+		Transport: func(string) (http.RoundTripper, error) { return auth.NewTransport("") },
+		Sleep: func(ctx context.Context, _ time.Duration) error {
+			select {
+			case <-ctx.Done():
+				return context.Cause(ctx)
+			case <-time.After(10 * time.Millisecond):
+				return nil
+			}
+		},
+	}
+}
+
+// Start starts a courier for the hub in this process: a confined one does
+// not reach servers on this PC.
+func (h *Hub) Start() (*courier.Client, error) {
+	ir, iw := io.Pipe()
+	or, ow := io.Pipe()
+	go func() { ow.CloseWithError(courier.ServeAt(h.Place(), ir, ow)) }()
+	return courier.NewClient(or, iw, func() error {
+		iw.Close()
+		or.Close()
+		return nil
+	}), nil
+}

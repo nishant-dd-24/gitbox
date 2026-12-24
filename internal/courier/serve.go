@@ -1,0 +1,411 @@
+package courier
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/auth"
+	"github.com/nishant-dd-24/gitbox/internal/broker"
+	"github.com/nishant-dd-24/gitbox/internal/logx"
+)
+
+// Place is where the credential goes.
+type Place struct {
+	auth.Endpoints
+	Git       string
+	Transport func(proxy string) (http.RoundTripper, error)
+	Sleep     func(context.Context, time.Duration) error // nil: really
+}
+
+// github is fixed in the program: Gitbox itself cannot have the courier
+// send the credential anywhere else. Tests serve another place from their
+// own process.
+var github = Place{Endpoints: auth.GitHub, Git: "https://github.com",
+	Transport: func(proxy string) (http.RoundTripper, error) { return auth.NewTransport(proxy) }}
+
+// extra are operations of the tests' own.
+var extra map[string]func(s *server, q *question) (*answer, error)
+
+// server is the courier's side.
+type server struct {
+	place Place
+	out   *frames
+	flow  *auth.Flow // nil before opOpen
+	set   Settings
+	git   *broker.Broker
+	tok   *auth.Token // nil without a sign-in
+	who   auth.Account
+	// refused is why the last push was not passed on, lost why GitHub's
+	// last answer did not come, or not all of it.
+	refused *broker.PushRefused
+	lost    error
+}
+
+// question is one that is being answered.
+type question struct {
+	ask
+	ctx    context.Context
+	cancel context.CancelFunc
+	out    *frames
+	pieces chan []byte // what frameWant brought; nil is the end
+	done   chan struct{}
+	rest   []byte
+	over   bool
+}
+
+// Read reads the question's body.
+func (q *question) Read(p []byte) (int, error) {
+	if len(q.rest) == 0 && !q.over {
+		if err := q.out.send(frameWant, nil); err != nil {
+			return 0, err
+		}
+		select {
+		case <-q.ctx.Done():
+			return 0, context.Cause(q.ctx)
+		case q.rest = <-q.pieces:
+			q.over = q.rest == nil
+		}
+	}
+	if q.over {
+		return 0, io.EOF
+	}
+	n := copy(p, q.rest)
+	q.rest = q.rest[n:]
+	return n, nil
+}
+
+// Serve answers the questions that come on in until it ends, which is how
+// Gitbox ends the courier, also when Gitbox itself is ended. Then the
+// credential is erased.
+func Serve(in io.Reader, out io.Writer) error { return ServeAt(github, in, out) }
+
+// ServeAt is Serve for tests, with a GitHub of their own.
+func ServeAt(place Place, in io.Reader, out io.Writer) (err error) {
+	s := &server{place: place, out: &frames{w: out}}
+	var cur *question
+	defer func() {
+		if cur != nil {
+			cur.cancel()
+			<-cur.done
+		}
+		if e := s.wipe(); err == nil {
+			err = e
+		}
+	}()
+	for {
+		kind, b, err := readFrame(in)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if kind == frameAsk {
+			q := &question{out: s.out, pieces: make(chan []byte, 1), done: make(chan struct{})}
+			if err := decode(b, &q.ask); err != nil {
+				return err
+			}
+			if cur != nil {
+				select {
+				case <-cur.done:
+				default:
+					return errFrame // one at a time
+				}
+			}
+			q.ctx, q.cancel = context.WithCancel(context.Background())
+			cur = q
+			go s.answer(q)
+			continue
+		}
+		if cur == nil {
+			return errFrame
+		}
+		// What comes for a question that has its answer is dropped.
+		switch kind {
+		case frameCancel:
+			cur.cancel()
+		case frameData, frameEnd:
+			piece := b
+			if kind == frameEnd {
+				piece = nil
+			} else if len(b) == 0 {
+				return errFrame
+			}
+			select {
+			case cur.pieces <- piece:
+			case <-cur.done:
+			default:
+				return errFrame // nobody wanted it
+			}
+		default:
+			return errFrame
+		}
+	}
+}
+
+func (s *server) answer(q *question) {
+	a, err := s.do(q)
+	if a == nil {
+		a = &answer{}
+	}
+	a.ID = q.ID
+	if err != nil {
+		a.Problem = problem(q.ctx, err)
+	}
+	q.cancel()
+	// The next question may come as soon as the answer is out.
+	close(q.done)
+	_ = s.out.json(frameAnswer, a) // a broken pipe ends Serve too
+}
+
+// problem puts err into words that may leave the courier: errors of
+// internal/auth and internal/broker never hold the credential.
+func problem(ctx context.Context, err error) *Problem {
+	var p *Problem
+	switch {
+	case errors.As(err, &p):
+		return p
+	case ctx.Err() != nil:
+		return &Problem{Withdrawn, "it was cancelled"}
+	case errors.Is(err, auth.ErrDenied):
+		return &Problem{Denied, err.Error()}
+	case errors.Is(err, auth.ErrExpired):
+		return &Problem{Expired, err.Error()}
+	case errors.Is(err, auth.ErrNoClient):
+		return &Problem{NoClient, "auth.client_id is not set in config.json"}
+	case errors.Is(err, auth.ErrUnreachable):
+		return &Problem{Offline, logx.Redact(err.Error())}
+	}
+	return &Problem{"", logx.Redact(err.Error())}
+}
+
+func (s *server) do(q *question) (*answer, error) {
+	if (q.Op == opOpen) != (s.flow == nil) {
+		return nil, &Problem{OutOfOrder, "the courier is opened once, and before anything else"}
+	}
+	switch q.Op {
+	case opOpen:
+		return nil, s.open(q.Open)
+	case opSignIn:
+		return s.signIn(q)
+	case opGit:
+		return nil, s.gitRequest(q)
+	case opRevoke:
+		return s.revoke(q)
+	}
+	if f := extra[q.Op]; f != nil {
+		return f(s, q)
+	}
+	return nil, &Problem{OutOfOrder, "the courier does not know that question"}
+}
+
+var nameRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+
+func (s *server) open(set *Settings) error {
+	if set == nil || set.Version != Version {
+		return &Problem{OutOfOrder, "the courier is of another version of Gitbox"}
+	}
+	for _, n := range []string{set.Owner, set.Repo} {
+		if !nameRE.MatchString(n) || strings.Trim(n, ".") == "" {
+			return fmt.Errorf("%q is no name on GitHub", n)
+		}
+	}
+	tr, err := s.place.Transport(set.Proxy)
+	if err != nil {
+		return err
+	}
+	log := logx.New(noteLog{s.out}, logx.LevelInfo)
+	b := &broker.Broker{Owner: set.Owner, Repo: set.Repo, Upstream: s.place.Git, Transport: tr, Log: log,
+		Refused: func(p *broker.PushRefused) { s.refused = p }, Lost: func(err error) { s.lost = err }}
+	if err := b.Prepare(); err != nil {
+		return err
+	}
+	s.set, s.git = *set, b
+	s.flow = &auth.Flow{Log: log, Sleep: s.place.Sleep, ClientID: set.ClientID, Scopes: set.Scopes, Endpoints: s.place.Endpoints,
+		HTTP: &http.Client{Transport: tr, CheckRedirect: auth.NoRedirect, Timeout: auth.RequestTimeout}}
+	return nil
+}
+
+func (s *server) signIn(q *question) (*answer, error) {
+	if s.tok != nil {
+		return nil, &Problem{OutOfOrder, "already signed in"}
+	}
+	tok, g, err := s.flow.SignIn(q.ctx, s.set.Owner, s.set.Repo, func(c *auth.Code) {
+		if c != nil {
+			_ = s.out.json(frameNote, note{Code: &Code{UserCode: c.UserCode, Address: c.VerificationURI, Expires: c.Expires}})
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The backups and the checkpoints need to know, so it asks again.
+	for try := 1; ; try++ {
+		if err = s.flow.WhoAmI(q.ctx, tok, g); err == nil || try == 3 || q.ctx.Err() != nil || s.flow.Pause(q.ctx, time.Second) != nil {
+			break
+		}
+	}
+	if err != nil && q.ctx.Err() == nil {
+		g.WhoProblem = err.Error()
+	}
+	s.tok, s.git.Token, s.who = tok, tok.Secret, g.Who
+	return &answer{Grant: g}, nil
+}
+
+// revoke asks once: GitHub sends the user a message each time.
+func (s *server) revoke(q *question) (*answer, error) {
+	if s.tok == nil {
+		return nil, &Problem{NoSignIn, "there is no sign-in"}
+	}
+	r, err := s.flow.Revoke(q.ctx, s.tok)
+	a := &answer{Revoked: &Revoked{Result: r}}
+	if err != nil {
+		a.Revoked.Why = logx.Redact(err.Error())
+	}
+	return a, s.wipe()
+}
+
+// wipe erases the credential.
+func (s *server) wipe() error {
+	if s.tok == nil {
+		return nil
+	}
+	err := s.tok.Secret.Wipe()
+	s.tok, s.git.Token, s.who = nil, nil, auth.Account{}
+	return err
+}
+
+// wholeRequest is Git's http.postBuffer.
+const wholeRequest = 1 << 20
+
+// gitRequest sends one request of Git's through the same checks as on
+// Linux: this repository only, limits, and the rules for pushes (D-039).
+func (s *server) gitRequest(q *question) error {
+	g := q.Git
+	if g == nil || g.Service != "git-upload-pack" && g.Service != "git-receive-pack" {
+		return &Problem{OutOfOrder, "not a request of Git's"}
+	}
+	method, path, body, length := http.MethodPost, g.Service, io.Reader(q), int64(-1)
+	if g.Refs {
+		method, path, body, length = http.MethodGet, "info/refs?service="+g.Service, http.NoBody, 0
+	} else {
+		// As Git does: a request is sent whole, with its length, unless it
+		// is long.
+		start, err := io.ReadAll(io.LimitReader(q, wholeRequest))
+		if err != nil {
+			return err
+		}
+		if body = bytes.NewReader(start); len(start) == wholeRequest {
+			body = io.MultiReader(body, q)
+		} else {
+			length = int64(len(start))
+		}
+	}
+	r, err := http.NewRequestWithContext(q.ctx, method, "http://courier/"+s.set.Owner+"/"+s.set.Repo+".git/"+path, body)
+	if err != nil {
+		return err
+	}
+	r.ContentLength = length
+	if !g.Refs {
+		r.Header.Set("Content-Type", "application/x-"+g.Service+"-request")
+		r.Header.Set("Accept", "application/x-"+g.Service+"-result")
+	}
+	if g.Protocol != "" {
+		r.Header.Set("Git-Protocol", g.Protocol)
+	}
+	if g.Backup != nil {
+		if g.Service != "git-receive-pack" || g.Refs {
+			return &Problem{OutOfOrder, "not a push"}
+		}
+		if s.who.ID <= 0 {
+			return &Problem{NoSignIn, "GitHub did not say whose sign-in it is"}
+		}
+		ref := BackupRef(g.Backup.Session, s.who.ID)
+		if _, _, ok := ParseBackupRef(ref); !ok {
+			return &Problem{OutOfOrder, "not a session"}
+		}
+		if err := s.git.AddGrant(broker.Grant{Ref: ref, Old: g.Backup.Old, New: g.Backup.New}); err != nil {
+			return err
+		}
+		defer s.git.ClearGrants()
+	}
+	s.refused, s.lost = nil, nil
+	w := &reply{out: s.out, head: http.Header{}, status: http.StatusOK}
+	err = serve(s.git, w, r)
+	switch {
+	case err != nil:
+		return err
+	case q.ctx.Err() != nil:
+		return context.Cause(q.ctx)
+	case s.refused != nil:
+		return &Problem{Refused, s.refused.Error()}
+	case w.err != nil:
+		return w.err
+	case s.lost != nil && w.status == http.StatusOK:
+		return &Problem{Offline, "the connection to GitHub broke off: " + logx.Redact(s.lost.Error())}
+	case s.lost != nil:
+		return &Problem{Offline, "cannot reach GitHub: " + logx.Redact(s.lost.Error())}
+	case w.status == http.StatusOK:
+		return nil
+	}
+	kind := Refused
+	switch {
+	case w.status == http.StatusBadGateway:
+		kind = Offline
+	case w.status == http.StatusForbidden && s.tok == nil:
+		kind = NoSignIn
+	}
+	return &Problem{kind, strings.TrimPrefix(strings.TrimSpace(w.text.String()), "gitbox: ")}
+}
+
+func serve(h http.Handler, w http.ResponseWriter, r *http.Request) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = errors.New("the request failed inside the courier")
+		}
+	}()
+	h.ServeHTTP(w, r)
+	return nil
+}
+
+// reply sends what GitHub answers as the body of the answer, and keeps
+// what is said instead of one.
+type reply struct {
+	out    *frames
+	head   http.Header
+	status int
+	text   strings.Builder
+	err    error
+}
+
+func (w *reply) Header() http.Header { return w.head }
+func (w *reply) WriteHeader(n int)   { w.status = n }
+func (w *reply) Write(b []byte) (int, error) {
+	if w.status != http.StatusOK {
+		if w.text.Len() < 4<<10 {
+			w.text.Write(b[:min(len(b), 4<<10)])
+		}
+		return len(b), nil
+	}
+	n := 0
+	for len(b) > 0 && w.err == nil {
+		piece := b[:min(len(b), pieceSize)]
+		if w.err = w.out.send(frameData, piece); w.err == nil {
+			n, b = n+len(piece), b[len(piece):]
+		}
+	}
+	return n, w.err
+}
+
+// noteLog sends the courier's log to Gitbox.
+type noteLog struct{ out *frames }
+
+func (l noteLog) Write(b []byte) (int, error) {
+	return len(b), l.out.json(frameNote, note{Log: strings.TrimSpace(string(b))})
+}
