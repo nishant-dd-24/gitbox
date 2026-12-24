@@ -23,7 +23,7 @@ function levelChoice() {
 
 export function drawPreflight() {
   byId("ledger").hidden = true;
-  byId("strip").hidden = byId("earlier").hidden = true;
+  byId("strip").hidden = true;
   const st = S.state;
   const blocked = st.blocked.length > 0;
   const managed = !!(st.trusted && st.trusted.managed);

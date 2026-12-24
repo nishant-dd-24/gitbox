@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 
 	"github.com/nishant-dd-24/gitbox/internal/app"
@@ -94,24 +93,24 @@ func combineReview(p *app.CombinePlan, plain bool) []Line {
 
 // combine does it. With conflicts it says nothing: the page then shows
 // what is to settle.
-func (a *API) combine(ctx context.Context, p *app.CombinePlan) ([]Line, error) {
+func (a *API) combine(ctx context.Context, p *app.CombinePlan) (*result, error) {
 	c, err := a.o.App.Combine(ctx, p)
 	if err != nil {
 		return nil, err
 	}
 	if len(c.Conflicts) > 0 {
-		return []Line{}, nil
+		return &result{}, nil
 	}
 	return a.combined(c.Branch), nil
 }
 
-func (a *API) combined(branch string) []Line {
+func (a *API) combined(branch string) *result {
 	what := textsafe.Line(branch, 200)
 	if a.plain() {
 		what = "the project here"
 	}
-	return []Line{say("ok", "Combined: "+what+" has GitHub's work and yours now."),
-		say("plain", a.o.Backup.NotUploaded())}
+	return &result{Said: "Combined: " + what + " has GitHub's work and yours now",
+		Lines: []Line{say("second", "Run the project once before you upload it.")}}
 }
 
 func abortReview() []Line {
@@ -119,12 +118,12 @@ func abortReview() []Line {
 		say("second", "Your checkpoints and GitHub's stay, and you can combine them again. A recovery snapshot of the files as they are now is kept first.")}
 }
 
-func (a *API) abort(ctx context.Context, _ string) ([]Line, error) {
+func (a *API) abort(ctx context.Context, _ string) (*result, error) {
 	s, err := a.o.App.AbortCombine(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return []Line{say("ok", map[bool]string{false: "Back at " + short(s.ID) + ", as before combining.", true: "Everything is as it was before combining."}[a.plain()])}, nil
+	return &result{Said: map[bool]string{false: "Back at " + short(s.ID) + ", as before combining", true: "Everything is as it was before combining"}[a.plain()]}, nil
 }
 
 // choice is one way to settle a file.
@@ -229,7 +228,7 @@ func (a *API) finishCombine(w http.ResponseWriter, _ *http.Request) {
 	}
 	out := a.combined(s.Branch)
 	if !a.plain() {
-		out = append(out, say("second", fmt.Sprintf("It is checkpoint %s.", short(s.ID))))
+		out.Said += ", in checkpoint " + short(s.ID)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lines": a.lines(out)})
+	a.tell(w, out)
 }

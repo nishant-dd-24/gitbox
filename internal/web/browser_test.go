@@ -115,7 +115,7 @@ func TestPageInABrowser(t *testing.T) {
 			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
 			o.Backup = &app.BackupLink{State: func() app.BackupState {
 				return app.BackupState{Repo: "wad-lab/CampusEvents", Editor: "Visual Studio", CanSign: true, Account: "asha-k", Time: time.Date(2026, 12, 24, 13, 23, 0, 0, time.Local)}
-			}, SignOut: func(context.Context) error { return nil }}
+			}, SignOut: func(context.Context) error { return nil }, Later: func() {}}
 			o.Editor = ws.editor()
 			if name == "steps" { // nobody is signed in to GitHub
 				ws.saveErr = noName

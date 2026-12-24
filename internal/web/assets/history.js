@@ -3,7 +3,6 @@
 import { S, el, byId, fill, update, button, api } from "./core.js";
 import { plural, when, beginner, plain, say, managedMode } from "./words.js";
 import { problem, lines, setMain, focusHeading } from "./parts.js";
-import { syncPaneTabs, backToChanges } from "./work.js";
 
 export async function loadRecovery() {
   try {
@@ -44,16 +43,14 @@ function drawStrip() {
 }
 
 async function showSnapshot(id, intent) {
-  if (S.view !== "workbench" && S.view !== "activity") {
-    location.hash = "#workbench";
+  if (S.view !== "activity") {
+    S.toShow = { id, intent };
+    location.hash = "#activity";
     return;
   }
   const s = S.recovery && S.recovery.snapshots.find((x) => x.id === id);
   const pane = byId("pane");
   if (!s || !pane) return;
-  S.paneMode = "snapshot";
-  S.pane = "diff";
-  syncPaneTabs();
   const out = el("div", { role: "status" });
   const sec = el("section", { class: "review", "aria-labelledby": "snap-h" },
     el("h2", { id: "snap-h", text: say("Recovery snapshot " + s.id, "Copy from " + when(s.when)) }),
@@ -73,7 +70,7 @@ async function showSnapshot(id, intent) {
     restore.disabled = false;
   }, intent === "restore" ? "primary" : "") : null;
   sec.append(el("p", { class: "second small", text: say("Restoring writes the snapshot's files into a new folder; nothing in the workspace is overwritten.", "Restoring puts these files into a new folder. Nothing in your project is written over.") }),
-    el("div", { class: "actions" }, restore, button("Back to changes", backToChanges)), out);
+    el("div", { class: "actions" }, restore, button("Back to the list", drawActivity)), out);
   if (!beginner()) {
     const typed = el("input", { type: "text", id: "snap-typed", autocomplete: "off", spellcheck: "false", class: "mono" });
     const del = button("Delete this snapshot for good", async () => {
@@ -101,8 +98,6 @@ async function showSnapshot(id, intent) {
     fill(details, problem(e));
   }
 }
-
-// ---- C. The workbench (spec C). ----
 
 const isRecovery = (op) => op.startsWith("recover") || op === "kept" || op === "forget-kept";
 
@@ -151,6 +146,9 @@ export async function drawActivity() {
   if (!plain()) rail.append(areas);
   rail.append(snaps);
   drawLedgerEntries(pane, a, h);
+  const t = S.toShow;
+  S.toShow = null;
+  if (t) showSnapshot(t.id, t.intent);
 }
 
 function drawLedgerEntries(pane, a, h) {

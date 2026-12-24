@@ -3,8 +3,8 @@
 import { S, el, byId, fill, api } from "./core.js";
 import { plural, managedMode } from "./words.js";
 import { problem, setMain, focusHeading } from "./parts.js";
-import { drawSignIn, drawEarlier } from "./connect.js";
-import { drawWorkbench, loadEditor } from "./work.js";
+import { drawSignIn } from "./connect.js";
+import { drawWork, loadEditor, toMessage } from "./work.js";
 import { loadRecovery, drawActivity } from "./history.js";
 import { drawPreflight, drawInspector } from "./details.js";
 import { askEnd, drawEnding } from "./finish.js";
@@ -103,9 +103,8 @@ export function route() {
   S.view = v === "activity" || v === "inspector" ? v : "workbench";
   drawLedger();
   drawSignIn();
-  drawEarlier();
   loadRecovery();
-  if (S.view === "workbench") drawWorkbench();
+  if (S.view === "workbench") drawWork();
   else if (S.view === "activity") drawActivity();
   else drawInspector();
 }
@@ -125,6 +124,7 @@ async function start() {
   openEvents();
   // The user comes back from the editor to this page.
   window.addEventListener("focus", loadEditor);
+  window.addEventListener("keydown", toMessage);
   window.addEventListener("hashchange", () => {
     if (S.ending || S.view === "preflight") return;
     route();

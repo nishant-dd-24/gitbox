@@ -35,9 +35,10 @@ type fakeWS struct {
 	unsaved app.EditorState            // what the editor holds
 	took    []string                   // conflicted files settled, and how
 	backup  backupRig
-	around  int   // how often the history was read for the state in words
-	stErr   error // when set, Status fails with it
-	getErr  error // when set, GetLatestNow fails with it
+	around  int      // how often the history was read for the state in words
+	apart   []string // files of a chosen page that are left out
+	stErr   error    // when set, Status fails with it
+	getErr  error    // when set, GetLatestNow fails with it
 }
 
 // What stands in for a combination: st.Files has the conflicts.
@@ -110,6 +111,17 @@ func (f *fakeWS) Around(ctx context.Context, st *gitop.Status) (*gitop.Commit, [
 	return &gitop.Commit{ID: "dddddddddddd", Subject: "Old work", Author: "Asha Kulkarni", When: time.Now().Unix()}, news, nil
 }
 
+func (f *fakeWS) UndoCheckpoint(ctx context.Context, id string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.saved) == 0 {
+		return "", &app.Problem{Kind: app.ProblemInput, What: "That checkpoint is not the newest one any more, so it stays."}
+	}
+	m := f.saved[len(f.saved)-1]
+	f.saved = f.saved[:len(f.saved)-1]
+	return m, nil
+}
+
 func (f *fakeWS) Me() string { return "Asha Kulkarni" }
 
 func (f *fakeWS) editor() *app.EditorLink {
@@ -148,7 +160,7 @@ func (f *fakeWS) PlanCheckpoint(ctx context.Context, paths []string) (*app.Check
 			return nil, err
 		}
 	}
-	return &app.CheckpointPlan{Branch: "main", Files: f.st.Files, New: []string{"n.txt"}, Suggestion: "Update a.go", Editor: f.unsaved}, nil
+	return &app.CheckpointPlan{Branch: "main", Files: f.st.Files, New: []string{"n.txt"}, Suggestion: "Update a.go", Editor: f.unsaved, Apart: f.apart}, nil
 }
 
 func (f *fakeWS) Checkpoint(ctx context.Context, p *app.CheckpointPlan, message string) (*gitop.Saved, error) {
@@ -197,6 +209,9 @@ func (f *fakeWS) Branches(ctx context.Context) (*gitop.Branches, error) {
 }
 
 func (f *fakeWS) History(ctx context.Context, rev string, limit int) (*gitop.Log, error) {
+	if limit == 1 { // a checkpoint asks for the one before it
+		return &gitop.Log{Commits: []gitop.Commit{{ID: rev, Parents: []string{"dddddddddddd"}}}}, nil
+	}
 	if f.hist != nil {
 		return f.hist, nil
 	}
@@ -429,7 +444,7 @@ func TestAPISaveReviewThenRun(t *testing.T) {
 		t.Errorf("empty message: %d %v", code, out)
 	}
 	code, out := r.call("POST", "/api/run", map[string]string{"id": rv["id"].(string), "text": "Fix the parser"})
-	if code != 200 || !strings.Contains(text(out), "Saved checkpoint 01234567.") || len(r.ws.saved) != 1 || r.ws.saved[0] != "Fix the parser" {
+	if code != 200 || !strings.Contains(text(out), "Saved “Fix the parser” as 01234567") || len(r.ws.saved) != 1 || r.ws.saved[0] != "Fix the parser" {
 		t.Fatalf("%d %v %v", code, out, r.ws.saved)
 	}
 	// A review runs once.
@@ -514,14 +529,14 @@ func TestAPIUploadGetDiscard(t *testing.T) {
 	if rv["yes"] != "Push 2 checkpoints" || rv["network"] != true || !strings.Contains(text(rv["lines"]), "1 changed file not in a checkpoint will stay on this computer.") {
 		t.Fatalf("%v", rv)
 	}
-	if code, out := r.call("POST", "/api/run", map[string]string{"id": rv["id"].(string)}); code != 200 || r.ws.uploads != 1 || !strings.Contains(text(out), "GitHub now has it at bbbbbbbb") {
+	if code, out := r.call("POST", "/api/run", map[string]string{"id": rv["id"].(string)}); code != 200 || r.ws.uploads != 1 || !strings.Contains(text(out), "GitHub now has main at bbbbbbbb") {
 		t.Fatalf("%d %v", code, out)
 	}
 	_, rv = r.call("POST", "/api/plan", map[string]any{"op": "get"})
 	if r.ws.gets != 0 {
 		t.Fatal("reviewing got the latest")
 	}
-	if code, out := r.call("POST", "/api/run", map[string]string{"id": rv["id"].(string)}); code != 200 || !strings.Contains(text(out), "Got 1 new checkpoint on main:") {
+	if code, out := r.call("POST", "/api/run", map[string]string{"id": rv["id"].(string)}); code != 200 || !strings.Contains(text(out), "Got 1 new checkpoint") {
 		t.Fatalf("%d %v", code, out)
 	}
 	_, rv = r.call("POST", "/api/plan", map[string]any{"op": "discard", "paths": []string{"a.go"}})

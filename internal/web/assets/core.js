@@ -6,10 +6,9 @@ import { lostContact } from "./live.js";
 
 export const S = {
   csrf: "", state: null, view: "", status: null, recovery: null,
-  selected: new Set(), known: null, shown: "", message: "",
-  busy: "", lastNote: "", signIn: null, tick: 0,
-  pane: "files", paneMode: "diff", review: null, filter: "all",
-  diffSeq: 0, ending: false, events: null, diagnosis: null,
+  selected: new Set(), known: null, open: new Map(), message: "",
+  busy: "", doing: "", lastNote: "", signIn: null, tick: 0,
+  review: null, told: null, filter: "all", ending: false, events: null, diagnosis: null,
 };
 
 // el builds an element. Strings among the children become text nodes.

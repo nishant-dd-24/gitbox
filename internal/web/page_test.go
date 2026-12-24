@@ -42,7 +42,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 		after func(*testing.T, *apiRig)
 	}{
 		{name: "workbench", after: func(t *testing.T, r *apiRig) {
-			if len(r.ws.saved) != 1 || r.ws.saved[0] != "Update a.go" {
+			if len(r.ws.saved) != 1 || r.ws.saved[0] != "Second try" {
 				t.Errorf("checkpoints saved: %q", r.ws.saved)
 			}
 			if len(r.ws.discard) != 0 {
@@ -110,11 +110,12 @@ func TestPageDrawsEveryView(t *testing.T) {
 		{name: "backup", mod: func(o *Options) {
 			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact.", "Second fact.", "Third fact."}, Managed: true}
 			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
+			o.Now = func() time.Time { return time.Date(2026, 12, 25, 14, 0, 0, 0, time.Local) }
 			o.Backup = backupLink(o.App.(*fakeWS))
 			o.Last = func(context.Context) ([]string, bool) {
 				return []string{"NOT on GitHub: 2 files with changes in no checkpoint. It is only on this PC, in C:\\x.", "The backup did not work: Gitbox cannot reach GitHub.", "You are signed out."}, false
 			}
-		}, after: func(t *testing.T, r *apiRig) {
+		}, ws: func(ws *fakeWS) { ws.st.Files = nil }, after: func(t *testing.T, r *apiRig) {
 			if got := strings.Join(r.ws.backup.calls, " "); got != "later signin bring:one bring:one delete:two signout" {
 				t.Errorf("the page asked for %q", got)
 			}
@@ -124,6 +125,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 		{name: "typing", mod: func(o *Options) {
 			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact."}, Managed: true}
 			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
+			o.App.(*fakeWS).st.Files = nil
 			o.Backup = backupLink(o.App.(*fakeWS))
 			at := time.Date(2026, 12, 23, 9, 5, 0, 0, time.Local)
 			left := []app.EarlierBackup{{ID: "new", Time: at, Local: true, Unsaved: []string{"Default.aspx.cs", "Site.css"}}, {ID: "old", Time: at.Add(-time.Hour), Local: true, Unsaved: []string{"Site.css"}}}

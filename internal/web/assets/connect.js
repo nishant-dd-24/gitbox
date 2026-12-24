@@ -1,11 +1,12 @@
 // The sign-in to GitHub, and the backup that needs it (spec B). No QR yet,
 // P-ADR-12 waits.
 
-import { S, el, byId, fill, update, button, api } from "./core.js";
-import { plural, mmss } from "./words.js";
-import { problem, lines, focusHeading } from "./parts.js";
-import { drawRail } from "./work.js";
-import { nextStep, runReview } from "./review.js";
+import { S, el, byId, fill, button, api } from "./core.js";
+import { mmss } from "./words.js";
+import { problem, working, focusHeading } from "./parts.js";
+import { drawAll, drawTask, loadStatus, showChanges } from "./work.js";
+import { drawFacts } from "./facts.js";
+import { runReview, tell } from "./review.js";
 import { askEnd } from "./finish.js";
 
 export function drawSignIn() {
@@ -20,13 +21,8 @@ export function drawSignIn() {
   const backup = S.state && S.state.backup;
   const later = backup ? button("Not now", async () => {
     later.disabled = true;
-    if (S.review) S.review.waiting = false;
-    S.endWaits = false;
-    try {
-      await api("backup/later", {});
-    } catch (e) {
-      later.disabled = false; // the code runs out by itself
-    }
+    await putOff();
+    later.disabled = false;
   }) : null;
   const code = el("p", { class: "code", text: c.code });
   const left = el("p", { class: "when", role: "timer", "aria-live": "off" });
@@ -63,111 +59,116 @@ export function drawSignIn() {
   S.wantCode = false;
 }
 
-// ---- The backup to GitHub (Managed Mode): where it stands is beside
-// the files, and earlier backups are above them. ----
+// ---- Signing in and out, and work from elsewhere (Managed Mode). ----
 
-// signInButton starts a sign-in to GitHub. The keyboard goes to the code
-// once it is there.
+// signIn starts a sign-in to GitHub. The keyboard goes to the code once it
+// is there.
+export async function signIn() {
+  if (S.view === "end") S.endWaits = true;
+  if (S.signIn) return focusHeading(byId("signin")); // the code is there
+  S.wantCode = true;
+  S.stepProblem = null;
+  try {
+    await api("backup/signin", {});
+  } catch (e) {
+    S.wantCode = false;
+    S.stepProblem = e;
+    drawTask();
+  }
+}
+
 export function signInButton(cls, text) {
-  const b = button(text || "Sign in to GitHub", async (ev) => {
-    if (S.view === "end") S.endWaits = true;
-    if (S.signIn) return focusHeading(byId("signin")); // the code is there
-    const pressed = ev.currentTarget;
-    pressed.disabled = true;
-    S.wantCode = true;
-    try {
-      await api("backup/signin", {});
-    } catch (e) {
-      S.wantCode = false;
-      pressed.disabled = false;
-    }
-  }, cls);
+  const b = button(text || "Sign in to GitHub", signIn, cls);
   b.disabled = S.ending;
   return b;
 }
 
-export function backupNote() {
+// putOff is "Not now": what waits for the sign-in does not wait on.
+export async function putOff() {
+  if (S.review) S.review.waiting = false;
+  S.endWaits = false;
+  S.pressed = true;
+  try {
+    await api("backup/later", {});
+  } catch (e) {
+    S.stepProblem = e;
+    drawTask();
+  }
+}
+
+export function signOutButton() {
   const b = S.state && S.state.backup;
-  if (!b) return null;
-  const out = button(S.signingOut ? "Signing out" : "Sign out of GitHub", async () => {
+  if (!b || !b.signOut) return null;
+  const out = button(S.signingOut ? working("Sign out of GitHub", "Signing out\u2026") : "Sign out of GitHub", async () => {
+    if (S.signingOut) return;
     S.signingOut = true;
-    drawRail();
+    S.stepProblem = null;
+    drawFacts();
     let b = null;
-    let failed = null;
     try {
       b = (await api("backup/signout", {})).backup;
     } catch (e) {
-      failed = e;
+      S.stepProblem = e;
     }
     S.signingOut = false;
     gotBackup(b || S.state.backup);
-    const here = byId("backup-note");
-    if (failed && here) here.append(problem(failed));
-  });
-  out.disabled = !!S.signingOut || S.ending;
-  return el("div", { id: "backup-note", class: "editor-note", role: b.safe ? null : "status" },
-    b.words.map((w) => el("p", { class: (b.safe ? "second" : "warn") + " small", text: w })),
-    b.signIn ? el("div", { class: "actions" }, signInButton()) : null,
-    b.signOut ? el("div", { class: "actions" }, out) : null);
+    if (S.view === "workbench") loadStatus();
+  }, "small");
+  out.disabled = S.ending;
+  return out;
 }
-
-// ---- Databases (Managed Mode): Git ignores them, and a copy is a file
-// like any other. ----
 
 export function gotBackup(b) {
   S.state.backup = b;
-  drawEarlier();
-  if (S.view === "workbench" && S.status) drawRail();
+  if (S.view === "workbench") drawFacts();
   connected();
 }
 
-export function drawEarlier() {
-  const box = byId("earlier");
-  const b = S.state && S.state.backup;
-  const e = b && b.earlier[0];
-  const told = S.earlier || {};
-  if (S.ending || S.view === "preflight" || S.view === "end" || (!e && !told.lines)) {
-    box.hidden = true;
-    return;
+// ---- Work from another PC, or typing that was never saved: the state
+// offers it, and these carry the answer out. ----
+
+const earlier = () => S.state.backup && S.state.backup.earlier[0];
+
+async function answer(path, doing) {
+  const e = earlier();
+  if (!e || S.doing) return;
+  S.doing = doing;
+  S.pressed = true;
+  S.stepProblem = null;
+  drawAll();
+  let r = { said: "", lines: [] };
+  try {
+    r = await api(path, { id: e.id });
+    if (r.backup) S.state.backup = r.backup;
+    S.dropping = false;
+  } catch (x) {
+    S.stepProblem = x;
   }
-  const act = (path) => async () => {
-    S.earlier = { id: e.id, working: true };
-    drawEarlier();
-    try {
-      const r = await api(path, { id: e.id });
-      S.earlier = { lines: r.lines };
-      if (r.backup) S.state.backup = r.backup;
-    } catch (x) {
-      S.earlier = { id: e.id, problem: x };
-    }
-    drawEarlier();
-  };
-  const set = (v) => () => {
-    S.earlier = v;
-    drawEarlier();
-  };
-  if (told.lines) {
-    update(box, el("div", { class: "strip-text", role: "status" }, lines(told.lines)), el("div", { class: "actions" }, button("Close", set(null))));
-    box.hidden = false;
-    return;
-  }
-  const mine = told.id === e.id ? told : {};
-  const others = b.earlier.length - 1;
-  const bring = button(mine.working ? "Working" : "Bring it back", act("backup/bring"));
-  const del = e.local ? button("Keep the saved version", act("backup/delete")) : button("Delete the backup", set({ id: e.id, sure: true }));
-  const sure = button("Delete it for good", act("backup/delete"), "danger");
-  for (const x of [bring, del, sure]) x.disabled = !!mine.working || !!S.busy;
-  update(box,
-    el("div", { class: "strip-text" },
-      el("p", {}, e.words, others > 0 ? el("span", { class: "second", text: " " + plural(others, "older backup") + " after this one." }) : null),
-      mine.sure ? el("p", { class: "danger", text: "This deletes the backup on GitHub. Nobody can bring it back after that." }) : null,
-      mine.problem ? problem(mine.problem) : null,
-      mine.problem && mine.problem.do !== "again" ? el("div", { class: "actions" }, nextStep(mine.problem, act("backup/bring"))) : null),
-    mine.sure ? el("div", { class: "actions" }, sure, button("Keep it", set(null))) : el("div", { class: "actions" }, bring, del));
-  box.hidden = false;
+  await tell(r);
 }
 
-// ---- The recovery strip (spec C) and a snapshot's page. ----
+export const bring = () => answer("backup/bring", "bring");
+
+// drop declines it. What only GitHub has is gone then, so that asks once.
+export function drop() {
+  if (!earlier()) return;
+  if (earlier().local) return answer("backup/delete", "decline");
+  S.dropping = true;
+  S.pressed = true;
+  drawAll();
+  focusHeading(byId("task"));
+}
+
+export function dropTask() {
+  const on = S.doing === "decline";
+  const go = button(on ? working("Delete the backup", "Deleting\u2026") : "Delete the backup", () => answer("backup/delete", "decline"), "danger filled");
+  const keep = button("Keep it", showChanges);
+  keep.disabled = on;
+  return [el("div", { class: "lead", "data-key": "lead" }, el("h1", { id: "headline", tabindex: "-1", text: "Delete this backup on GitHub?" }),
+    el("p", { text: "Nobody can bring it back after that. The files in this folder stay as they are." })),
+  S.stepProblem ? problem(S.stepProblem) : null,
+  el("div", { class: "actions next", "data-key": "drop" }, go, keep)];
+}
 
 // connected goes on with what was refused for want of a sign-in, once:
 // refused again, it waits for a button.
@@ -179,5 +180,5 @@ function connected() {
     if (S.endWaits) askEnd();
     return;
   }
-  if (rv && rv.waiting && !rv.running) runReview();
+  if (rv && rv.waiting && !S.doing) runReview();
 }

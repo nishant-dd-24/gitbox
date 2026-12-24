@@ -3,9 +3,8 @@
 
 import { S, el, byId, fill } from "./core.js";
 import { managedMode } from "./words.js";
-import { drawSignIn, gotBackup, drawEarlier } from "./connect.js";
-import { loadStatus, drawActions } from "./work.js";
-import { drawReview } from "./review.js";
+import { drawSignIn, gotBackup } from "./connect.js";
+import { loadStatus, drawAll } from "./work.js";
 import { loadRecovery } from "./history.js";
 import { drawInspector } from "./details.js";
 import { drawEnding } from "./finish.js";
@@ -109,9 +108,12 @@ export function openEvents() {
     S.signIn = c;
     drawSignIn();
     if (S.state.backup) gotBackup(S.state.backup);
-    if (S.view === "workbench" && S.paneMode === "review" && S.review && S.review.refused) drawReview(); // its button
   });
   on("backup", gotBackup);
+  on("next", (n) => {
+    if (S.status) S.status.next = n;
+    drawAll();
+  });
   on("teardown", (t) => {
     S.state.teardowns.push(t);
     if (!t.destroyed) S.state.broken++;
@@ -128,16 +130,15 @@ export function openEvents() {
     S.busy = what || "";
     if (!S.busy) S.lastNote = "";
     drawBusy();
-    if (S.view === "workbench") drawActions();
-    drawEarlier();
+    drawAll();
     if (was && !S.busy && !S.ending) {
       loadRecovery();
-      if (S.view === "workbench") loadStatus();
+      if (S.view === "workbench" && !S.doing) loadStatus();
     }
   });
   // Trusted Mode: another program changed the repository.
   on("changed", () => {
-    if (S.view === "workbench" && !S.busy && !S.ending) loadStatus();
+    if (S.view === "workbench" && !S.busy && !S.doing && !S.ending) loadStatus();
   });
   on("ending", () => { if (!S.endAsked) drawEnding(null, false); });
   es.onerror = () => lostContact(3000);

@@ -3,8 +3,16 @@
 import { S, el, byId } from "./core.js";
 import { plain } from "./words.js";
 
+// sign copies one of the drawn signs from the page (DESIGN_SYSTEM.md, 6.13).
+// The words beside it say the same.
+export const sign = (name) => byId("sign-" + name).content.firstElementChild.cloneNode(true);
+
+// working is a label while its button works: the old one still takes its
+// place, so the button keeps its width.
+export const working = (label, now) => el("span", { class: "working" }, el("span", { class: "was", "aria-hidden": "true", text: label }), el("span", { text: now }));
+
 export function problem(p) {
-  return el("div", { class: "problem", role: "alert" },
+  return el("div", { class: "problem", role: "alert" }, sign("stop"),
     el("p", { class: "what", text: p.what || "Gitbox could not do that." }),
     p.safe ? el("p", { text: p.safe }) : null,
     p.next ? el("p", { text: p.next }) : null,
@@ -44,5 +52,3 @@ export function focusHeading(node) {
     h.focus({ preventScroll: false });
   }
 }
-
-// ---- The ledger bar (spec C; disclosure matrix, top ledger). ----

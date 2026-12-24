@@ -181,8 +181,8 @@ const textSizes = () => {
     if (!e.getClientRects().length || e.closest(".visually-hidden, option")) continue;
     const size = parseFloat(getComputedStyle(e).fontSize);
     if ([...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && size < 13) say(e, "is " + size + " pixels");
-    if (e.tagName === "P" && !e.className && !e.closest(".small, .editor-note") && size !== 16) say(e, "is a sentence of " + size + " pixels");
-    if (e.tagName === "BUTTON" && !e.matches(".link, .open, .small")) {
+    if (e.tagName === "P" && !e.className && !e.closest(".small, .where, .told") && size !== 16) say(e, "is a sentence of " + size + " pixels");
+    if (e.tagName === "BUTTON" && !e.matches(".link, .row, .small")) {
       const h = Math.round(e.getBoundingClientRect().height);
       if (size !== 15) say(e, "is a button with text of " + size + " pixels");
       if (h < 36) say(e, "is a button " + h + " pixels high");
@@ -205,8 +205,9 @@ const edges = () => {
       const r = ratio(rgb(getComputedStyle(e, "::placeholder").color).c, paper(e));
       if (r < 4.5) out.push(e.tagName.toLowerCase() + "#" + e.id + ": the words in the empty field have " + r.toFixed(2) + " to 1");
     }
-    const edge = rgb(getComputedStyle(e).borderTopColor).c;
-    for (const [where, p] of [["inside", paper(e)], ["around", paper(e.parentElement)]]) {
+    const field = e.closest(".composer") || e; // its edge is that of the box
+    const edge = rgb(getComputedStyle(field).borderTopColor).c;
+    for (const [where, p] of [["inside", paper(e)], ["around", paper(field.parentElement)]]) {
       const r = ratio(edge, p);
       if (r < 3) out.push(e.tagName.toLowerCase() + "#" + e.id + ": " + r.toFixed(2) + " to 1 against what is " + where);
     }
@@ -237,13 +238,13 @@ const checks = {
       const b = await p.eval(box, "button.primary");
       const at = p.name + ", Work, " + w + "x" + h;
       if (!b) fail("UX-01", at + ": there is no main button");
-      else if (b.top < 0 || b.bottom > b.h || b.left < 0 || b.right > b.w) fail("UX-01", at + ': "' + b.text + '" ends at ' + b.bottom + " of " + b.h);
+      else if (b.top < 0 || b.bottom > 370 || b.left < 0 || b.right > b.w) fail("UX-01", at + ': "' + b.text + '" ends at ' + b.bottom + " of " + b.h);
       await p.shot(p.name + "-" + w);
     }
     // Twice the text size: what is to do comes before what is to read.
     await p.size(640, 400, 2);
     await p.still();
-    const b = await p.eval(box, "button.primary"), list = await p.eval(box, "li.file");
+    const b = await p.eval(box, "button.primary"), list = await p.eval(box, "button.row");
     if (b && list && b.top > list.top) fail("UX-01", p.name + ', Work at 200 %: "' + b.text + '" comes after the list of files');
     await p.shot(p.name + "-200");
   },
@@ -316,14 +317,23 @@ const checks = {
     };
     await p.size(1280, 800);
     await p.go();
-    await p.press("Save checkpoint");
-    await p.until(() => !!document.getElementById("review-msg"), 5000);
+    await look("connect");
+    await p.press("Not now");
+    await p.until(() => !!document.getElementById("msg"), 5000);
+    await p.press("Undo changes");
+    await p.until(() => /Undo which/.test(document.getElementById("headline").textContent), 5000);
     await p.still();
-    await look("review");
-    await p.press("Save checkpoint", "#pane");
-    if (!(await p.until(() => /does not know your name/.test(document.getElementById("pane").innerText), 5000))) fail("UX-12", "a save without a name is not refused");
+    await look("undo");
+    await p.press("Keep my changes");
+    // Every kind of row, open: before and now, a new file, one of many files.
+    await p.press("Register pageRegister.aspx, Register.aspx.cs, Register.aspx.designer.csNew");
+    await p.until(() => !!document.querySelector(".ba"), 5000);
+    await p.still();
+    await look("open");
+    await p.press("Save checkpoint");
+    if (!(await p.until(() => /does not know your name/.test(document.getElementById("task").innerText), 5000))) fail("UX-12", "a save without a name is not refused");
     await look("refused");
-    const b = await p.eval(box, "#pane button.primary");
+    const b = await p.eval(box, "#task button.primary");
     if (!b || b.top < 0 || b.bottom > b.h) fail("UX-12", "the button that leads on is not on the first screen: " + JSON.stringify(b));
     await p.press("End session", "header");
     await p.until(() => /End anyway/.test(document.body.innerText), 5000);
@@ -380,14 +390,18 @@ const checks = {
     };
     await typeInto("msg", "the message box, while files change");
     // The keyboard on a row of the list, while a new file comes above it.
-    const row = await p.eval(() => { const b = document.querySelectorAll("li.file button.open")[2]; b.focus(); return b.closest("li").dataset.file; });
+    const row = await p.eval(() => { const b = document.querySelectorAll("button.row")[2]; b.focus(); return b.dataset.row; });
     await p.tell("add");
-    if (!(await p.until(() => /About\.aspx/.test(document.getElementById("files").innerText), 5000))) fail("UX-02", "the list does not show a new file");
+    if (!(await p.until(() => /About\.aspx/.test(document.getElementById("changes").innerText), 5000))) fail("UX-02", "the list does not show a new file");
     await p.still();
-    const now = await p.eval(() => { const li = document.activeElement && document.activeElement.closest("li.file"); return li && li.dataset.file; });
+    const now = await p.eval(() => { return document.activeElement && document.activeElement.dataset.row; });
     if (now !== row) fail("UX-02", "the list, after a new file came: the keyboard is on " + now + ", not on " + row);
-    await p.press("Save checkpoint");
-    if (await p.until(() => !!document.getElementById("review-msg"), 5000)) await typeInto("review-msg", "the review's box, while files change");
+    // Two arrows and Enter open the row two below.
+    await p.key("ArrowDown", 40);
+    await p.key("ArrowDown", 40);
+    await p.key("Enter", 13, "\r");
+    if (!(await p.until(() => document.activeElement.getAttribute("aria-expanded") === "true", 3000))) fail("UX-38", "the keyboard does not open a row");
+    await p.still();
     await p.shot("typing");
   },
 

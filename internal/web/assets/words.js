@@ -35,5 +35,3 @@ export const say = (git, student) => (plain() ? student : git);
 export function managedMode() {
   return !!(S.state && S.state.trusted && S.state.trusted.managed);
 }
-
-// ---- Taking the project off this PC (Managed Mode). ----

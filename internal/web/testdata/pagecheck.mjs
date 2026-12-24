@@ -129,8 +129,16 @@ class Element extends Node {
   addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
   set onclick(f) { this._onclick = f; }
   get onclick() { return this._onclick; }
-  dispatch(type) {
-    const ev = { type, target: this, currentTarget: this, preventDefault() {} };
+  get content() { return this; } // of a template
+  get firstElementChild() { return this.children[0] || null; }
+  cloneNode() {
+    const e = new Element(this.tagName);
+    for (const [k, v] of this.attrs) e.setAttribute(k, v);
+    for (const c of this.childNodes) e.append(c.nodeType === 3 ? new Text(c.data) : c.cloneNode());
+    return e;
+  }
+  dispatch(type, more = {}) {
+    const ev = { type, target: this, currentTarget: this, preventDefault() {}, ...more };
     for (const f of this.listeners[type] || []) f.call(this, ev);
     if (type === "click" && this._onclick) this._onclick(ev);
   }
@@ -209,7 +217,7 @@ function parse(html, into) {
     const e = new Element(tag);
     for (const a of m[2].matchAll(/([\w-]+)(?:="([^"]*)")?/g)) e.setAttribute(a[1], a[2] ?? "");
     cur.append(e);
-    if (!voids.has(tag)) cur = e;
+    if (!voids.has(tag) && !m[0].endsWith("/>")) cur = e;
   }
 }
 
@@ -360,7 +368,7 @@ function audit(step) {
   // Nor what Git calls things (F-07; the list is that of words_test.go). The
   // Inspector may, and so may what is behind "Details", and names of files.
   if (doc.getElementById("isolation").textContent.startsWith("Managed Mode") && doc.getElementById("level").value === "beginner" && hash !== "#inspector") {
-    const skip = (n) => n.tagName === "DETAILS" || n.tagName === "TEXTAREA" || n.id === "isolation" || n.id === "ledger" || /\b(name|dir|mono|path|commit|t)\b/.test(n.className || "") || (n.hidden === true);
+    const skip = (n) => n.tagName === "DETAILS" || n.tagName === "TEXTAREA" || n.id === "isolation" || n.id === "ledger" || /\b(name|dir|mono|path|commit|t|n|f)\b/.test(n.className || "") || (n.hidden === true);
     const read = (n) => n.childNodes.map((c) => (c.nodeType === 3 ? c.data : skip(c) ? "" : read(c))).join(" ");
     const said = read(doc.body).replace(/"Create Git Repository"/g, "");
     const w = said.match(/.{0,60}\b(git|origin\/\S*|HEAD|staged|tracked|untracked|diff|hunks?|revert(ed)?|reset|amend(ed)?|commit(s|ted)?|snapshots?|sandbox(es)?|repositor(y|ies)|workspaces?|merg(e|es|ed|ing)|conflicts?|branch(es)?|fetch(ed)?|push(ed)?|pull|rebase|abort|recovery strip)\b.{0,60}/i);
@@ -655,57 +663,80 @@ async function go(h) {
 
 // ---- Scenarios. ----
 
+const headline = () => doc.getElementById("headline").textContent;
+const mainAct = () => doc.body.querySelectorAll("main button.primary").filter(visible).map((b) => b.textContent.trim()).join("|");
+const facts = () => shown(doc.getElementById("where"));
+const rowNamed = (name) => doc.body.querySelectorAll("button.row").find((b) => b.querySelector(".n").textContent === name);
+async function until(what, f, ms = 3000) {
+  for (let t = 0; t < ms; t += 50) {
+    if (f()) return settle();
+    await sleep(50);
+  }
+  expect(false, what + "; the page shows: " + shown().slice(0, 700));
+}
+
 const scenarios = {
-  // The workbench, a checkpoint, undo, activity, inspector, ending.
+  // Work, a checkpoint and its way back, undoing, activity, inspector, end.
   async workbench() {
     expect(doc.getElementById("ledger").hidden === false, "the ledger bar is hidden");
     expect(doc.getElementById("isolation").textContent === "Isolated · bwrap", "beginner ledger: " + doc.getElementById("isolation").textContent);
-    expect(doc.body.querySelectorAll("li.file").length === 3, "three files listed");
+    expect(headline() === "You changed 3 files since your last checkpoint" && mainAct() === "Save checkpoint", "the task: " + headline() + ", " + mainAct());
+    expect(doc.title === "3 files to save, hello", "the window's title: " + doc.title);
+    expect(doc.body.querySelectorAll("button.row").length === 3 && rowNamed("a.go").textContent.includes("1 place"), "three rows, with the places counted: " + shown(doc.getElementById("changes")));
+    expect(facts().includes("3 files are in no checkpoint yet") && facts().includes("2 checkpoints to upload") && facts().includes("On main"), "the facts: " + facts());
     expect(has("Nothing has been lost."), "no recovery strip");
     expect(!buttonNamed("Discard snapshot"), "a beginner sees Discard snapshot");
-    expect(doc.body.querySelectorAll(".dl.add").length === 1 && doc.body.querySelectorAll(".dl.del").length === 1, "the diff's lines");
-    expect(buttonNamed("Save checkpoint") && buttonNamed("Save checkpoint").className === "primary", "Save checkpoint is not the primary action");
     audit("workbench");
-    // Choosing no files disables saving and undoing.
-    doc.getElementById("pick-all").click();
+    // Leaving everything out disables saving, and says why.
+    await press("Leave something out");
+    for (const c of doc.body.querySelectorAll("#changes input")) c.click();
     await settle();
-    expect(buttonNamed("Save checkpoint").disabled && buttonNamed("Undo changes").disabled, "nothing chosen, yet Save or Undo is enabled");
-    expect(has("0 of 3 files chosen"), "the count of chosen files");
-    doc.getElementById("pick-all").click();
+    expect(buttonNamed("Save checkpoint").disabled && has("Choose at least one file below."), "nothing chosen, yet Save is enabled");
+    audit("nothing chosen");
+    await press("Choose everything again");
+    expect(!buttonNamed("Save checkpoint").disabled && !doc.body.querySelector("#changes input"), "everything chosen again");
+    // A row opens in place, and the list is one stop for the keyboard.
+    rowNamed("a.go").click();
     await settle();
-    // One file's diff.
-    doc.body.querySelectorAll("li.file button.open")[0].click();
-    await settle();
-    expect(doc.body.querySelector("#pane h2").textContent === "a.go", "the diff names the file shown");
-    const ed = doc.body.querySelector("#pane .edit-cmd code");
+    expect(doc.body.querySelectorAll(".dl.add").length === 1 && doc.body.querySelectorAll(".dl.del").length === 1, "the diff's lines");
+    const ed = doc.body.querySelector("#changes .edit-cmd code");
     expect(ed && ed.textContent === "gitbox edit --config '/home/n/my config.json' octo/hello -- a.go", "the command that edits the file: " + (ed && ed.textContent));
-    expect(!doc.body.querySelectorAll("#pane button").some((b) => /edit/i.test(b.textContent)), "the page offers to start an editor");
-    audit("one file");
-    // Save: review, then run.
+    expect(rowNamed("a.go").getAttribute("aria-expanded") === "true", "an open row does not say so");
+    const stops = () => doc.body.querySelectorAll("button.row").filter((b) => b.getAttribute("tabindex") === "0").length;
+    rowNamed("a.go").focus();
+    rowNamed("a.go").dispatch("keydown", { key: "ArrowDown" });
+    expect(doc.activeElement === rowNamed("new.txt") && stops() === 1, "the arrow does not move to the next row");
+    audit("one row open");
+    rowNamed("a.go").click();
+    // One press saves, with a message of Gitbox's if there is none.
     await press("Save checkpoint");
-    expect(has("Save a checkpoint") && has("It will save 3 files"), "the review of a checkpoint");
-    expect(doc.getElementById("review-msg").value === "Update a.go", "the suggested message");
-    audit("review");
-    const yes = doc.body.querySelectorAll("#pane button").find((b) => b.textContent === "Save checkpoint");
-    yes.click();
+    expect(has("Saved “Update a.go” as 01234567") && buttonNamed("Undo") && !doc.getElementById("review-msg"), "the result of a checkpoint: " + shown().slice(0, 600));
+    audit("saved");
+    await press("Undo");
+    expect(has("Took back “Update a.go”. Its changes are among your files again.") && doc.getElementById("msg").value === "Update a.go" && !buttonNamed("Undo"), "taking it back: " + shown().slice(0, 600));
+    audit("taken back");
+    doc.getElementById("msg").value = "Second try"; doc.getElementById("msg").dispatch("input");
+    doc.getElementById("msg").dispatch("keydown", { key: "Enter", ctrlKey: true });
     await settle();
-    expect(has("Save a checkpoint: done") && has("Saved checkpoint 01234567."), "the result of a checkpoint");
-    audit("result");
-    await press("Back to changes");
-    // Undo: a danger review; going back runs nothing.
+    expect(has("Saved “Second try”") && doc.getElementById("msg").value === "", "Ctrl+Enter does not save");
+    // Undoing asks which, and going back undoes nothing.
     await press("Undo changes");
-    expect(doc.body.querySelector(".danger-review") && has("This undoes every change"), "the undo review is not marked as danger");
-    audit("undo review");
-    await press("Go back");
+    expect(headline() === "Undo which changes?" && buttonNamed("Undo changes to 3 files").className === "danger filled" && has("Files that are new since then are deleted."), "the question before undoing: " + shown().slice(0, 600));
+    audit("undo, the question");
+    doc.body.querySelectorAll("#changes input")[1].click();
+    await settle();
+    expect(buttonNamed("Undo changes to 2 files"), "the button names the number");
+    await press("Keep my changes");
+    expect(mainAct() === "Save checkpoint" && !doc.body.querySelector("#changes input"), "back at the work");
     // The recovery strip's snapshot.
     await press("Review changes");
-    expect(has("Recovery snapshot 20270105-abc") && has("Restore into a new folder"), "the snapshot page");
+    await until("the snapshot page", () => has("Recovery snapshot 20270105-abc") && has("Restore into a new folder"));
     expect(!buttonNamed("Delete this snapshot for good"), "a beginner can delete a snapshot");
     await press("Restore into a new folder");
     expect(has("/tmp/restored-20270105-abc"), "where the snapshot was restored");
     audit("snapshot");
+    await press("Back to the list");
     // Activity.
-    await go("#activity");
     expect(has("REMOTE · PUBLISHED") && has("LOCAL · REVERSIBLE"), "reversibility labels");
     expect(has("main (current)") && has("↑2 ↓0"), "the work areas");
     expect(has("1 line of the activity log could not be read and is left out."), "unreadable lines are not counted");
@@ -729,11 +760,11 @@ const scenarios = {
     await sleep(100);
     await settle();
     await go("#workbench");
-    expect(buttonNamed("Commit") && buttonNamed("Pull"), "expert labels");
+    expect(buttonNamed("Commit") && buttonNamed("Pull") && buttonNamed("Discard changes"), "expert labels");
     expect(doc.getElementById("isolation").textContent.startsWith("bwrap · strict · 1/2 enforced"), "expert ledger: " + doc.getElementById("isolation").textContent);
     expect(buttonNamed("Discard snapshot"), "an expert does not see Discard snapshot");
     await press("Commit");
-    expect(has("Git command: git commit"), "the command preview at expert");
+    expect(has("Git command: git commit") && has("It will save 3 files") && doc.getElementById("review-msg").value === "Update a.go", "the command preview at expert");
     audit("expert review");
     await press("Go back");
     // Ending.
@@ -774,33 +805,30 @@ const scenarios = {
   },
 
   async extremes() {
-    expect(doc.body.querySelectorAll("li.file").length === 150, "150 files listed: " + doc.body.querySelectorAll("li.file").length);
-    expect(doc.body.querySelectorAll(".st-U").length === 1 && has("Stopped part-way through combining another branch"), "the conflict state");
-    const long = doc.body.querySelectorAll("li.file .dir").map((d) => d.textContent).find((t) => t.includes("…"));
-    expect(long && long.length === 44, "a long path is cut in the middle: " + long);
-    audit("150 files");
+    expect(doc.body.querySelectorAll("button.row").length === 40 && buttonNamed("Show 110 more"), "40 of 150 rows: " + doc.body.querySelectorAll("button.row").length);
+    expect(headline() === "Stopped part-way through combining another branch" && !mainAct(), "the conflict state: " + headline());
+    audit("40 rows");
+    await press("Show 110 more");
+    expect(doc.body.querySelectorAll("button.row").length === 150 && rowNamed("both.go").textContent.includes("Two versions") && doc.activeElement === doc.body.querySelectorAll("button.row")[40], "all 150");
+    audit("150 rows");
     await go("#activity");
     expect(shown().includes("x".repeat(300)), "a 500-character commit subject");
     audit("long subject");
   },
 
   async clean() {
-    expect(has("No changes since the last checkpoint"), "the clean summary");
-    const up = buttonNamed("Upload 2 checkpoints");
-    expect(up && up.className === "primary", "Upload 2 checkpoints is not the primary action");
-    expect(!doc.getElementById("msg"), "a message box with nothing to save");
-    const ed = doc.body.querySelector("#pane .edit-cmd code");
-    expect(has("Open the editor") && ed && ed.textContent === "gitbox edit --config '/home/n/my config.json' octo/hello", "the command that opens the editor");
+    expect(headline() === "2 checkpoints are not uploaded yet" && mainAct() === "Upload 2 checkpoints", "nothing to save, two to upload: " + headline());
+    expect(!doc.getElementById("msg") && doc.getElementById("changes").hidden, "a message box with nothing to save");
+    expect(facts().includes("Everything is in a checkpoint"), "the facts: " + facts());
     audit("clean");
     await press("Upload 2 checkpoints");
-    expect(has("This reaches GitHub"), "the upload review says it reaches GitHub");
-    audit("upload review");
+    expect(has("Uploaded 2 checkpoints; GitHub now has main at bbbbbbbb."), "the result of the upload: " + shown().slice(0, 500));
+    audit("uploaded");
   },
 
   async branch() {
-    expect(has("not uploaded yet") && !has("up to date"), "a branch that GitHub does not have: " + shown().slice(0, 400));
-    const up = buttonNamed("Upload this branch");
-    expect(up && up.className === "primary", "Upload this branch is not the primary action");
+    expect(headline() === "This is not on GitHub yet" && has("contact-form") && !has("up to date"), "a branch that GitHub does not have: " + shown().slice(0, 400));
+    expect(mainAct() === "Upload it", "uploading is not the main thing: " + mainAct());
     audit("new branch");
     await press("End session");
     for (let i = 0; i < 40 && !buttonNamed("Keep working"); i++) await sleep(50);
@@ -829,7 +857,7 @@ const scenarios = {
   async managed() {
     const speaks = () => /sandbox/i.test(shown());
     // Nothing is asked before the work (UX-18).
-    expect(!has("PREFLIGHT") && !has("How much should Gitbox show?") && buttonNamed("Save checkpoint") && doc.body.querySelectorAll("li.file").length === 3, "the first page is not the work: " + shown().slice(0, 400));
+    expect(!has("PREFLIGHT") && !has("How much should Gitbox show?") && buttonNamed("Save checkpoint") && doc.body.querySelectorAll("button.row").length === 3, "the first page is not the work: " + shown().slice(0, 400));
     expect(doc.getElementById("level-label").hidden, "the level is still in the bar");
     for (const v of ["#workbench", "#activity", "#inspector"]) {
       await go(v);
@@ -850,61 +878,54 @@ const scenarios = {
   },
 
   async typing() {
-    expect(has("When Gitbox ended here on 23 Dec 2026, 09:05, Default.aspx.cs, Site.css had typing that was not saved in Visual Studio."), "what was never saved is named");
-    expect(buttonNamed("Bring it back") && buttonNamed("Keep the saved version") && !buttonNamed("Delete the backup"), "the two ways on");
+    expect(headline() === "You typed something that was never saved" && has("When Gitbox ended here on 23 Dec 2026, 09:05, Default.aspx.cs, Site.css had typing that was not saved in Visual Studio."), "what was never saved is named: " + shown().slice(0, 500));
+    expect(mainAct() === "Bring it back" && buttonNamed("Keep the saved version") && !buttonNamed("Delete the backup"), "the two ways on");
     audit("typing, offered");
     await press("Bring it back");
-    expect(has("The work is back, on main."), "it is back");
-    await press("Close");
-    expect(has("on 23 Dec 2026, 08:05, Site.css had typing"), "the one before");
+    expect(has("The work is back, on main.") && has("on 23 Dec 2026, 08:05, Site.css had typing"), "it is back, and the one before: " + shown().slice(0, 500));
     await press("Keep the saved version");
-    expect(has("The files stay as they were saved. The text is still in the recovery copy from 23 Dec 2026, 08:05."), "declined");
+    expect(has("The files stay as they were saved. The text is still in the recovery copy from 23 Dec 2026, 08:05.") && !has("never saved"), "declined");
     audit("typing, declined");
-    await press("Close");
-    expect(doc.getElementById("earlier").hidden, "nothing more to offer");
   },
 
   async backup() {
     expect(has("ABCD-1234") && has("Everyone who can see octo/web on GitHub can see it") && !has("The operation that is running"), "the code, and who can see a backup");
-    expect(has("Nobody is signed in to GitHub, so nothing is backed up"), "nothing is backed up yet");
+    expect(headline() === "Sign in to GitHub first" && facts().includes("Your work is only on this PC"), "nothing is backed up yet: " + shown().slice(0, 800));
     audit("backup, sign-in");
-    await press("Not now");
-    for (let i = 0; i < 40 && has("ABCD-1234"); i++) await sleep(50);
-    expect(!has("ABCD-1234"), "the code is gone once it is put off");
+    doc.getElementById("signin").querySelectorAll("button").find((b) => b.textContent === "Not now").click();
+    await until("the code is gone once it is put off", () => !has("ABCD-1234") && headline() !== "Sign in to GitHub first");
     audit("backup, not now");
     await press("Sign in to GitHub");
-    for (let i = 0; i < 40 && !has("Backed up to GitHub"); i++) await sleep(50);
-    expect(has("Backed up to GitHub at 09:05, with what is not saved in Visual Studio (Site.css).") && !buttonNamed("Sign in to GitHub"), "where the backup stands");
-    expect(has("Upload it when it is ready for others.") && !/on this computer (only )?until/.test(shown()), "work in the backup is said to be on this computer only");
-    expect(has("It was made on another PC, or in another folder, on main.") && has("1 older backup after this one."), "the earlier backup");
+    await until("the work from another PC", () => headline() === "You have newer work from another PC");
+    expect(facts().includes("23 Dec at 09:05, with everything") && !buttonNamed("Sign in to GitHub"), "where the backup stands: " + facts());
+    expect(!/on this computer (only )?until/.test(shown()), "work in the backup is said to be on this computer only");
+    expect(has("It was made on another PC, or in another folder, on main."), "the earlier backup");
     audit("backup, earlier");
     await press("Bring it back");
     expect(has("changes of its own that are in no checkpoint") && buttonNamed("Bring it back"), "why it cannot be brought back now");
     audit("backup, refused");
     await press("Bring it back");
     expect(has("The work is back, on main."), "it is back");
+    expect(headline() === "You have work from before Gitbox was cut off" && has("Gitbox was cut off here after 23 Dec 2026, 09:05, while a.cs had typing"), "the next one: " + headline());
     audit("backup, back");
-    await press("Close");
-    expect(has("Gitbox was cut off here after 23 Dec 2026, 09:05, while a.cs had typing"), "the next one");
     await press("Delete the backup");
     expect(has("Nobody can bring it back after that") && buttonNamed("Keep it"), "deleting asks first");
     audit("backup, sure");
     await press("Keep it");
     expect(!has("Nobody can bring it back after that"), "kept");
     await press("Delete the backup");
-    await press("Delete it for good");
-    expect(has("The backup is deleted on GitHub."), "deleted");
-    await press("Close");
-    expect(doc.getElementById("earlier").hidden, "no more earlier backups");
+    doc.getElementById("task").querySelectorAll("button").find((b) => b.className === "danger filled").click();
+    await settle();
+    expect(has("The backup is deleted on GitHub.") && !buttonNamed("Delete the backup"), "deleted");
     await press("End session");
     for (let i = 0; i < 40 && !buttonNamed("Keep working"); i++) await sleep(50);
     expect(has("Ending backs up your work, signs you out of GitHub and stops this page. The project's folder stays on this PC."), "what ending does");
     audit("backup, ending signed in");
     await press("Keep working");
-    for (let i = 0; i < 40 && !buttonNamed("Sign out of GitHub"); i++) await sleep(50);
+    await until("the way to sign out", () => buttonNamed("Sign out of GitHub"));
     await press("Sign out of GitHub");
-    for (let i = 0; i < 40 && !buttonNamed("Sign in to GitHub"); i++) await sleep(50);
-    expect(has("Gitbox signed out of GitHub at 09:07. GitHub has your work as it was at 09:05; what came later is only on this PC.") && !buttonNamed("Sign out of GitHub") && !buttonNamed("Signing out"), "signed out");
+    await until("signed out", () => buttonNamed("Sign in to GitHub") || buttonNamed("Sign in again"));
+    expect(headline() === "You are signed out of GitHub" && has("Gitbox signed out of GitHub at 09:07.") && has("What you changed since 23 Dec at 09:05 is only on this PC.") && !buttonNamed("Sign out of GitHub"), "signed out: " + shown().slice(0, 700));
     audit("backup, signed out");
     await press("End session");
     const end = doc.body.querySelectorAll("main button").find((b) => b.textContent === "End session");
@@ -949,80 +970,63 @@ const scenarios = {
   },
 
   async combine() {
-    const primary = () => doc.body.querySelectorAll("button.primary").filter(visible).map((b) => b.textContent.trim()).join("|");
     await press("Get latest");
-    const inPane = async (text) => {
-      const b = doc.body.querySelectorAll("#pane button").find((x) => x.textContent.trim() === text);
-      expect(b, "no button " + text + " in the pane: " + shown().slice(0, 600));
-      if (b) b.click();
-      await settle();
-    };
-    await inPane("Get latest");
-    expect(has("Both you and GitHub have new checkpoints on main."), "the refusal");
+    expect(headline() === "Nothing new was brought in" && has("Both you and GitHub have new checkpoints on main.") && mainAct() === "Combine with GitHub", "the refusal, with the way on: " + shown().slice(0, 600));
     audit("combine, refused");
-    await inPane("Combine with GitHub");
-    expect(has("Combine your work with GitHub's") && has("Brings 1 checkpoint from GitHub into your project:") && has("Teammate's page") && has("1 changed file not in a checkpoint will stay as they are."), "the review");
-    audit("combine, review");
-    await inPane("Combine with GitHub");
-    expect(has("4 files to settle") && has("Yours") && has('<Content Include="Contact.aspx" />') && has("open the file in Visual Studio"), "both versions of the first file");
+    await press("Combine with GitHub");
+    expect(headline() === "Choose what to keep in 4 files" && mainAct() === "Choose", "one thing to do first: " + headline() + ", " + mainAct());
+    expect(has("4 files with two versions") && has("Yours") && has('<Content Include="Contact.aspx" />') && has("open the file in Visual Studio"), "both versions of the first file");
     expect(has("-- mine") && has("-- theirs \\x1b[31m") && !has("index 1..2"), "the lines without Git's own");
-    expect(primary() === "Settle 4 files", "one thing to do first: " + primary());
-    expect(!buttonNamed("Save checkpoint") && !buttonNamed("Get latest") && !doc.getElementById("pick-all"), "nothing else while it is not finished");
+    expect(!buttonNamed("Save checkpoint") && !buttonNamed("Get latest") && !doc.body.querySelector("button.row"), "nothing else while it is not finished: " + shown().slice(0, 600));
     expect(has("Keeping one version keeps that whole file"), "what keeping one version means");
     audit("combine, settle");
+    await press("Choose");
+    expect(doc.activeElement && doc.activeElement.id === "changes-h", "Choose does not lead to the files");
     await press("Use the file as I edited it");
     expect(has("A file still has the marks between the two versions") && !buttonNamed("Keep both").disabled, "a refusal, and another try");
     audit("combine, markers left");
     await press("Go back to before combining");
-    expect(has("What you chose for each file goes too."), "what going back does");
+    expect(has("What you chose for each file goes too.") && !has("4 files with two versions"), "what going back does");
+    audit("combine, going back");
     await press("Go back");
-    expect(has("4 files to settle"), "back at the files");
+    expect(has("4 files with two versions"), "back at the files");
     await press("Go back to before combining");
     await press("Go back to before");
     expect(has("Everything is as it was before combining."), "gone back");
     audit("combine, gone back");
-    await press("Back to changes");
-    // Once GitHub's checkpoint is known, combining is the thing to do.
     await press("Get latest");
-    await inPane("Get latest");
-    await inPane("Combine with GitHub");
-    await inPane("Combine with GitHub");
+    await press("Combine with GitHub");
     await press("Keep both");
-    expect(has("3 files to settle"), "one settled: " + shown().slice(0, 300));
+    expect(has("3 files with two versions") && headline() === "Choose what to keep in 3 files", "one settled: " + shown().slice(0, 300));
     await press("Keep GitHub's version");
     expect(has("logo.png") && has("This file is not text") && !buttonNamed("Keep both"), "a picture");
     audit("combine, a picture");
     await press("Keep your version");
     expect(has("You deleted this file, and GitHub's version has changes in it.") && buttonNamed("Leave it deleted"), "a deleted file");
     await press("Keep GitHub's version");
-    expect(has("Every file is settled") && has("Finishing saves GitHub's work and yours together as a checkpoint."), "all settled");
-    expect(primary() === "Finish combining|Finish combining", "finishing is next: " + primary());
+    expect(headline() === "Everything is chosen" && has("Finishing saves GitHub's work and yours together as a checkpoint."), "all settled");
+    expect(mainAct() === "Finish combining", "finishing is next: " + mainAct());
     audit("combine, settled");
     await press("Finish combining");
-    expect(has("Combined: the project here has GitHub's work and yours now.") && has("only until you upload it") && buttonNamed("Upload 2 checkpoints"), "done, and what is next");
+    expect(has("Combined: the project here has GitHub's work and yours now.") && has("Run the project once") && mainAct() === "Upload 2 checkpoints", "done, and what is next: " + shown().slice(0, 500));
     audit("combine, done");
   },
 
   async unsaved() {
-    for (let i = 0; i < 40 && !has("Not saved in Visual Studio"); i++) await sleep(50);
-    expect(has("Not saved in Visual Studio: Default.aspx.cs, plain.css.") && has("plain.css was not saved: it is read-only."), "the files are named beside the changes");
+    await until("the file is named beside the work", () => facts().includes("Default.aspx.cs and 1 more are not saved in Visual Studio"));
     audit("unsaved, workbench");
     await press("End session");
     for (let i = 0; i < 40 && !buttonNamed("Keep working"); i++) await sleep(50);
     expect(has("End this session") && has("Not saved in Visual Studio: Default.aspx.cs, plain.css.") && buttonNamed("Save in Visual Studio"), "the end names what is not saved");
     audit("unsaved, ending");
     await press("Keep working");
-    for (let i = 0; i < 40 && !buttonNamed("Save checkpoint"); i++) await sleep(50);
+    await until("back at the work", () => buttonNamed("Save checkpoint"));
     await press("Save checkpoint");
-    expect(has("Not saved in Visual Studio") && has("A checkpoint holds only what is saved."), "the review says what the checkpoint lacks");
-    audit("unsaved, review");
-    const saves = doc.body.querySelectorAll("button").filter((b) => b.textContent === "Save in Visual Studio");
-    expect(saves.length === 2, "one button beside the files and one in the review: " + saves.length);
-    saves[1].click();
-    for (let i = 0; i < 40 && has("Not saved in Visual Studio"); i++) await sleep(50);
-    await sleep(100);
-    expect(!has("Not saved in Visual Studio") && !has("A checkpoint holds only"), "nothing is unsaved any more");
-    expect(has("Default.aspx.cs") && has("It will save"), "the review is read again, with the file that was saved");
+    expect(has("What is not saved in Visual Studio would be missing from the checkpoint.") && mainAct() === "Save in Visual Studio" && buttonNamed("Save without it"), "the one question: " + shown().slice(0, 600));
+    audit("unsaved, the question");
+    await press("Save in Visual Studio");
+    await until("saved there, and then here", () => has("Saved “Update a.go”"));
+    expect(!has("not saved in Visual Studio"), "something is still said to be unsaved");
     audit("unsaved, saved");
   },
 
@@ -1054,11 +1058,24 @@ const scenarios = {
     await settle();
     expect(doc.getElementById("msg") === box && doc.activeElement === box && box.value === "Registration page", "the message box was made anew while somebody typed");
     expect(buttonNamed("Save checkpoint") === save, "the Save button was made anew");
-    const row = doc.body.querySelectorAll("li.file")[1];
+    await press("Leave something out");
+    const row = doc.body.querySelectorAll("ul.pages li")[1];
     row.querySelector("input").click();
     for (const f of FakeEventSource.last.listeners.changed) f({ data: "true" });
     await settle();
-    expect(doc.body.querySelectorAll("li.file")[1] === row && !row.querySelector("input").checked && has("2 of 3 files chosen"), "what was left out is chosen again");
+    expect(doc.body.querySelectorAll("ul.pages li")[1] === row && !row.querySelector("input").checked && has("2 of 3 files chosen"), "what was left out is chosen again");
+    // Ctrl+S goes to the box, and not to the browser.
+    doc.activeElement = null;
+    let kept = false;
+    for (const f of winListeners.keydown) f({ key: "s", ctrlKey: true, preventDefault: () => { kept = true; } });
+    expect(kept && doc.activeElement === box, "Ctrl+S does not lead to the message");
+    // The main button does not change under the pointer.
+    save.dispatch("pointerenter");
+    const next = { ...JSON.parse(JSON.stringify((await (await fetch(base + "/api/status", { headers: { Cookie: cookie } })).json()).next)), main: { do: "upload", label: "Upload 2 checkpoints" }, headline: "Other" };
+    for (const f of FakeEventSource.last.listeners.next) f({ data: JSON.stringify(next) });
+    expect(mainAct() === "Save checkpoint", "the button changed under the pointer");
+    doc.getElementById("task").dispatch("pointerleave");
+    expect(mainAct() === "Upload 2 checkpoints" && headline() === "Other", "the button does not change once the pointer is gone");
   },
 
   // The stream breaks. While Gitbox answers, nothing is said; when it does
@@ -1088,7 +1105,7 @@ const scenarios = {
     dead = false;
     for (let i = 0; i < 40 && !closed().hidden; i++) await sleep(50);
     await settle();
-    expect(closed().hidden && !main().hasAttribute("inert") && !doc.getElementById("ledger").hasAttribute("inert") && has("3 files chosen"), "Gitbox answers again, and the page does not say so");
+    expect(closed().hidden && !main().hasAttribute("inert") && !doc.getElementById("ledger").hasAttribute("inert") && headline().startsWith("You changed 3 files"), "Gitbox answers again, and the page does not say so");
     expect(doc.getElementById("msg").value === "Registration page", "the message is gone after the break");
     audit("closed, and back");
   },
@@ -1097,58 +1114,43 @@ const scenarios = {
   // API's words.
   async refused() {
     const bare = () => has("Gitbox refused that (");
-    const save = () => doc.body.querySelectorAll("#pane button").find((b) => b.textContent === "Save checkpoint");
     await press("Save checkpoint");
-    expect(has("A file has a control character in its name.") && has("Nothing was saved.") && has("Rename it, then try again.") && has("in dir/new.txt") && !bare(), "a refused review: " + shown());
-    audit("refused review");
-    await press("Back to changes");
-    doc.getElementById("pick-all").click();
-    await settle();
-    doc.body.querySelectorAll("li.file input")[0].click();
+    expect(headline() === "The checkpoint is not saved yet" && has("A file has a control character in its name.") && has("Nothing was saved.") && has("Rename it, then try again.") && has("in dir/new.txt") && !bare(), "a refused checkpoint: " + shown());
+    audit("refused before it began");
+    await press("Go back");
+    await press("Leave something out");
+    for (const c of doc.body.querySelectorAll("#changes input").slice(1)) c.click();
     await settle();
     await press("Save checkpoint");
-    doc.getElementById("review-msg").value = " ";
-    save().click();
-    await settle();
-    expect(has("A checkpoint needs a message.") && has("Say in a few words what changed.") && !bare(), "a missing message: " + shown());
-    expect(!save().disabled, "a review that only lacks its message cannot be tried again");
-    doc.getElementById("review-msg").value = "Update a.go";
-    save().click();
-    await settle();
     expect(has("Gitbox could not do that.") && has("the disk is full") && !bare(), "a failed checkpoint: " + shown());
-    await press("Try again");
-    expect(doc.getElementById("review-msg").value === "Update a.go" && !has("the disk is full"), "trying again does not show the review again: " + shown());
     audit("failed checkpoint");
+    await press("Try again");
+    expect(has("the disk is full") && buttonNamed("Try again"), "trying again: " + shown());
   },
 
-  // Saving without a name: the refusal has the button that solves it, the
-  // message stays, and after the sign-in the checkpoint is saved by itself.
+  // Saving without a name: one press signs in and saves; the message stays,
+  // and after the sign-in the checkpoint is saved by itself.
   async connect() {
-    const inPane = (text) => doc.body.querySelectorAll("#pane button").find((b) => b.textContent.trim() === text);
+    expect(headline() === "Sign in to GitHub first" && mainAct() === "Sign in to GitHub", "signing in comes first: " + headline());
+    await press("Not now");
     const box = doc.getElementById("msg");
-    box.value = "Registration page"; box.dispatch("input");
+    box.value = "Registration page, with a photo"; box.dispatch("input");
     const draft = async () => (await (await fetch(base + "/api/state", { headers: { Cookie: cookie } })).json()).draft;
-    for (let i = 0; i < 40 && (await draft()) !== "Registration page"; i++) await sleep(50);
-    expect((await draft()) === "Registration page", "the message is not kept for a page that is opened again");
+    for (let i = 0; i < 40 && (await draft()) !== "Registration page, with a photo"; i++) await sleep(50);
+    expect((await draft()) === "Registration page, with a photo", "the message is not kept for a page that is opened again");
     await press("Save checkpoint");
-    const rev = doc.getElementById("review-msg");
-    expect(rev.value === "Registration page", "the review does not have the message: " + rev.value);
-    rev.value = "Registration page, with a photo"; rev.dispatch("input");
-    inPane("Save checkpoint").click();
-    await settle();
-    expect(has("Gitbox does not know your name yet") && has("Gitbox goes on with this by itself") && !inPane("Save checkpoint"), "the refusal: " + shown().slice(0, 600));
-    expect(inPane("Sign in to GitHub") && inPane("Sign in to GitHub").className === "primary", "no button that leads on");
-    expect(doc.getElementById("review-msg").value === "Registration page, with a photo", "the refusal took the message away");
+    expect(headline() === "The checkpoint is not saved yet" && has("Gitbox does not know your name yet") && has("Gitbox goes on with this by itself") && mainAct() === "Sign in to GitHub", "the refusal: " + shown().slice(0, 600));
     audit("refused for want of a name");
     await go("#activity");
     await go("#workbench");
-    expect(doc.getElementById("msg").value === "Registration page, with a photo" && doc.getElementById("review-msg").value === "Registration page, with a photo" && inPane("Sign in to GitHub"), "the refusal or the message is gone after another view");
-    inPane("Sign in to GitHub").click();
-    for (let i = 0; i < 60 && !has("Saved checkpoint."); i++) await sleep(50);
-    await settle();
-    expect(has("Save a checkpoint: done") && has("Saved checkpoint."), "it did not go on after the sign-in: " + shown().slice(0, 600));
+    expect(mainAct() === "Sign in to GitHub" && has("Gitbox does not know your name yet"), "the refusal is gone after another view");
+    await press("Go back");
+    expect(doc.getElementById("msg").value === "Registration page, with a photo", "the refusal took the message away");
+    await press("Save checkpoint");
+    await press("Sign in to GitHub");
+    await until("it goes on after the sign-in", () => has("Saved “Registration page, with a photo”"));
     for (let i = 0; i < 40 && (await draft()) !== ""; i++) await sleep(50);
-    expect((await draft()) === "" && doc.getElementById("msg").value === "", "the message is still there after it was used");
+    expect((await draft()) === "", "the message is still there after it was used");
     audit("saved after the sign-in");
   },
 
@@ -1173,16 +1175,12 @@ const scenarios = {
   },
 
   async connectChanged() {
-    const inPane = (text) => doc.body.querySelectorAll("#pane button").find((b) => b.textContent.trim() === text);
+    await press("Not now");
+    doc.getElementById("msg").value = "My own words"; doc.getElementById("msg").dispatch("input");
     await press("Save checkpoint");
-    const rev = doc.getElementById("review-msg");
-    rev.value = "My own words"; rev.dispatch("input");
-    inPane("Save checkpoint").click();
-    await settle();
-    inPane("Sign in to GitHub").click();
-    for (let i = 0; i < 60 && !has("This is how it looks now."); i++) await sleep(50);
-    await settle();
-    expect(has("The project changed after the review. This is how it looks now.") && inPane("Save checkpoint") && !has("Saved checkpoint"), "a change after the review: " + shown().slice(0, 600));
+    await press("Sign in to GitHub");
+    await until("what changed meanwhile", () => has("This is how it looks now."));
+    expect(has("The project changed after the review. This is how it looks now.") && buttonNamed("Save checkpoint") && !has("Saved “"), "a change after the question: " + shown().slice(0, 600));
     expect(doc.getElementById("review-msg").value === "My own words", "the message is gone: " + doc.getElementById("review-msg").value);
     audit("review again after a change");
   },

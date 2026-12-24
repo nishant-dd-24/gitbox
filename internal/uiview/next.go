@@ -259,6 +259,9 @@ func facts(w Work, s Step, fresh bool) []Fact {
 	var out []Fact
 	add := func(key, name, sign, text, do, label string) {
 		f := Fact{Key: key, Name: name, Sign: sign, Text: text}
+		if w.Combining && (do == app.StepUpload || do == app.StepGet) {
+			do = "" // first one thing, then the other
+		}
 		// The main button is there already.
 		if do != "" && (s.Main == nil || s.Main.Do != do) {
 			f.Act = &Action{do, label}
@@ -269,6 +272,8 @@ func facts(w Work, s Step, fresh bool) []Fact {
 	switch {
 	case w.Paused:
 		add("saved", "Saved", SignLook, "Not until that folder is gone", "", "")
+	case w.Combining:
+		add("saved", "Saved", SignToDo, "Combining is not finished yet", "", "")
 	case e != nil && len(e.Unsaved) > 0:
 		them := "Save it there"
 		if len(e.Unsaved) > 1 {

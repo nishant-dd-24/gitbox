@@ -197,13 +197,13 @@ func TestAPIPlainWords(t *testing.T) {
 		json.Unmarshal([]byte(l), &v)
 		read("", v)
 	}
-	for _, want := range []string{"Combined two versions", `"Line 3"`, `"state":"changed"`, `"state":"new"`, "choose the newest copy", "Uploaded 2 checkpoints."} {
+	for _, want := range []string{"Combined two versions", `"line":"3"`, `"state":"changed"`, `"state":"new"`, "choose the newest copy", "Uploaded 2 checkpoints"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %s in %s", want, got)
 		}
 	}
 	for _, mod := range []func(*Options){func(*Options) {}, func(o *Options) { managed(o); o.Level = "advanced" }} {
-		if got := all(newAPIRig(t, mod)); !strings.Contains(got, "new, not tracked") || !strings.Contains(got, "diff --git") || !strings.Contains(got, "Saved checkpoint 01234567.") || !strings.Contains(got, "recovery snapshot") {
+		if got := all(newAPIRig(t, mod)); !strings.Contains(got, "new, not tracked") || !strings.Contains(got, "diff --git") || !strings.Contains(got, " as 01234567") || !strings.Contains(got, "recovery snapshot") {
 			t.Errorf("another reader has other words now: %s", got)
 		}
 	}

@@ -29,7 +29,6 @@
 </header>
 <div id="signin" class="signin" hidden></div>
 <div id="strip" class="strip" hidden></div>
-<div id="earlier" class="strip" hidden></div>
 <main id="main" class="view">
   <div class="gate">
     <h1>Gitbox</h1>
@@ -37,5 +36,12 @@
     <noscript><p>This page needs JavaScript, which Gitbox serves from this computer only. Gitbox's other interface, 'gitbox ui', works without it.</p></noscript>
   </div>
 </main>
+<p id="live" class="visually-hidden" role="status"></p>
+<!-- The signs, drawn for this page; the scripts copy them. -->
+<template id="sign-ok"><svg class="i m-ok" viewBox="0 0 18 18" aria-hidden="true"><path d="M3.5 9.5 7 13l7.5-8"/></svg></template>
+<template id="sign-todo"><svg class="i m-todo" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="5.2"/></svg></template>
+<template id="sign-look"><svg class="i m-look" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.8 16 15H2zM9 7.4v3.4M9 13v.1"/></svg></template>
+<template id="sign-stop"><svg class="i m-stop" viewBox="0 0 18 18" aria-hidden="true"><path d="M6 2.2h6L15.8 6v6L12 15.8H6L2.2 12V6zM9 5.6v4M9 12.2v.1"/></svg></template>
+<template id="sign-row"><svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="m7 5 4 4-4 4"/></svg></template>
 </body>
 </html>

@@ -4,7 +4,7 @@ import { S, el, byId, fill, button, api } from "./core.js";
 import { managedMode } from "./words.js";
 import { problem, lines, setMain, focusHeading } from "./parts.js";
 import { signInButton } from "./connect.js";
-import { editorButton, editorNote } from "./work.js";
+import { editorButton, editorNote } from "./facts.js";
 import { hideClosed } from "./live.js";
 import { drawLedger, route } from "./main.js";
 
@@ -12,7 +12,7 @@ export async function askEnd() {
   if (S.ending) return;
   S.view = "end";
   S.endWaits = false;
-  byId("strip").hidden = byId("earlier").hidden = true;
+  byId("strip").hidden = true;
   if (!byId("ledger").hidden) drawLedger();
   const gate = el("div", { class: "gate" }, el("h1", { text: "End this session" }), el("p", { class: "second", role: "status", text: !managedMode() ? "Reading what is not saved." : S.state.backup && S.state.backup.signOut ? "Backing up your work to GitHub, and looking at what is only on this PC." : "Looking at what is only on this PC." }));
   setMain(gate);
@@ -142,7 +142,7 @@ export function drawEnding(steps, mine, last) {
   clearInterval(S.tick);
   if (S.events) S.events.close();
   byId("ledger").hidden = true;
-  byId("strip").hidden = byId("earlier").hidden = true;
+  byId("strip").hidden = true;
   byId("signin").hidden = true;
   const marks = [];
   const list = steps ? el("ol", { class: "checklist" }, steps.map((s) => {
@@ -182,6 +182,3 @@ export function drawEnding(steps, mine, last) {
   };
   setTimeout(poll, 300);
 }
-
-// ---- Events (SSE): sign-in codes, notes, teardowns, the level,
-// what is running, and the end. ----

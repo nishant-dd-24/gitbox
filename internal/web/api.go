@@ -50,6 +50,7 @@ type Workspace interface {
 	AbortCombine(ctx context.Context) (*gitop.Saved, error)
 	Around(ctx context.Context, st *gitop.Status) (last *gitop.Commit, news []gitop.Commit, err error)
 	Me() string
+	UndoCheckpoint(ctx context.Context, id string) (message string, err error)
 }
 
 // Options are what the command line hands the web interface.
@@ -80,6 +81,8 @@ type Options struct {
 	WatchEvery time.Duration
 	// Editor, when set, is asked what it has not saved, and to save it.
 	Editor *app.EditorLink
+	// Size, when set, is how large a file of the project is, in bytes.
+	Size func(path string) int64
 	// Paused, when set, is asked when the status cannot be read: the folder
 	// in which another program made a history of its own, or "".
 	Paused func() string
@@ -171,7 +174,7 @@ type event struct {
 type plan struct {
 	op   string
 	made time.Time
-	run  func(ctx context.Context, text string) ([]Line, error)
+	run  func(ctx context.Context, text string) (*result, error)
 }
 
 // planTTL is how long a review stays valid; the workspace may change.
@@ -432,7 +435,7 @@ func (a *API) earlier(w http.ResponseWriter, r *http.Request, what string, do fu
 		a.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lines": []Line{say("ok", textsafe.Line(said, 400))}, "backup": a.backupOut()})
+	writeJSON(w, http.StatusOK, map[string]any{"said": strings.TrimSuffix(textsafe.Line(a.words(said), 400), "."), "lines": []Line{}, "backup": a.backupOut()})
 }
 
 // Teardown records how a sandbox was taken apart.
@@ -524,6 +527,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"draft":            {"POST", a.setDraft, false},
 		"status":           {"GET", a.status, true},
 		"diff":             {"GET", a.diff, true},
+		"changes":          {"GET", a.changes, true},
 		"editor":           {"GET", a.editor, true},
 		"editor/save":      {"POST", a.editorSave, true},
 		"backup/signin":    {"POST", a.backupSignIn, true},
@@ -536,6 +540,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"activity":         {"GET", a.activity, false},
 		"plan":             {"POST", a.plan, true},
 		"run":              {"POST", a.run, true},
+		"undo":             {"POST", a.undo, true},
 		"conflict":         {"GET", a.conflict, true},
 		"settle":           {"POST", a.settle, true},
 		"finish":           {"POST", a.finishCombine, true},
@@ -950,7 +955,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		"next":   a.next(r.Context(), s, combining, err != nil),
 		"branch": textsafe.Line(s.Branch, 200), "head": s.Head, "upstream": textsafe.Line(s.Upstream, 200),
 		"ahead": s.Ahead, "behind": s.Behind, "sync": a.words(app.Sync(s)), "fresh": fresh(s),
-		"files": files, "middle": middle, "combining": combining,
+		"files": files, "rows": rowsOf(s.Files), "middle": middle, "combining": combining,
 	})
 }
 
@@ -1055,42 +1060,8 @@ func splitPatch(patch string) (out []diffLine, more int) {
 	return out, more
 }
 
-// plainPatch is a patch without what Git writes for itself: each file has its
-// name once, and each place its line.
-func plainPatch(lines []diffLine, files []gitop.DiffFile) []diffLine {
-	out, n := []diffLine{}, 0
-	for _, l := range lines {
-		switch l.Kind {
-		case "file":
-			if !strings.HasPrefix(l.Text, "diff --git") {
-				continue
-			}
-			if l.Text = ""; n < len(files) {
-				l.Text = textsafe.Line(files[n].Path, 0)
-			}
-			n++
-		case "hunk":
-			m := hunkHead.FindStringSubmatch(l.Text)
-			if m == nil {
-				continue
-			}
-			l.Text = "Line " + m[3]
-			if m[3] == "0" { // nothing is left of it here
-				l.Text = "Line " + m[1]
-			}
-		case "meta":
-			continue
-		}
-		out = append(out, l)
-	}
-	return out
-}
-
 func (a *API) diff(w http.ResponseWriter, r *http.Request) {
-	var paths []string
-	if p := r.URL.Query().Get("path"); p != "" {
-		paths = []string{p}
-	}
+	paths := r.URL.Query()["path"]
 	d, err := a.o.App.AllChanges(r.Context(), paths)
 	if err != nil {
 		a.fail(w, err)
@@ -1112,7 +1083,8 @@ func (a *API) diff(w http.ResponseWriter, r *http.Request) {
 		files = append(files, fileOut{textsafe.Line(f.Path, 0), f.Added, f.Deleted, f.Binary, f.Large})
 	}
 	if a.plain() {
-		lines = plainPatch(lines, d.Files)
+		writeJSON(w, http.StatusOK, map[string]any{"places": placesOf(lines, d.Files), "more": more, "truncated": d.Truncated})
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"files": files, "lines": lines, "more": more, "truncated": d.Truncated})
 }
@@ -1306,6 +1278,13 @@ type review struct {
 	// Editor: the editor has unsaved files, which it can be asked to save
 	// before this goes on.
 	Editor bool `json:"editor,omitempty"`
+	// Quick: there is nothing to decide, so the page carries it out at once
+	// (W-04). Ask says what there is to decide; Leave are files that are
+	// better left out, and Whole those that belong to it and are left out.
+	Quick bool     `json:"quick"`
+	Ask   []string `json:"ask,omitempty"`
+	Leave []string `json:"leave,omitempty"`
+	Whole []string `json:"whole,omitempty"`
 }
 
 func (a *API) plan(w http.ResponseWriter, r *http.Request) {
@@ -1334,7 +1313,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	lab := a.labels(level, explain)[in.Op]
 	rv := review{Op: in.Op, Title: opTitles[in.Op], Explain: lab.Explain, Command: lab.Command}
-	var run func(ctx context.Context, text string) ([]Line, error)
+	var run func(ctx context.Context, text string) (*result, error)
 	switch in.Op {
 	case "save":
 		p, err := a.o.App.PlanCheckpoint(ctx, in.Paths)
@@ -1344,15 +1323,15 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 		}
 		rv.Lines, rv.Yes = saveReview(p, a.plain()), lab.Label
 		rv.Editor = a.o.Editor != nil && len(p.Editor.Unsaved) > 0
+		rv.Ask, rv.Leave, rv.Whole = a.askSave(p)
 		sug := textsafe.Line(p.Suggestion, 500)
 		rv.Input = &sug
-		run = func(ctx context.Context, text string) ([]Line, error) {
+		run = func(ctx context.Context, text string) (*result, error) {
 			saved, err := a.o.App.Checkpoint(ctx, p, text)
 			if err != nil {
 				return nil, err
 			}
-			return []Line{say("ok", "Saved checkpoint"+a.called(saved.ID)+"."),
-				say("plain", a.o.Backup.NotUploaded())}, nil
+			return a.saved(ctx, saved, text), nil
 		}
 	case "upload":
 		p, err := a.o.App.PlanUpload(ctx, false)
@@ -1366,15 +1345,16 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 		}
 		rv.Lines, rv.Network = uploadReview(p, a.o.Backup), true
 		rv.Yes = fmt.Sprintf("%s %s", lab.Label, plural(len(p.Commits), "checkpoint"))
-		run = func(ctx context.Context, _ string) ([]Line, error) {
+		run = func(ctx context.Context, _ string) (*result, error) {
 			mv, err := a.o.App.Upload(ctx, p)
 			if err != nil {
 				return nil, err
 			}
-			if a.plain() {
-				return []Line{say("ok", "Uploaded "+plural(len(p.Commits), "checkpoint")+". The others can get "+verb(len(p.Commits), "it", "them")+" from GitHub now.")}, nil
+			r := &result{Said: "Uploaded " + plural(len(p.Commits), "checkpoint")}
+			if !a.plain() {
+				r.Said += "; GitHub now has " + textsafe.Line(mv.Branch, 200) + " at " + short(mv.New)
 			}
-			return []Line{say("ok", "Uploaded "+textsafe.Line(mv.Branch, 200)+"; GitHub now has it at "+short(mv.New)+".")}, nil
+			return r, nil
 		}
 	case "get":
 		rv.Lines = []Line{
@@ -1382,26 +1362,12 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 			say("second", "It only moves forward: when both sides have new work, or files have unsaved changes it would touch, it stops and changes nothing. A recovery snapshot of how things are now is kept first."),
 		}
 		rv.Yes, rv.Network = lab.Label, true
-		run = func(ctx context.Context, _ string) ([]Line, error) {
+		run = func(ctx context.Context, _ string) (*result, error) {
 			mv, l, err := a.o.App.GetLatestNow(ctx)
 			if err != nil {
 				return nil, err
 			}
-			branch := textsafe.Line(mv.Branch, 200)
-			if mv.Old == mv.New {
-				return []Line{say("ok", branch+" is up to date with GitHub.")}, nil
-			}
-			if l == nil {
-				l = &gitop.Log{}
-			}
-			out := []Line{say("ok", fmt.Sprintf("Got %s on %s:", plural(len(l.Commits), "new checkpoint"), branch))}
-			for _, c := range l.Commits {
-				out = append(out, commitLine(c))
-			}
-			if l.More {
-				out = append(out, say("second", "And older ones."))
-			}
-			return append(out, say("second", "A recovery snapshot of how things were before is kept.")), nil
+			return a.got(mv, l), nil
 		}
 	case "discard":
 		p, err := a.o.App.PlanDiscard(ctx, in.Paths)
@@ -1410,12 +1376,12 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rv.Lines, rv.Yes, rv.Danger = discardReview(p), lab.Label, true
-		run = func(ctx context.Context, _ string) ([]Line, error) {
+		run = func(ctx context.Context, _ string) (*result, error) {
 			if _, err := a.o.App.Discard(ctx, p); err != nil {
 				return nil, err
 			}
-			return []Line{say("ok", fmt.Sprintf("Undid the changes to %s.", plural(len(p.Files), "file"))),
-				say("second", "A recovery snapshot of them is kept; to get something back, open Activity, choose the newest one under Recovery snapshots, and restore it into a new folder.")}, nil
+			return &result{Said: "Undid the changes to " + plural(len(p.Files), "file"), Lines: []Line{
+				say("second", "A recovery snapshot of them is kept; to get something back, open Activity, choose the newest one under Recovery snapshots, and restore it into a new folder.")}}, nil
 		}
 	case "combine":
 		p, err := a.planCombine(ctx)
@@ -1427,12 +1393,13 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 		if lab.Explain != "" {
 			rv.Explain = "Both you and GitHub have new checkpoints on " + textsafe.Line(p.Into, 200) + ". Combining puts them together on this computer; nothing is uploaded yet."
 		}
-		run = func(ctx context.Context, _ string) ([]Line, error) { return a.combine(ctx, p) }
+		run = func(ctx context.Context, _ string) (*result, error) { return a.combine(ctx, p) }
 	case "abort":
 		rv.Lines, rv.Yes, rv.Danger = abortReview(), "Go back to before", true
 		run = a.abort
 	}
 	rv.Lines, rv.Explain = a.lines(rv.Lines), a.words(rv.Explain)
+	rv.Quick = a.quick(&rv, level)
 	rv.ID = secret(16)
 	a.mu.Lock()
 	now := a.o.Now()
@@ -1574,7 +1541,7 @@ func (a *API) run(w http.ResponseWriter, r *http.Request) {
 		old()
 		return
 	}
-	lines, err := p.run(a.opContext(), in.Text)
+	res, err := p.run(a.opContext(), in.Text)
 	a.asked(p.op, err)
 	if err != nil {
 		// Refused before anything was done, for want of a sign-in: the
@@ -1591,7 +1558,7 @@ func (a *API) run(w http.ResponseWriter, r *http.Request) {
 		a.failed(w, err, stands)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lines": a.lines(lines)})
+	a.tell(w, res)
 }
 
 // The recovery strip and its actions (view C), through the same
@@ -2023,14 +1990,6 @@ func plainSubject(s string) string {
 		return "Combined two versions"
 	}
 	return s
-}
-
-// called is a checkpoint's id after a word, which only those get who can use it.
-func (a *API) called(id string) string {
-	if a.plain() {
-		return ""
-	}
-	return " " + short(id)
 }
 
 // managed is Managed Mode on Windows, which has no sandbox.

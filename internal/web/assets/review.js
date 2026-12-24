@@ -1,141 +1,212 @@
-// An action from the question to the answer.
+// An action from the press to the answer. Where there is nothing to decide,
+// the press was the decision and it is carried out at once (W-04).
 
-import { S, el, byId, fill, update, button, api } from "./core.js";
-import { plural, lab, beginner, say, managedMode } from "./words.js";
-import { problem, lines, focusHeading } from "./parts.js";
-import { signInButton } from "./connect.js";
-import { syncPaneTabs, loadStatus, editorButton, backToChanges } from "./work.js";
+import { S, el, byId, button, api } from "./core.js";
+import { plural, lab, beginner, managedMode } from "./words.js";
+import { problem, lines, working, focusHeading } from "./parts.js";
+import { signIn, signInButton } from "./connect.js";
+import { drawAll, drawTask, loadStatus, showChanges, undoWord } from "./work.js";
+import { editorButton } from "./facts.js";
 import { goSettle } from "./combine.js";
 import { loadRecovery } from "./history.js";
 
-export async function startOp(op, from) {
-  const pane = byId("pane");
-  if (!pane) return;
-  let paths = [];
-  if (op === "save" || op === "discard") {
-    if (!S.selected.size) S.selected = new Set(S.status.files.map((f) => f.path));
-    paths = from && from.paths || [...S.selected];
-    if (op === "save" && paths.length === S.status.files.length && paths.length > 10000) paths = [];
-  }
-  S.paneMode = "review";
-  S.pane = "diff";
-  syncPaneTabs();
-  fill(pane, el("p", { class: "second", role: "status", text: "Reading what this would do." }));
+const nothing = { save: "The checkpoint is not saved yet", upload: "Nothing was uploaded", get: "Nothing new was brought in", combine: "Nothing was combined",
+  discard: "Nothing was undone", abort: "Nothing was changed", finish: "Combining is not finished" };
+
+const chosen = () => (S.selected.size ? [...S.selected] : S.status.files.map((f) => f.path));
+
+// startOp asks Gitbox what op would do, and does it, or shows what there is
+// to decide. look shows it in any case, with note; connect signs in to
+// GitHub if that is what is missing.
+export async function startOp(op, { paths, note, look, connect, again } = {}) {
+  if (S.doing) return;
+  if (op === "save" || op === "discard") paths = paths || chosen();
+  else paths = [];
+  S.doing = op;
+  S.pressed = true;
+  S.stepProblem = null;
+  if (!look) S.review = null;
+  drawAll();
+  let rv;
   try {
-    S.review = await api("plan", { op, paths });
-    S.review.paths = paths;
-    S.review.note = from && from.note;
-    drawReview();
-    focusHeading(byId("pane"));
+    rv = await api("plan", { op, paths });
   } catch (e) {
-    S.review = null;
-    refusal(pane, e, () => startOp(op, from));
+    return show({ op, paths, refused: e });
   }
+  Object.assign(rv, { paths, note, look, connect, again });
+  if (rv.input !== undefined) rv.text = S.message.trim() || rv.input;
+  S.review = rv;
+  if (rv.quick && !look || op === "discard" && S.undoing) return runReview();
+  show(rv);
 }
 
-// refusal shows why something was not done, with the button that leads on
-// and the way back.
-export function refusal(node, e, again) {
-  fill(node, problem(e), el("div", { class: "actions" }, nextStep(e, again), button("Back to changes", backToChanges)));
+// show puts a question or a refusal in the place of the state.
+function show(rv) {
+  S.doing = "";
+  S.review = rv;
+  S.pressed = true;
+  if (S.view !== "workbench") return;
+  drawAll();
+  focusHeading(byId("task"));
 }
 
 // nextStep is the button for the step that solves a refusal, which the API
 // names (app.Lead). again does once more what was refused.
-export function nextStep(e, again) {
+function nextStep(e, again) {
   const st = S.status;
   const op = { get: "get", combine: S.state.combines && "combine", save: "save", upload: "upload" }[e.do];
-  if (op) return S.view === "workbench" ? button(lab(op), () => startOp(op), "primary") : null;
+  if (op) return button(lab(op), () => startOp(op), "primary");
   switch (e.do) {
     case "connect":
       return signInButton("primary");
     case "editor":
-      return S.state.editor ? editorButton(() => { if (!S.editorProblem && again) again(); }, "primary") : null;
+      return S.state.editor ? editorButton(() => { if (!S.editorProblem) again(); }, "primary") : null;
     case "settle":
-      return st && st.combining && st.combining.conflicts.length ? button("Settle " + plural(st.combining.conflicts.length, "file"), goSettle, "primary") : null;
+      return st && st.combining && st.combining.conflicts.length ? button("Choose", () => { showChanges(); goSettle(); }, "primary") : null;
     case "again":
-      return again ? button("Try again", again, "primary") : null;
+      return button("Try again", again, "primary");
   }
   return null;
 }
 
-// A review stays in S.review from the question to the answer: running,
-// refused (and why), or waiting for a sign-in to GitHub.
-export function drawReview() {
-  const rv = S.review;
-  const pane = byId("pane");
-  if (!rv || !pane) return;
-  S.paneMode = "review";
+// reviewTask is a question or a refusal, in the place of the state.
+export function reviewTask(rv) {
+  const no = rv.refused;
+  const again = () => (rv.op === "finish" ? rv.retry() : startOp(rv.op, { paths: rv.paths, connect: rv.connect }));
+  const back = button("Go back", showChanges, "quiet");
+  back.disabled = !!S.doing;
+  const lead = (title) => el("div", { class: "lead", "data-key": "lead" }, el("h1", { id: "headline", tabindex: "-1", text: title }),
+    rv.note ? el("p", { text: rv.note }) : null);
+  if (no) {
+    const yes = no.stands && no.do !== "connect" && rv.id ? yesButton(rv) : null;
+    return [lead(nothing[rv.op] || rv.title), el("div", { class: "asked", "data-key": "no:" + rv.id }, problem(no),
+      rv.waiting ? el("p", { text: "Once you are signed in, Gitbox goes on with this by itself." }) : null,
+      el("div", { class: "actions" }, yes || nextStep(no, again), back))];
+  }
+  if (rv.ask) return [lead(rv.title), el("div", { class: "asked", "data-key": "ask:" + rv.id }, rv.ask.map((a) => el("p", { text: a })), answers(rv, back))];
   let msg = null;
   if (rv.input !== undefined) {
-    if (rv.text === undefined) rv.text = S.message.trim() || rv.input;
-    msg = el("textarea", { id: "review-msg", rows: 3, maxlength: 2000, oninput: (ev) => {
+    msg = el("textarea", { id: "review-msg", rows: 3, maxlength: 2000, dir: "auto", oninput: (ev) => {
       rv.text = ev.currentTarget.value;
       setMessage(rv.text);
     } });
     msg.value = rv.text;
   }
-  const no = rv.refused;
-  const over = no && !no.stands; // a review is used once
-  const yes = over || no && no.do === "connect" ? null : button(rv.yes, runReview, rv.danger ? "danger" : "primary");
-  const back = button(over ? "Back to changes" : "Go back", backToChanges);
-  if (yes) yes.disabled = !!rv.running;
-  back.disabled = !!rv.running;
-  const managed = managedMode();
-  const said = rv.running ? el("p", { class: "second", text: managed ? "Running. " + say("Git", "Gitbox") + " finishes what it has begun, even if this page is closed." : S.state.trusted ? "Running. Git runs as you; an upload or fetch gets a sandbox of its own." : "Running. Each operation gets its own sandbox, taken apart when it ends." })
-    : no ? [problem(no), rv.waiting ? el("p", { class: "second", text: "Once you are signed in, Gitbox goes on with this by itself." }) : null] : null;
-  const answer = el("div", { role: "status", id: "rv-said" }, said);
-  const acts = el("div", { class: "actions", "data-key": "rv-acts" }, yes, no && no.status !== 400 && (over || no.do === "connect") ? nextStep(no, () => startOp(rv.op, rv)) : null, back);
-  const sec = el("section", { class: "review" + (rv.danger ? " danger-review" : ""), "aria-labelledby": "rv-h", "data-key": rv.id },
-    el("h2", { id: "rv-h", tabindex: "-1", text: rv.title }),
-    rv.note ? el("p", { class: "warn", "data-key": "note", text: rv.note }) : null,
-    no ? [answer, acts] : null, // why not, and the way on, before the long list
-    rv.explain ? el("p", { class: "second", text: rv.explain }) : null,
-    lines(rv.lines),
-    rv.editor ? el("div", { class: "actions" }, editorButton(() => startOp(rv.op, rv))) : null,
+  return [lead(rv.title), el("div", { class: "asked", "data-key": rv.id },
+    rv.explain ? el("p", { class: "second", text: rv.explain }) : null, lines(rv.lines),
     msg ? el("div", {}, el("label", { for: "review-msg", text: beginner() ? "Checkpoint message" : "Commit message" }), msg) : null,
-    rv.network ? el("p", { class: "second small", text: "This reaches GitHub. If Gitbox has no sign-in for it yet, a code to type on your phone appears at the top of this page." }) : null,
+    rv.network && !managedMode() ? el("p", { class: "second small", text: "This reaches GitHub. If Gitbox has no sign-in for it yet, a code to type on your phone appears at the top of this page." }) : null,
     rv.command ? el("p", {}, el("span", { class: "second small", text: "Git command: " }), el("code", { class: "command", text: rv.command })) : null,
-    no ? null : [answer, acts]);
-  update(pane, sec);
+    el("div", { class: "actions" }, yesButton(rv), back))];
 }
 
-// runReview carries the review out that is shown.
+function yesButton(rv) {
+  const on = S.doing === rv.op;
+  return el("button", { type: "button", class: rv.danger ? "danger filled" : "primary", "aria-disabled": on ? "true" : null, onclick: () => { if (!S.doing) runReview(); } },
+    on ? working(rv.yes, "Working\u2026") : rv.yes);
+}
+
+// answers are the ways on from what has to be decided: first the one that
+// solves it.
+function answers(rv, back) {
+  const name = (ps) => (ps.length === 1 ? ps[0].slice(ps[0].lastIndexOf("/") + 1) : plural(ps.length, "file"));
+  let solve = null;
+  let other = "Save anyway";
+  if (rv.editor) {
+    solve = editorButton(() => { if (!S.editorProblem && !(S.editor && S.editor.unsaved)) startOp(rv.op, { paths: null }); else drawTask(); }, "primary");
+    other = "Save without it";
+  } else if (rv.whole) {
+    solve = button("Include " + name(rv.whole), () => {
+      for (const p of rv.whole) S.selected.add(p);
+      startOp(rv.op, { paths: [...rv.paths, ...rv.whole] });
+    }, "primary");
+    other = "Save without it";
+  } else if (rv.leave) {
+    const rest = rv.paths.filter((p) => !rv.leave.includes(p));
+    solve = rest.length ? button("Leave out " + name(rv.leave), () => {
+      for (const p of rv.leave) S.selected.delete(p);
+      S.choosing = true;
+      startOp(rv.op, { paths: rest });
+    }, "primary") : null;
+  }
+  const anyway = button(other, () => runReview());
+  for (const b of [solve, anyway]) if (b) b.disabled = !!S.doing;
+  return [S.editorProblem ? problem(S.editorProblem) : null,
+    S.editorAsked && S.editor && S.editor.unsaved && rv.editor ? S.editor.words.map((w) => el("p", { text: w })) : null,
+    el("div", { class: "actions" }, solve, anyway, back)];
+}
+
+// runReview carries out what was asked for.
 export async function runReview() {
   const rv = S.review;
-  if (!rv || rv.running) return;
-  const box = byId("review-msg");
-  if (box && rv.input !== undefined) rv.text = box.value;
-  rv.running = true;
+  if (!rv || S.doing && S.doing !== rv.op) return;
+  S.doing = rv.op;
   rv.refused = null;
   rv.waiting = false;
-  if (S.paneMode === "review") drawReview();
+  S.pressed = true;
+  if (rv.quick && !rv.look) S.review = null; // the state stays, its button says what goes on
+  drawAll();
   let r;
   try {
     r = await api("run", { id: rv.id, text: rv.text || "" });
   } catch (e) {
-    rv.running = false;
-    if (S.review && S.review !== rv) return;
-    if (!S.review) { // they looked at a file meanwhile; this comes first
-      S.review = rv;
-      S.paneMode = "review";
-    }
-    if (e.kind === "changed-after-review" && S.view === "workbench") {
-      return startOp(rv.op, { paths: rv.paths, note: e.what + " This is how it looks now." });
-    }
-    rv.refused = e;
-    if (e.status === 400) e.stands = true; // only the message is missing
-    rv.waiting = e.do === "connect" && !!e.stands;
-    if (S.paneMode === "review") drawReview();
-    if (e.status === 400 && byId("review-msg")) byId("review-msg").focus();
-    else if (S.paneMode === "review" && byId("pane")) focusHeading(byId("pane")); // the button that was pressed is gone
-    if (!e.stands) loadStatus();
-    return;
+    return refused(rv, e);
   }
-  if (rv.op === "save") setMessage("");
-  if (S.review === rv) S.review = null;
-  if (!r.lines.length) return backToChanges(); // files to settle: the page shows them
-  if (S.view === "workbench") showResult(rv.title, r.lines);
-  else S.told = { title: rv.title, lines: r.lines }; // for when they come back
+  S.review = null;
+  S.undoing = false;
+  if (rv.op === "save") {
+    setMessage("");
+    S.choosing = false;
+    S.known = null; // what was left out is among the next changes
+  }
+  await tell(r, rv.text);
+  loadRecovery();
+}
+
+// tell shows what an action left, together with the state after it.
+export async function tell(r, text) {
+  S.told = r.said ? { ...r, text } : null;
+  await loadStatus(true);
+  if (!S.doing) return;
+  S.doing = ""; // a newer look at the project was faster
+  drawAll();
+}
+
+function refused(rv, e) {
+  rv.refused = e;
+  if (e.kind === "changed-after-review") {
+    S.doing = "";
+    // Between two blinks nobody saw anything that could be out of date.
+    if (rv.quick && !rv.waited && !rv.again) return startOp(rv.op, { paths: rv.paths, connect: rv.connect, again: true });
+    return startOp(rv.op, { paths: rv.paths, note: e.what + " This is how it looks now.", look: true });
+  }
+  if (e.status === 400) e.stands = true; // only the message is missing
+  rv.waiting = e.do === "connect" && !!e.stands;
+  rv.waited = rv.waited || rv.waiting;
+  show(rv);
+  if (rv.connect && rv.waiting) signIn();
+  if (!e.stands) loadStatus();
+}
+
+// ---- Undoing changes: choose, then one red button that names their number
+// (DESIGN_SYSTEM.md, section 9). ----
+
+export function undoTask() {
+  const n = S.selected.size;
+  const l = S.state.labels.discard;
+  const label = undoWord() + (n ? " to " + plural(n, "file") : "");
+  const on = S.doing === "discard";
+  const go = el("button", { type: "button", class: "danger filled", "data-key": "undo", disabled: !n || !!S.busy && !on || S.ending, "aria-disabled": on ? "true" : null,
+    onclick: () => { if (!S.doing) startOp("discard"); } }, on ? working(label, "Undoing\u2026") : label);
+  const keep = button("Keep my changes", () => {
+    S.selected = new Set(S.status.files.map((f) => f.path));
+    showChanges();
+  });
+  keep.disabled = on;
+  return [el("div", { class: "lead", "data-key": "lead" }, el("h1", { id: "headline", tabindex: "-1", text: "Undo which changes?" }), el("p", { text: l.explain })),
+    el("div", { class: "actions next", "data-key": "undo-acts" }, go, keep),
+    n ? null : el("p", { class: "second small", "data-key": "none", text: "Choose at least one below." }),
+    l.command ? el("p", { "data-key": "cmd" }, el("span", { class: "second small", text: "Git command: " }), el("code", { class: "command", text: l.command })) : null];
 }
 
 // The message is kept until a checkpoint has it: through refusals, other
@@ -145,20 +216,3 @@ export function setMessage(text) {
   clearTimeout(S.draft);
   S.draft = setTimeout(() => api("draft", { text }).catch(() => {}), text ? 300 : 0);
 }
-
-export function showResult(title, ls) {
-  const pane = byId("pane");
-  S.paneMode = "result";
-  if (!pane) return;
-  const sec = el("section", { class: "review", "aria-labelledby": "res-h" },
-    el("h2", { id: "res-h", text: title + ": done" }),
-    lines(ls),
-    el("div", { class: "actions" }, button("Back to changes", backToChanges)));
-  fill(pane, sec);
-  focusHeading(pane);
-  loadStatus();
-  loadRecovery();
-}
-
-// ---- Combining: the files that both sides changed (D-086 x). One is
-// open at a time; the API writes the words and the choices. ----

@@ -89,7 +89,7 @@ func (s *managedSession) web(ctx context.Context, stop func(), opts *Options, se
 		Trusted: s.view(), Watch: func() (string, error) { return a.Seen(ctx) }, Editor: editorOf(a),
 		Activity: s.readHistory, Recovery: s.recovery(s.env),
 		Sandbox: noSandbox, End: stop, Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
-		Before: s.before, Paused: s.otherHistory,
+		Before: s.before, Paused: s.otherHistory, Size: s.sizeOf,
 		Last: func(ctx context.Context) ([]string, bool) {
 			w := s.finish(ctx)
 			lines := w.lines
@@ -120,6 +120,15 @@ func (s *managedSession) otherHistory() string {
 		return ""
 	}
 	return filepath.Dir(filepath.Join(s.Project.Folder, t.Repositories[0]))
+}
+
+// sizeOf is how large a file of the project is; 0 when that is not known.
+func (s *managedSession) sizeOf(path string) int64 {
+	fi, err := os.Lstat(filepath.Join(s.Project.Folder, filepath.FromSlash(path)))
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
 }
 
 // editorOf is what the interfaces show of Visual Studio.
