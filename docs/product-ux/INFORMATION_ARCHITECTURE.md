@@ -59,7 +59,7 @@ At the left stands the task: what is, what to do, what changed. At the right sta
 
 ```
 +----------------------------------------------------------------------------------------+
-|  CampusEvents   Work   History   Details         Help   asha-k   [ Finish and sign out ]|
+|  CampusEvents   Work   History   Details        Help   asha-k   [ Finish and sign out ] |
 +----------------------------------------------------------------------------------------+
 |                                                                                        |
 |  You changed 8 files since your last checkpoint         Where your work is             |
@@ -111,6 +111,8 @@ The first row that is true wins. Everything else is still visible in the facts.
 
 **Why this order.** 1 and 2 make every other statement unreliable. 3 and 4 are half-finished work. 5 needs a folder without changes, so it comes before new work. 6 makes all that follows safe. 7 comes before 8 to 10, because saved work can always be brought back, whatever happens next. 11 and 12 are rest.
 
+**Saving without a connection.** Once connecting was put off, state 7 applies and saving works, if Gitbox knows her name from an earlier time. If not, the sentence says so, and the button becomes "Connect and save checkpoint": both steps in the right order, with one press.
+
 **Why a connection ends.** Three reasons, and the sentence names the right one: nobody touched the PC for 15 minutes; Windows was locked; or she finished on another PC. The last one surprises people. GitHub ends all of a person's Gitbox connections together, on every computer (D-084 f, seen on 24 December). The engine now notices this and says so; the page only has to pass it on.
 
 **Names.** "Rohan" is the author of the checkpoint. With two people: "Rohan and Meera shared 5 checkpoints". With more: "3 people shared 9 checkpoints". If the work is the student's own from another PC: "You shared 2 checkpoints from another PC". If nobody else has ever worked on the project: "2 new checkpoints are on GitHub".
@@ -161,12 +163,13 @@ Each fact has one of three signs: a check mark for done, a circle for still to d
 |  Last used yesterday by rohan-m. 2 checkpoints are only on this PC.     [ Open ]       |
 |  ------------------------------------------------------------------------------------  |
 |                                                                                        |
-|  Another project                                                                       |
-|  [ Choose from your projects on GitHub ]        Paste an address instead               |
+|  [ Get another project from GitHub ]            Paste an address                       |
 +----------------------------------------------------------------------------------------+
 ```
 
-The sentences are those of `standing()` today. A project is never opened unasked (S5). The main button stands beside the project that the connected person used last; with nobody connected no row has one.
+Choosing from a list needs a change in how the sign-in works (S-02, S-03). Until it exists there is one field, "Address of the project on GitHub", with a line that says where to find it, and step 2 above reads "Paste your project's address" (S-04).
+
+The sentences are those of `standing()` today. A project is never opened unasked (S5). If one is open already, in a tab that was closed, it stands first, with "Show it" as the main button. The main button stands beside the project that the connected person used last; with nobody connected no row has one.
 
 ### Connect GitHub
 
@@ -205,10 +208,10 @@ The facts read: Everything is in a checkpoint. Everything is on GitHub. Everythi
 
 ### Work, after a checkpoint
 
-The result stays where the button was, until the next change. Nothing slides in and disappears.
+The result stands above the headline until the next change. Nothing slides in and disappears.
 
 ```
-|  v  Saved "Registration page with a check of the email address"   Undo ◇              |
+|  v  Saved "Registration page with a check of the email address"   Undo ◇               |
 |                                                                                        |
 |  3 checkpoints are not shared yet                                                      |
 |  Your team and your teacher cannot see them on GitHub yet.                             |
@@ -244,7 +247,7 @@ The pause before sharing is deliberate. Combined code has not run yet, and what 
 |  Yours                                    Rohan's                                      |
 |  <h1>Events in March</h1>                 <h1>Campus events</h1>                       |
 |                                                                                        |
-|  [ Keep mine ]   [ Keep Rohan's ]   [ Keep both ]   Edit in Visual Studio             |
+|  [ Keep mine ]   [ Keep Rohan's ]   [ Keep both ]   Edit in Visual Studio              |
 |                                                                                        |
 |  v  Styles: Site.css, both kept                  Look at the result     Choose again   |
 |                                                                                        |
@@ -254,7 +257,7 @@ The pause before sharing is deliberate. Combined code has not run yet, and what 
 ### Undo, and bringing back ◇
 
 ```
-|  v  Undid your changes to 2 files                  Bring them back                    |
+|  v  Undid your changes to 2 files                  Bring them back                     |
 |     Events.aspx and Site.css are as they were at 13:05.                                |
 ```
 
@@ -372,7 +375,7 @@ sequenceDiagram
 | No internet | "Not since 12:50: GitHub cannot be reached. Gitbox keeps trying." Saving still works | Nothing |
 | The code ran out | "Get a new code" | That |
 | She closed Gitbox | The band "Gitbox is closed" | Opens it again |
-| She closed the tab | Nothing is lost. Opening Gitbox again shows the same page ◇ | Opens it again |
+| She closed the tab | Nothing is lost. Opening Gitbox again shows Home: "CampusEvents is open" ◇ | Show it |
 | She finished on another PC | "You are no longer connected", with the reason and what is not backed up here | Connect again |
 | The PC crashed | At the next start: "You have newer work" with "Bring it back" | Bring it back |
 | Visual Studio made a repository | "Saving is paused" | Repair the folder ◇ |

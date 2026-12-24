@@ -234,7 +234,7 @@ The strong words come when nothing can be done any more.
 
 **UX-18 · A question nobody can answer yet** · First page · seen
 - *What:* "How much should Gitbox show?" with "amend", "rearrange" and "reset" in the answers, while the GitHub code runs out. The button to go on is below the edge. The answer is kept in the PC's configuration (`internal/config/experience.go:179`), so on a shared Windows account one student's choice greets the next.
-- *Do:* start as Beginner without asking; the choice moves to Details and belongs to the GitHub account (F-11).
+- *Do:* start as Beginner without asking; the choice moves to Details (F-11) and belongs to the GitHub account (W-11).
 
 **UX-19 · Raw diff as the main content** · Work · seen
 - *What:* `diff --git`, `index`, `---`, `+++`, `@@` in the largest area, for beginners too.
