@@ -8,7 +8,7 @@ A student who sits down alone today would most likely stop in the first minute, 
 
 | | Critical | High | Medium | Low |
 |---|--:|--:|--:|--:|
-| Issues found | 9 | 16 | 13 | 5 |
+| Issues found | 9 | 17 | 13 | 5 |
 
 - **Fix first:** twelve plain defects (section 2). Most are small and local, and five of them can make a student believe that work is lost or safe when it is not.
 - **Then change the idea of the page:** from "a workbench for Git operations" to one place that answers *where is my work, and what do I do next?*
@@ -210,7 +210,7 @@ The strong words come when nothing can be done any more.
 **UX-14 · Sharing is refused twice in a team** · Upload · code
 - *What:* the upload looks at GitHub "as last fetched" (`internal/web/api.go:1217`). If a teammate shared something, it is refused: "Get the latest first, then upload." Getting the latest is then refused too, because the student has checkpoints of their own: "Combine the two first".
 - *Student:* meets two refusals in the most ordinary team situation and calls for help.
-- *Do:* look first, then offer one step: bring Rohan's work in and share (T-02).
+- *Do:* look first, then lead through it: bring Rohan's work in, run the project once, share (T-02).
 
 **UX-15 · Nobody hears that the team has new work** · Work · seen, code
 - *What:* the status is "as last fetched". Nothing looks by itself.
@@ -231,8 +231,8 @@ The strong words come when nothing can be done any more.
 - *Do:* show the page's code only when the browser did not open, call it "page code" and give it another form (F-12).
 
 **UX-18 · A question nobody can answer yet** · First page · seen
-- *What:* "How much should Gitbox show?" with "amend", "rearrange" and "reset" in the answers, while the GitHub code runs out. The button to go on is below the edge.
-- *Do:* start as Beginner without asking; the choice moves to Details (F-11).
+- *What:* "How much should Gitbox show?" with "amend", "rearrange" and "reset" in the answers, while the GitHub code runs out. The button to go on is below the edge. The answer is kept in the PC's configuration (`internal/config/experience.go:179`), so on a shared Windows account one student's choice greets the next.
+- *Do:* start as Beginner without asking; the choice moves to Details and belongs to the GitHub account (F-11).
 
 **UX-19 · Raw diff as the main content** · Work · seen
 - *What:* `diff --git`, `index`, `---`, `+++`, `@@` in the largest area, for beginners too.
@@ -241,7 +241,7 @@ The strong words come when nothing can be done any more.
 
 **UX-20 · Git's words in a beginner's page** · everywhere · seen
 - *What:* `main` as the headline, "branch", "as last fetched", "new, not tracked", "staged", `origin/main`, "↑1 ↓0", commit ids, "Merge remote-tracking branch 'origin/main' into main", "undo its changes with revert, or, before uploading, go back with reset", "`gitbox recover`", "`gitbox ui`".
-- *Do:* the word list in [PRODUCT_UX_STRATEGY.md](PRODUCT_UX_STRATEGY.md) section 6, enforced by the page's test (F-07).
+- *Do:* the word list in [PRODUCT_UX_STRATEGY.md](PRODUCT_UX_STRATEGY.md) section 5, enforced by the page's test (F-07).
 
 **UX-21 · Everything is too small** · everywhere · seen
 - *What:* labels and buttons at 11.4 px, notes and folder names at 10.5 px, buttons 25 px high.
@@ -265,6 +265,11 @@ The strong words come when nothing can be done any more.
 **UX-25 · No way in for an existing project** · Start · seen
 - *What:* a student who began in Visual Studio has a folder, not a repository on GitHub. Gitbox has no path for that and does not say so.
 - *Do:* now: words that lead through the possible way, an empty project on GitHub and copying the files in (S-09). Later: bring in a folder (L-02).
+
+**UX-44 · Closing the tab loses the way back** · everywhere · code
+- *What:* Gitbox runs on when its tab is closed. Opened again from the Start menu, it lists the project as "It is open in a Gitbox window"; choosing it is refused, because "the project is open in another Gitbox window on this PC" (`internal/managed/runner_windows.go:27`). The way back is the address and a code in the first black window.
+- *Student:* closes tabs all day. Now has two black windows and no page.
+- *Do:* opening Gitbox again shows the running page (S-10).
 
 ### 4.3 Medium
 
@@ -310,7 +315,7 @@ A simulation by an experienced reviewer, not a test with people. It shows where 
 | 2 | Open Gitbox and get the project | No | `OWNER/REPO` in a console | Yes |
 | 3 | Connect GitHub | With luck | Address typed by hand, look-alike codes | Yes |
 | 4 | Find out what to do first | No | An empty page | Yes |
-| 5 | Work in Visual Studio and come back | Partly | The black window; the 30 minutes | Yes |
+| 5 | Work in Visual Studio and come back | Partly | The black window, a closed tab, the 30 minutes | Yes |
 | 6 | Save progress | Unlikely | The button is off the screen; the first save is refused | Yes |
 | 7 | Share with the team | Unlikely | Two refusals when a teammate was faster | Yes |
 | 8 | Get a teammate's work | Partly | Nothing says that there is any | Yes |
@@ -365,9 +370,10 @@ She sees `main`, "up to date, as last fetched" and "No changes since the last ch
 | Opens Visual Studio, looks for the project | Must find `source\repos\CampusEvents` and the `.sln` file herself | H |
 | Sees "Add to Source Control" and "Create Git Repository" in Visual Studio | "The teacher said Git, so I need this." Gitbox then stops saving and backing up, and says why | W |
 | Closes the black window | Gitbox ends; the page shows nothing | W |
+| Or closes the tab, with ten others | Opening Gitbox again is refused: "open in another Gitbox window" | X |
 | Comes back after the lecture | "Type the code from the terminal" | X |
 
-*Improve:* S-05, S-08, S-07, F-03 and F-12.
+*Improve:* S-05, S-07, S-08, S-10, F-03 and F-12.
 
 **6 · Save progress**
 
@@ -385,7 +391,7 @@ She sees `main`, "up to date, as last fetched" and "No changes since the last ch
 
 "Upload 2 checkpoints" is a clear button. The review shows commit ids and, after a combination, "Merge remote-tracking branch…". If Rohan was faster, she reads "Get the latest first, then upload", does so, and reads "Combine the two first; Gitbox does not combine work without asking". She has now done what she was told and been refused twice. **X**
 
-*Improve:* "Rohan shared 2 checkpoints while you worked. Bring them in and share yours?" (T-01, T-02)
+*Improve:* "Rohan shared 2 checkpoints while you worked. Bring them in", then "Run your project once, then share". (T-01, T-02)
 
 **8 · Get a teammate's work.** "Get latest" is well named. Nothing tells her when to press it, and the result names no person and no page. **H** *Improve:* T-01, T-03.
 

@@ -148,7 +148,7 @@ This is the check that the plan does not promise more than the engine can carry.
 |---|---|---|
 | One status with a next step | All facts: `Status` (ahead, behind, files, combining), `BackupState`, `EditorState`, sign-in; `standing()` already words this for the console | One function that turns them into headline, sentence and action, in `internal/uiview`, used by all interfaces |
 | "Rohan shared 2 checkpoints" without asking | The backup already reads GitHub's branch list each time it runs (`internal/managed/backup_windows.go:562`), quietly and only while signed in | Compare it with the known state and tell the page; author names from the log |
-| Save in one step | `plan` and `run` | Page only: run at once when the plan has nothing to decide |
+| Save in one step | `plan` and `run` | A mark in the plan's answer, "nothing to decide"; the page then runs it at once |
 | Bring undone work back in place | `recovery.Store.ReadBlob`, a copy before every write, `Restore` into a new folder | A new operation that writes chosen files back, after a copy of its own |
 | "Copies" a student can recognise | Snapshots with time, branch, reason | The operation and its files are not recorded in the snapshot (`internal/recovery/store.go:99`) |
 | Undo a save, get, or combine | `PlanReset`, `PlanRevert`, the activity record | Web routes; a rule for which undo fits which entry |
