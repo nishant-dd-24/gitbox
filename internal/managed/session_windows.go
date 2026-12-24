@@ -135,6 +135,9 @@ func (p *Project) Start(ctx context.Context, o StartOptions) (_ *Session, err er
 	s.Runner = &Runner{Project: p, Self: o.Self, BeforeWrite: s.Copies.BeforeWrite, GitHub: o.GitHub}
 	if o.Backup && o.GitHub != nil {
 		s.Backups = &Backups{Project: p, Copies: s.Copies, GitHub: o.GitHub, Session: id, Changed: o.Backed, dirty: true}
+		if g := p.LastOnGitHub(); g != nil {
+			s.Backups.state.Before = g.Time
+		}
 		s.Runner.After = func() { poke(s.soon) }
 		s.Runner.BeforeWrite = func(ctx context.Context, name string) error {
 			err := s.Copies.BeforeWrite(ctx, name)

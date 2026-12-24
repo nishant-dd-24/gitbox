@@ -30,6 +30,9 @@ func TestBackupWords(t *testing.T) {
 		"backup":       {in(BackupState{Account: "a", Time: at}), true, "Backed up to GitHub at 14:32."},
 		"typing":       {in(BackupState{Account: "a", Time: at, Unsaved: []string{"a", "b", "c", "d", "e"}}), true, "at 14:32, with what is not saved in Visual Studio (a, b, c and 2 more)."},
 		"left":         {in(BackupState{Account: "a", Time: at, Left: []string{".env: it looks like it holds a secret"}}), true, "Only on this PC: .env: it looks like it holds a secret."},
+		"yesterday's":  {in(BackupState{CanSign: true, Before: at}), false, "Nobody is signed in to GitHub, so there is no new backup. GitHub had the work in this folder as it was on 24 Dec 2026, 14:32; what came later is only on this PC."},
+		"no new one":   {in(BackupState{Account: "a", Before: at, Trouble: "it is full"}), false, "no new backup of your work on GitHub yet: it is full. GitHub had"},
+		"a new one":    {in(BackupState{Account: "a", Before: at.AddDate(0, 0, -1), Time: at}), true, "Backed up to GitHub at 14:32."},
 		"never worked": {in(BackupState{Account: "a", Trouble: "Gitbox cannot reach GitHub."}), false, "no backup of your work on GitHub yet: Gitbox cannot reach GitHub. Gitbox tries again"},
 		"no more":      {in(BackupState{Account: "a", Time: at, Trouble: "it is full"}), false, "as it was at 14:32. The backup after that did not work: it is full. Gitbox tries again"},
 	} {

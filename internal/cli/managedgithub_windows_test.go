@@ -269,7 +269,7 @@ func TestManagedBackup(t *testing.T) {
 	l.hub.Answer(`{"error":"access_denied"}`)
 	_, errb, stop = p2.open()
 	stop()
-	p2.has("nobody signed in", errb.String(), "NOT on GitHub: 1 file with changes in no checkpoint. It is only on this PC, in ", "nobody was signed in to GitHub")
+	p2.has("nobody signed in", errb.String(), "Not uploaded: 1 file with changes in no checkpoint. GitHub had the work in this folder as it was on ", "; what came later is only on this PC, in ")
 	write(t, filepath.Join(p2.home, "Roaming", "Gitbox", "config.json"), `{"auth":{"client_id":"Iv1.test"},"recovery":{"automatic_remote_upload":false}}`)
 	_, errb, stop = p2.open()
 	stop()

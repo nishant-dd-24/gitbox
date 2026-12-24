@@ -53,6 +53,7 @@ type BackupState struct {
 	Unsaved []string  // files of which it has what is not saved
 	Left    []string  // what is not in it, and why
 	Trouble string    // why the last try did not work
+	Before  time.Time // GitHub had the work as it was then, before this session; zero: not known
 	Found   []FoundBackup
 }
 

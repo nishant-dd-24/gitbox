@@ -50,6 +50,9 @@ type BackupState struct {
 	Unsaved []string // files of which it has what is not saved
 	Left    []string // what stays here, and why
 	Trouble string   // why the last try did not work
+	// Before is when GitHub had all the work in an earlier session, as far
+	// as this PC knows. Zero: not known.
+	Before time.Time
 	// Why is how Gitbox came to sign out, a sentence; "" if it did not.
 	Why     string
 	Earlier []EarlierBackup
@@ -105,11 +108,25 @@ func (s BackupState) Safe() bool {
 	return s.Account != "" && s.Trouble == "" && !s.Time.IsZero()
 }
 
+// Had says what GitHub had before this session, without a full stop. On a
+// shared PC that may be another student's work.
+func (s BackupState) Had() string {
+	return "GitHub had the work in this folder as it was on " + s.Before.Local().Format(backupDay) + "; what came later is only on this PC"
+}
+
 // Words say in plain language where the backup stands, a sentence each.
 func (s BackupState) Words() []string {
 	at := s.Time.Local().Format(backupClock)
 	var w []string
-	switch {
+	switch before := s.Time.IsZero() && !s.Before.IsZero(); {
+	case before && s.Account == "" && !s.CanSign:
+		w = append(w, "Gitbox is not set up here to sign in to GitHub, so it makes no backup there. "+s.Had()+".")
+	case before && s.Account == "" && s.Why != "":
+		w = append(w, s.Why+" "+s.Had()+".")
+	case before && s.Account == "":
+		w = append(w, "Nobody is signed in to GitHub, so there is no new backup. "+s.Had()+".")
+	case before && s.Trouble != "":
+		w = append(w, "There is no new backup of your work on GitHub yet: "+sentence(s.Trouble), s.Had()+".", "Gitbox tries again every few minutes.")
 	case s.Account == "" && !s.CanSign:
 		w = append(w, "Your work is only on this PC: Gitbox is not set up here to sign in to GitHub, where it would back it up.")
 	case s.Account == "" && s.Why != "" && s.Time.IsZero():

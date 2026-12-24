@@ -84,7 +84,7 @@ func TestManagedSignsOut(t *testing.T) {
 	} {
 		out, errb, stop := p.open()
 		b := browse(t, out.String())
-		until(t, "the sign-in", func() bool { return !l.hub.Revoked() && !strings.Contains(b.backup(), "nobody is signed in") })
+		until(t, "the sign-in", func() bool { return !l.hub.Revoked() && !strings.Contains(b.backup(), "obody is signed in") })
 		pass(0, true)
 		write(t, page, c.body+"\r\n")
 		c.do()
@@ -110,7 +110,7 @@ func TestManagedSignsOut(t *testing.T) {
 		if c.backup {
 			p.has(c.name+", the end", errb.String(), "GitHub has your work as it was at ", "only on this PC, in ")
 		} else {
-			p.has(c.name+", the end", errb.String(), "NOT on GitHub: 1 file", c.says+". There was no backup before that.")
+			p.has(c.name+", the end", errb.String(), "Not uploaded: 1 file", "GitHub had the work in this folder as it was on ", c.says+".")
 		}
 		if strings.Contains(errb.String(), "signed out on this PC") {
 			t.Errorf("%s: signed out twice: %s", c.name, errb)
@@ -120,7 +120,7 @@ func TestManagedSignsOut(t *testing.T) {
 	// Windows shuts down: there are only seconds.
 	out, _, stop := p.open()
 	b := browse(t, out.String())
-	until(t, "the sign-in", func() bool { return !l.hub.Revoked() && !strings.Contains(b.backup(), "nobody is signed in") })
+	until(t, "the sign-in", func() bool { return !l.hub.Revoked() && !strings.Contains(b.backup(), "obody is signed in") })
 	start := time.Now()
 	tells(t, endSession, yes)
 	if d := time.Since(start); d > 4*time.Second {
@@ -153,7 +153,7 @@ func TestManagedEndsWithUnsavedText(t *testing.T) {
 	var out *syncOut
 	out, errb, stop = p.open()
 	b := browse(t, out.String())
-	until(t, "the sign-in", func() bool { return !l.hub.Revoked() && !strings.Contains(b.backup(), "nobody is signed in") })
+	until(t, "the sign-in", func() bool { return !l.hub.Revoked() && !strings.Contains(b.backup(), "obody is signed in") })
 	write(t, filepath.Join(p.home, "ada", "source", "repos", "StudentWeb", "Default.aspx"), "<h1>Two</h1>\r\n")
 	stop()
 	p.has("a backup", errb.String(), "Your work is backed up on GitHub as it is now", "Not saved in Visual Studio: Default.aspx. The backup has it as you typed it.")

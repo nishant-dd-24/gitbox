@@ -60,7 +60,7 @@ func (s *managedSession) backup(a *app.App) *app.BackupLink {
 func (s *managedSession) backupState() app.BackupState {
 	st := s.Backups.State()
 	out := app.BackupState{Repo: s.repo, Editor: visualStudioName, CanSign: s.canSign, Account: st.Account, Time: st.Time, All: st.All,
-		Branch: st.Branch, Unsaved: st.Unsaved, Left: st.Left, Trouble: st.Trouble}
+		Branch: st.Branch, Unsaved: st.Unsaved, Left: st.Left, Trouble: st.Trouble, Before: st.Before}
 	s.mu.Lock()
 	out.Why = s.why
 	s.mu.Unlock()
@@ -200,6 +200,14 @@ func (s *managedSession) onGitHub(ctx context.Context) lastWords {
 	}
 	if st.Account == "" && !st.Time.IsZero() { // signed out before the end
 		return lastWords{lines: []string{"GitHub has your work as it was at " + st.Time.Local().Format("15:04") + ". What came after that is only on this PC, in " + s.Project.Folder + "."}}
+	}
+	if st.Account == "" && !st.Before.IsZero() { // nobody signed in this time
+		w := lastWords{lines: []string{"Not uploaded: " + what + ". " + st.Had() + ", in " + s.Project.Folder + "."}}
+		if st.Why != "" {
+			w.lines = append(w.lines, st.Why)
+		}
+		w.lines = append(w.lines, s.databasesHere(ctx)...)
+		return w
 	}
 	w := lastWords{lines: []string{"NOT on GitHub: " + what + ". It is only on this PC, in " + s.Project.Folder + "."}}
 	switch {
