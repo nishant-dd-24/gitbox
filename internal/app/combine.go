@@ -70,8 +70,8 @@ func (a *App) Combine(ctx context.Context, p *CombinePlan) (*gitop.Combined, err
 		return nil, err
 	}
 	req := gitop.Request{Op: gitop.OpMerge, Rev: p.From}
-	if a.Identity != nil && a.Identity.Valid() {
-		req.Identity = a.Identity
+	if who := a.identity(); who != nil && who.Valid() {
+		req.Identity = who
 	}
 	r, err := a.call(ctx, req, true)
 	if err != nil {
@@ -169,8 +169,8 @@ func (a *App) Resolve(ctx context.Context, paths []string, take string) (*gitop.
 // nothing conflicts.
 func (a *App) FinishCombine(ctx context.Context) (*gitop.Saved, error) {
 	req := gitop.Request{Op: gitop.OpFinish}
-	if a.Identity != nil && a.Identity.Valid() {
-		req.Identity = a.Identity
+	if who := a.identity(); who != nil && who.Valid() {
+		req.Identity = who
 	}
 	r, err := a.call(ctx, req, true)
 	if err != nil {

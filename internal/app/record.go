@@ -178,6 +178,11 @@ func entryFor(req gitop.Request, r *gitop.Result) (activity.Entry, bool) {
 			e.Op, e.Summary = "upload", fmt.Sprintf("Uploaded %s to GitHub.", e.Branch)
 			e.Undo = "Others may already have it. Revert and upload again to undo its changes; the checkpoints stay in GitHub's history."
 		}
+	case gitop.OpBringBack:
+		moved()
+		e.Op, e.Summary = "bring-back", "Brought back a backup from GitHub."
+		e.Reversible = activity.Partly
+		e.Undo = "The recovery copy taken first holds the files as they were."
 	case gitop.OpForgetKept:
 		n := 0
 		if r.Kept != nil {

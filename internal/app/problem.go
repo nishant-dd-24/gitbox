@@ -7,7 +7,7 @@ import (
 
 	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
-	"github.com/nishant-dd-24/gitbox/internal/session"
+	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
 // Problem kinds, so a screen can choose what to offer next.
@@ -30,6 +30,8 @@ const (
 	ProblemCurrent       = "current-branch" // the current branch cannot be deleted
 	ProblemUnmerged      = "unmerged"       // the branch has work no other branch has
 	ProblemProtected     = "protected"      // GitHub protects the branch
+	ProblemNetwork       = "network"        // GitHub was not reached, or did not allow it
+	ProblemInUse         = "in-use"         // another program has files open that Git would replace
 )
 
 // Problem is a failure in plain language (addendum §9): what happened,
@@ -60,12 +62,37 @@ func (p *Problem) with(err error, details string) *Problem {
 	return p
 }
 
+// Explained is an error of a runner that has its own words for the user.
+type Explained interface {
+	error
+	Plain() (what, safe, next string)
+}
+
+// InWords is err as a Problem, if it has words of its own.
+func InWords(err error) error {
+	var plain Explained
+	if !errors.As(err, &plain) {
+		return err
+	}
+	p := &Problem{Kind: ProblemInput, Err: err}
+	var net interface{ SignIn() bool }
+	if errors.As(err, &net) {
+		p.Kind, p.Details = ProblemNetwork, err.Error()
+		if net.SignIn() {
+			p.Kind = ProblemSignIn
+		}
+	}
+	p.What, p.Safe, p.Next = plain.Plain()
+	return p
+}
+
 // translate turns a runner or helper failure of req into a Problem.
 func (a *App) translate(req gitop.Request, err error) error {
 	op := req.Op
 	var ge *gitop.Error
+	var plain Explained
 	switch {
-	case errors.Is(err, session.ErrNoWorkspace):
+	case errors.Is(err, workspace.ErrNone):
 		return &Problem{Kind: ProblemNoWorkspace, Err: err,
 			What: fmt.Sprintf("%s has no workspace on this computer yet.", a.repoName()),
 			Next: "Open a session for it once; Gitbox downloads the project then."}
@@ -91,6 +118,11 @@ func (a *App) translate(req gitop.Request, err error) error {
 		case gitop.ErrNoIdentity:
 			p.Kind, p.What = ProblemNoIdentity, "Git does not know your name and email, which every checkpoint records."
 			p.Safe = "Nothing was saved, and your files are as they were."
+			if a.Managed {
+				p.Next = "Sign in to GitHub first; looking for new work there asks for it too. Gitbox takes your name from the GitHub account that you sign in with. This PC may be shared, so Gitbox does not take the name that somebody set for it."
+				p.Details = "" // Git's advice is to set one for the whole account
+				break
+			}
 			p.Next = `Set them once on this computer, and Gitbox uses them for projects that set none: git config --global user.name "Your Name" && git config --global user.email you@example.com`
 		case gitop.ErrNothingToSave:
 			p.Kind, p.What = ProblemInput, "Those files have no changes to save."
@@ -142,11 +174,20 @@ func (a *App) translate(req gitop.Request, err error) error {
 		case gitop.ErrProtected:
 			return protectedProblem(req.Branch).with(err, ge.Detail)
 		case gitop.ErrDiverged:
+			if op == gitop.OpBringBack {
+				p.Kind, p.What = ProblemDiverged, "That backup was made before the project's first checkpoint, and there are checkpoints here now."
+				p.Safe = "Nothing was changed, and the backup is still on GitHub."
+				p.Next = "Look at its branch on GitHub, and copy what you need from there."
+				return p
+			}
 			return divergedProblem(req.Branch).with(err, ge.Detail)
 		case gitop.ErrLocalChanges:
 			p.Kind, p.What = ProblemLocalChanges, fmt.Sprintf("Git would have to overwrite changes you have not saved to %s.", describe(op))
 			p.Safe = "Nothing was changed, and your files are as they were."
 			p.Next = "Save a checkpoint of them first, then try again."
+			if op == gitop.OpBringBack {
+				p.What = "The project has changes of its own that are in no checkpoint."
+			}
 		case gitop.ErrExists:
 			p.Kind, p.What = ProblemExists, fmt.Sprintf("There is already a branch called %s.", req.Branch)
 			p.Next = "Switch to it, or choose another name."
@@ -171,6 +212,18 @@ func (a *App) translate(req gitop.Request, err error) error {
 			if a.Trusted {
 				p.Next = "Delete it yourself if you are sure."
 			}
+		case gitop.ErrInTheWay:
+			p.Kind, p.What = ProblemLocalChanges, fmt.Sprintf("The other version has files where you have your own, which are in no checkpoint: %s.", ge.Detail)
+			p.Safe = "Nothing was changed, and your files are as they were."
+			p.Next = "Move or rename them, then try again. Git ignores files such as databases, so a checkpoint does not hold them."
+		case gitop.ErrInUse:
+			p.Kind, p.What = ProblemInUse, fmt.Sprintf("Another program has files open that Git would have to replace: %s.", ge.Detail)
+			p.Safe = "Nothing was changed, and your files are as they were."
+			p.Next = "Close them there, then try again. A page that is running keeps its database open until you stop it in Visual Studio."
+		case gitop.ErrLeftOver:
+			p.Kind, p.What = ProblemInUse, fmt.Sprintf("Git did %s, but another program had files open that it could not replace: %s.", describe(op), ge.Detail)
+			p.Safe = "Those files still have their earlier contents; a checkpoint of them would undo the newer version."
+			p.Next = "Close them in the other program, then discard the changes to them here."
 		case gitop.ErrNoUpstream:
 			p.Kind, p.What = ProblemInput, "This branch is only on this computer, so there is nothing to get."
 			p.Next = "Upload it to share it."
@@ -199,6 +252,8 @@ func (a *App) translate(req gitop.Request, err error) error {
 			p.Next = "The project may contain something unusual; look at it with your own Git."
 		}
 		return p
+	case errors.As(err, &plain):
+		return InWords(err)
 	default:
 		return &Problem{Kind: ProblemSandbox, Err: err, Details: err.Error(),
 			What: "Gitbox could not run Git safely for " + describe(op) + ".",
@@ -259,6 +314,8 @@ func describe(op string) string {
 		return "rearrange the checkpoints"
 	case gitop.OpForgetKept:
 		return "forget the kept checkpoints"
+	case gitop.OpBringBack:
+		return "bring the backup back"
 	}
 	return "do that"
 }

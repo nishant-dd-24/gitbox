@@ -41,6 +41,9 @@ type App struct {
 	// Identity is recorded on checkpoints when the repository sets no
 	// name and email of its own; nil leaves it to the repository.
 	Identity *gitop.Identity
+	// Who, when set, is asked for the Identity each time: a sign-in can
+	// change it.
+	Who func() *gitop.Identity
 	// Activity, when set, keeps a history of each change (PLAN 14.4).
 	// RecordFailed hears when an entry could not be kept; the change
 	// itself has already happened and stands.
@@ -53,6 +56,22 @@ type App struct {
 	// Trusted: the repository is the user's own folder (D-071), so the
 	// advice names their own tools, not a Gitbox session or workspace.
 	Trusted bool
+	// Managed: Trusted, in Managed Mode on Windows (D-086), where Gitbox
+	// has Git to itself and the PC may be shared.
+	Managed bool
+	// Editor, when set, is asked what it has not saved.
+	Editor Editor
+	// Backup is the automatic backup to GitHub; nil without one.
+	Backup *BackupLink
+	// Databases copies the project's databases; nil where nothing does.
+	Databases *DatabaseLink
+}
+
+func (a *App) identity() *gitop.Identity {
+	if a.Who != nil {
+		return a.Who()
+	}
+	return a.Identity
 }
 
 // call runs req and returns the checked result.
@@ -64,6 +83,9 @@ func (a *App) callNet(ctx context.Context, req gitop.Request, write, network boo
 	req.Version = gitop.Version
 	if err := req.Check(); err != nil {
 		return nil, fmt.Errorf("app: %s: %w", req.Op, err) // a bug in App, not a user problem
+	}
+	if err := a.editorReady(ctx, req); err != nil {
+		return nil, err
 	}
 	b, err := json.Marshal(req)
 	if err != nil {

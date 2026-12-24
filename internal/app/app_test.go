@@ -1,13 +1,9 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/cgi"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,8 +11,7 @@ import (
 	"testing"
 
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
-	"github.com/nishant-dd-24/gitbox/internal/session"
-	"github.com/nishant-dd-24/gitbox/internal/trusted"
+	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
 // local runs the helper in process against dir, as the sandbox would
@@ -32,7 +27,7 @@ type local struct {
 	// __gitop --native against dir, as the user's Git; fetches and
 	// uploads through a transfer repository, with the network step's
 	// helper run in process against remote in place of the sandbox.
-	native *trusted.Native
+	native func(context.Context, Call) ([]byte, error)
 }
 
 func (l *local) RunGit(ctx context.Context, c Call) ([]byte, error) {
@@ -46,7 +41,7 @@ func (l *local) RunGit(ctx context.Context, c Call) ([]byte, error) {
 		l.writes = append(l.writes, c.Name)
 	}
 	if l.native != nil {
-		return l.native.Run(ctx, c.Name, c.Request, c.Write, c.Network)
+		return l.native(ctx, c)
 	}
 	remote := ""
 	if c.Network {
@@ -55,22 +50,24 @@ func (l *local) RunGit(ctx context.Context, c Call) ([]byte, error) {
 	return json.Marshal(gitop.Run(l.dir, remote, strings.NewReader(string(c.Request))))
 }
 
-// courier stands in for the network step's sandbox: the same helper,
-// run in process in the transfer repository, against remote.
-type courier struct {
-	area, url string
-	l         *local
-}
+// gitDirs holds the metadata of the folders that have no .git of their
+// own, as in Managed Mode.
+var gitDirs = map[string]string{}
 
-func (c courier) Do(dir string, request []byte) ([]byte, error) {
-	remote := c.url + "/" + filepath.Base(c.l.remote)
-	return json.Marshal(gitop.RunTransfer(filepath.Join(c.area, dir), remote, bytes.NewReader(request)))
+// gitCommand is git in dir as the user would run it.
+func gitCommand(dir string, args ...string) *exec.Cmd {
+	c := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	c.Env = os.Environ()
+	if gd := gitDirs[dir]; gd != "" {
+		c.Env = append(c.Env, "GIT_DIR="+gd, "GIT_WORK_TREE="+dir)
+	}
+	return c
 }
 
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Ada", "-c", "user.email=ada@example.com"}, args...)...)
-	c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	c := gitCommand(dir, append([]string{"-c", "user.name=Ada", "-c", "user.email=ada@example.com"}, args...)...)
+	c.Env = append(c.Env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	if out, err := c.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
@@ -88,35 +85,7 @@ func project(t *testing.T) (*App, *local) {
 	l := &local{dir: dir}
 	var watch Watch
 	if bin := os.Getenv("GITBOX_BIN"); bin != "" {
-		r, err := trusted.Open(dir, trusted.Places{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { r.Close() })
-		watch = r // every journey's plans are checked as Trusted Mode checks them
-		objects, format, err := trusted.ObjectsOf(context.Background(), dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		area := t.TempDir()
-		// The transfer repository reaches GitHub over HTTP only, as the
-		// broker serves it; here Git's own HTTP backend serves remote.
-		gitBin, err := exec.LookPath("git")
-		if err != nil {
-			t.Fatal(err)
-		}
-		gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			(&cgi.Handler{Path: gitBin, Args: []string{"http-backend"}, Env: []string{
-				"GIT_PROJECT_ROOT=" + filepath.Dir(l.remote), "GIT_HTTP_EXPORT_ALL=1",
-				"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.receivepack", "GIT_CONFIG_VALUE_0=true",
-			}}).ServeHTTP(w, r)
-		}))
-		t.Cleanup(gh.Close)
-		l.native = &trusted.Native{Repo: r, Self: bin, BeforeWrite: func(context.Context, string) error { return nil },
-			Net: &trusted.Network{Area: area, Objects: objects, Format: format,
-				Open: func(context.Context) (trusted.Courier, func(), error) {
-					return courier{area: area, url: gh.URL, l: l}, func() {}, nil
-				}}}
+		watch = runNative(t, l, bin)
 	}
 	return &App{Repo: "octo/notes", Runner: l, Watch: watch}, l
 }
@@ -126,7 +95,7 @@ func project(t *testing.T) (*App, *local) {
 func TestRunsInMode(t *testing.T) {
 	_, l := project(t)
 	if l.native != nil {
-		t.Log("journeys run in Trusted Mode: local steps through gitbox __gitop --native, network steps through a transfer repository")
+		t.Log("journeys run " + nativeMode)
 	} else {
 		t.Log("journeys run with the helper in process, as the Isolated sandbox runs it")
 	}
@@ -190,8 +159,8 @@ func TestProblems(t *testing.T) {
 	if _, err := a.Changes(ctx, false, []string{"/etc/passwd"}); kind(err) != ProblemInput {
 		t.Errorf("absolute path: %v", err)
 	}
-	l.err = session.ErrNoWorkspace
-	if _, err := a.Status(ctx); kind(err) != ProblemNoWorkspace || !errors.Is(err, session.ErrNoWorkspace) {
+	l.err = workspace.ErrNone
+	if _, err := a.Status(ctx); kind(err) != ProblemNoWorkspace || !errors.Is(err, workspace.ErrNone) {
 		t.Errorf("no workspace: %v", err)
 	}
 	l.err = errors.New("sandbox did not pass verification")
@@ -215,7 +184,11 @@ func TestProblems(t *testing.T) {
 	}
 	a.Trusted = false
 	l.answer = nil
-	os.RemoveAll(filepath.Join(l.dir, ".git"))
+	metadata := gitDirs[l.dir]
+	if metadata == "" {
+		metadata = filepath.Join(l.dir, ".git")
+	}
+	os.RemoveAll(metadata)
 	if _, err := a.Status(ctx); kind(err) != ProblemNotRepository {
 		t.Errorf("not a repository: %v", err)
 	}
@@ -292,7 +265,7 @@ func TestCheckpointRefusedInConflict(t *testing.T) {
 	git(t, l.dir, "checkout", "-q", "main")
 	os.WriteFile(filepath.Join(l.dir, "notes.txt"), []byte("main\n"), 0o644)
 	git(t, l.dir, "commit", "-q", "-am", "main")
-	exec.Command("git", "-C", l.dir, "-c", "user.name=a", "-c", "user.email=b", "merge", "-q", "side").Run()
+	gitCommand(l.dir, "-c", "user.name=a", "-c", "user.email=b", "merge", "-q", "side").Run()
 	_, err := a.PlanCheckpoint(context.Background(), nil)
 	var pr *Problem
 	if !errors.As(err, &pr) || pr.Kind != ProblemConflict || pr.Safe == "" {
@@ -615,7 +588,7 @@ func TestJourneyCombine(t *testing.T) {
 
 func gitOut(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	out, err := gitCommand(dir, args...).Output()
 	if err != nil {
 		t.Fatal(err)
 	}

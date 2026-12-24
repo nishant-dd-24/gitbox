@@ -110,7 +110,7 @@ func (a *App) Amend(ctx context.Context, p *AmendPlan) (*gitop.Moved, error) {
 	if err := a.unchanged(ctx, p.Reviewed); err != nil {
 		return nil, err
 	}
-	r, err := a.call(ctx, gitop.Request{Op: gitop.OpAmend, Message: p.Message, Paths: p.paths, Identity: a.Identity}, true)
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpAmend, Message: p.Message, Paths: p.paths, Identity: a.identity()}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -150,8 +150,8 @@ func (a *App) Copy(ctx context.Context, p *CopyPlan) (*gitop.Combined, error) {
 		return nil, &Problem{Kind: ProblemInput, What: "That checkpoint combined two lines of work; choose the one whose changes to copy."}
 	}
 	req := gitop.Request{Op: gitop.OpCopy, Rev: p.Commit.ID, Parent: p.Parent}
-	if a.Identity != nil && a.Identity.Valid() {
-		req.Identity = a.Identity
+	if who := a.identity(); who != nil && who.Valid() {
+		req.Identity = who
 	}
 	r, err := a.call(ctx, req, true)
 	if err != nil {
@@ -280,8 +280,8 @@ func (a *App) Rearrange(ctx context.Context, p *RearrangePlan, steps []gitop.Ste
 		return nil, &Problem{Kind: ProblemInput, What: "Name each checkpoint after the starting point once."}
 	}
 	req := gitop.Request{Op: gitop.OpRebase, Rev: p.Base.ID, Steps: steps}
-	if a.Identity != nil && a.Identity.Valid() {
-		req.Identity = a.Identity
+	if who := a.identity(); who != nil && who.Valid() {
+		req.Identity = who
 	}
 	r, err := a.call(ctx, req, true)
 	if err != nil {

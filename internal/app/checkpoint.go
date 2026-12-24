@@ -18,6 +18,7 @@ type CheckpointPlan struct {
 	New        []string     // chosen files Git does not track yet
 	Diff       *gitop.Diff  // the chosen tracked files against the last checkpoint; nil before the first
 	Suggestion string       // a message the user can take or change
+	Editor     EditorState  // what the editor has not saved, and the checkpoint lacks
 	paths      []string     // what the commit records, renames' old paths included
 }
 
@@ -32,6 +33,9 @@ func (a *App) PlanCheckpoint(ctx context.Context, paths []string) (*CheckpointPl
 		return nil, err
 	}
 	p, err := a.planCheckpoint(ctx, paths)
+	if err == nil {
+		p.Editor = a.EditorState(ctx)
+	}
 	return withReview(p, rv, err)
 }
 
@@ -74,7 +78,11 @@ func (a *App) planCheckpoint(ctx context.Context, paths []string) (*CheckpointPl
 		}
 	}
 	if len(p.Files) == 0 {
-		return nil, &Problem{Kind: ProblemInput, What: "There are no changes to save."}
+		pr := &Problem{Kind: ProblemInput, What: "There are no changes to save."}
+		if e := a.EditorState(ctx); !e.Clear() {
+			pr.Next = strings.Join(e.Words(), " ") + " Save there first."
+		}
+		return nil, pr
 	}
 	var tracked []string
 	for _, f := range p.Files {
@@ -118,8 +126,8 @@ func (a *App) Checkpoint(ctx context.Context, p *CheckpointPlan, message string)
 		message += "\n"
 	}
 	req := gitop.Request{Op: gitop.OpCommit, Message: message, Paths: p.paths}
-	if a.Identity != nil && a.Identity.Valid() {
-		req.Identity = a.Identity
+	if who := a.identity(); who != nil && who.Valid() {
+		req.Identity = who
 	}
 	r, err := a.call(ctx, req, true)
 	if err != nil {

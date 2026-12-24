@@ -224,8 +224,8 @@ func (a *App) Revert(ctx context.Context, p *RevertPlan) (*gitop.Combined, error
 		return nil, &Problem{Kind: ProblemInput, What: "That checkpoint combined two lines of work; choose which one to keep."}
 	}
 	req := gitop.Request{Op: gitop.OpRevert, Rev: p.Commit.ID, Parent: p.Parent}
-	if a.Identity != nil && a.Identity.Valid() {
-		req.Identity = a.Identity
+	if who := a.identity(); who != nil && who.Valid() {
+		req.Identity = who
 	}
 	r, err := a.call(ctx, req, true)
 	if err != nil {
