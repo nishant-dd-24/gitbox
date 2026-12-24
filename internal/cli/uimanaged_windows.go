@@ -131,8 +131,8 @@ func (s *managedSession) page(ctx context.Context, stop func(), set webSettings,
 			Level: set.level, LevelChosen: set.chosen, Prefs: prefs, SavePrefs: savePrefs, Explain: set.explain,
 			Trusted: s.view(), Watch: func() (string, error) { return a.Seen(ctx) }, Editor: editorOf(a), Open: s.opens(),
 			Activity: s.readHistory, Recovery: s.recovery(s.env),
-			Sandbox: noSandbox, End: s.env.byPage(stop), Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
-			Before: s.before, Paused: s.otherHistory, Size: s.sizeOf,
+			Sandbox: noSandbox, End: s.env.byPage(stop), Browse: openGitHub, Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
+			Before: s.before, Repair: s.repairs(), Size: s.sizeOf,
 			Last: func(ctx context.Context) ([]string, bool) {
 				w := s.finish(ctx)
 				lines := w.lines
@@ -172,14 +172,26 @@ func (s *managedSession) whoIsHere() string {
 	return strconv.FormatInt(g.Who.ID, 10)
 }
 
-// otherHistory is the folder of the project in which another program made a
-// history of its own, "" without one.
-func (s *managedSession) otherHistory() string {
-	t, err := s.Project.Look()
-	if err != nil || len(t.Repositories) == 0 {
-		return ""
-	}
-	return filepath.Dir(filepath.Join(s.Project.Folder, t.Repositories[0]))
+// repairs is how the page takes another program's history out of the folder.
+func (s *managedSession) repairs() *app.RepairLink {
+	return &app.RepairLink{Look: func() *app.SecondHistory {
+		all, err := s.Project.Seconds()
+		if err != nil || len(all) == 0 {
+			return nil
+		}
+		h := &app.SecondHistory{Folder: filepath.Dir(filepath.Join(s.Project.Folder, all[0].Path))}
+		for _, one := range all {
+			if one.Steps < 0 || h.Steps < 0 {
+				h.Steps = -1
+			} else {
+				h.Steps += one.Steps
+			}
+			if one.Newest.After(h.Newest) {
+				h.Newest = one.Newest
+			}
+		}
+		return h
+	}, Do: s.Repair, Aside: s.Project.Aside}
 }
 
 // sizeOf is how large a file of the project is; 0 when that is not known.

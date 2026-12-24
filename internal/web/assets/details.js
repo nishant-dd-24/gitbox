@@ -201,7 +201,9 @@ export function drawDetails() {
   const system = managed ? "Windows" : "the system";
   const view = [el("h1", { text: "Details" }),
     part("project", "This project",
-      el("dl", { class: "about" }, fact("Name", st.repo.split("/").pop()), t ? fact("Folder", t.path, true) : null, st.repo.includes("/") ? fact("On GitHub", "github.com/" + st.repo, true) : null),
+      el("dl", { class: "about" }, fact("Name", st.repo.split("/").pop()), t ? fact("Folder", t.path, true) : null, st.repo.includes("/") ? fact("On GitHub", "github.com/" + st.repo, true) : null,
+        st.aside.length ? fact("Set aside", st.aside.join("\n"), true) : null),
+      st.aside.length ? el("p", { class: "second fine", text: "What another program had made in the folder. A note beside it says how to bring it back." }) : null,
       st.removable ? removeOffer() : null),
     github(),
     part("how", "How much to show", choices("levels", "How much to show", st.levels, st.level, chooseLevel),

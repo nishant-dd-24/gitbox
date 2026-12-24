@@ -159,6 +159,7 @@ func signsInHome(r *homeRig, o *HomeOptions) {
 		return "asha-k", nil
 	}
 	o.Later = func() { yes <- true }
+	o.Browse = func() error { r.say("browser"); return nil }
 	o.SignOut = func(context.Context) error { r.say("signout"); return nil }
 	o.Repos = func(context.Context) ([]string, error) { return r.repos, nil }
 }
@@ -182,7 +183,7 @@ func TestHomePage(t *testing.T) {
 		mod   func(*homeRig, *HomeOptions)
 		did   string
 	}{
-		"homeFirst":   {repos: []string{"wad-lab/CampusEvents"}, mod: signsInHome, did: "signin signin open:wad-lab/CampusEvents"},
+		"homeFirst":   {repos: []string{"wad-lab/CampusEvents"}, mod: signsInHome, did: "signin browser signin open:wad-lab/CampusEvents"},
 		"homeAddress": {did: "open:octo/Broken open:octo/Slow open:octo/StudentWeb"},
 		"homeList":    {rows: homeRows(), mod: signsInHome, did: "open:sick signin signin signout open:one"},
 		"homeOpen": {rows: append(homeRows(), HomeRow{ID: "dead", Repo: "octo/Dead", Name: "Dead", State: HomeOpen, Words: "It is open in a Gitbox window."},

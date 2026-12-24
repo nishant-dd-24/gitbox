@@ -72,7 +72,8 @@ function drawConnect(c) {
         step("3", "Press Authorize", el("p", { class: "second", text: "This page goes on by itself." }))),
       known ? el("div", { class: "qr" }, byId("qr").content.firstElementChild.cloneNode(true)) : null),
     el("p", { class: "second fine", text: (backup ? backup.explain + " " : "What you started needs GitHub, and goes on after this. ") + "Your password stays on your phone." }),
-    backup ? el("div", { class: "actions" }, button("Not now", putOff)) : null);
+    backup ? el("div", { class: "actions" }, button("Not now", putOff)) : null,
+    c && known && S.state.browse ? ownPC(c) : null);
   setMain(view);
   focusHeading(view);
   if (!c) return;
@@ -83,6 +84,28 @@ function drawConnect(c) {
     S.tick = setTimeout(tick, Math.min(s, s % 60 || 60) * 1000 + 50);
   };
   tick();
+}
+
+// ownPC is the way without a phone, for a PC that nobody else uses.
+function ownPC(c) {
+  const out = el("p", { class: "second fine", role: "status" });
+  const go = button("This is my own PC", async () => {
+    let copied = true;
+    try {
+      await navigator.clipboard.writeText(c.code);
+    } catch (e) {
+      copied = false;
+    }
+    try {
+      await api("backup/browse", {});
+    } catch (e) {
+      out.replaceChildren(problem(e));
+      return;
+    }
+    out.textContent = "GitHub is open in your browser. " + (copied ? "The code is copied: paste it there with Ctrl+V." : "Type the code there.");
+  }, "quiet");
+  return el("section", { class: "own" }, el("p", { class: "second fine", text: "Without your phone: Gitbox opens GitHub in the browser of this PC. Do that only on a PC of your own, because the browser stays signed in to GitHub." }),
+    el("div", { class: "actions" }, go), out);
 }
 
 // newCode lets the code go that waits, and asks for another.

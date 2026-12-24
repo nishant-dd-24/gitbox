@@ -148,6 +148,7 @@ func TestPageInABrowser(t *testing.T) {
 				return app.BackupState{Repo: "wad-lab/CampusEvents", Editor: "Visual Studio", CanSign: true, Account: "asha-k", Time: time.Date(2026, 12, 24, 13, 23, 0, 0, time.Local)}
 			}, SignOut: func(context.Context) error { return nil }, Later: func() {}}
 			o.Editor = ws.editor()
+			o.Browse = func() error { return nil }
 			o.Open = (&opener{solutions: []string{"CampusEvents.sln"}}).link("Visual Studio")
 			if name == "opens" {
 				ws.st.Ahead = 0

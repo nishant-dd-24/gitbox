@@ -48,6 +48,19 @@ func OpenWith(program, file string) error {
 	return shellOpen(program, arg, filepath.Dir(program))
 }
 
+// OpenAddress opens a web address in the user's browser. It takes only one
+// that is written in the program.
+func OpenAddress(https string) error {
+	if !strings.HasPrefix(https, "https://") || strings.ContainsAny(https, "\"\\ %\x00") {
+		return errors.New("not an address")
+	}
+	browser, err := DefaultBrowser()
+	if err != nil {
+		return err
+	}
+	return shellOpen(browser, `"`+https+`"`, filepath.Dir(browser))
+}
+
 // quoted is a path as one argument. No name in Windows has a quotation mark;
 // a backslash at the end would take the closing one for itself.
 func quoted(path string) (string, error) {

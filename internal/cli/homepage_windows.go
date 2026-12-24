@@ -45,9 +45,10 @@ func runHomePage(ctx context.Context, opts *Options, cfg *config.Config, path st
 		Look: func(ctx context.Context, r web.HomeRow, account string) web.HomeRow {
 			return lookAt(ctx, root, r, account)
 		},
-		Repo: repoIn,
-		Show: func(ctx context.Context, id string) error { return showPage(ctx, base, id) },
-		End:  env.byPage(stop),
+		Repo:   repoIn,
+		Show:   func(ctx context.Context, id string) error { return showPage(ctx, base, id) },
+		Browse: openGitHub,
+		End:    env.byPage(stop),
 	})
 	defer home.Wait()
 	idle, since := pageIdle(set)

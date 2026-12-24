@@ -94,9 +94,9 @@ type Options struct {
 	Open *app.OpenLink
 	// Size, when set, is how large a file of the project is, in bytes.
 	Size func(path string) int64
-	// Paused, when set, is asked when the status cannot be read: the folder
-	// in which another program made a history of its own, or "".
-	Paused func() string
+	// Repair, when set, is asked when the status cannot be read: another
+	// program may have made a history of its own in the folder.
+	Repair *app.RepairLink
 	// Idle and SinceInput are for the Server that serves the page: how long
 	// it stays open, and for how long nobody has touched this PC (Managed
 	// Mode; D-087 c). Zero and nil are the Server's own rule.
@@ -104,6 +104,8 @@ type Options struct {
 	SinceInput func() (time.Duration, error)
 	// Backup, when set, is the automatic backup to GitHub (Managed Mode).
 	Backup *app.BackupLink
+	// Browse, when set, opens SignInPage in the user's browser.
+	Browse func() error
 	// Databases, when set, are the project's (Managed Mode).
 	Databases *app.DatabaseLink
 	// Removal, when set, takes the project off this PC (Managed Mode).
@@ -553,6 +555,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"open":             {"POST", a.open, true},
 		"backup/signin":    {"POST", a.backupSignIn, true},
 		"backup/later":     {"POST", a.signInLater, true},
+		"backup/browse":    {"POST", a.browse, true},
 		"backup/signout":   {"POST", a.backupSignOut, true},
 		"backup/bring":     {"POST", a.backupBring, true},
 		"backup/delete":    {"POST", a.backupDelete, true},
@@ -571,6 +574,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"recovery/discard": {"POST", a.recoveryDiscard, false},
 		"diagnose":         {"POST", a.diagnose, false},
 		"end":              {"POST", a.end, false},
+		"repair":           {"POST", a.repair, true},
 		"remove":           {"POST", a.remove, true},
 		"databases":        {"GET", a.databases, true},
 		"database":         {"POST", a.database, true},
@@ -758,6 +762,8 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		"edit":        editCommand(a.o.EditCommand),
 		"editor":      a.editorName(),
 		"opens":       a.opens(),
+		"aside":       a.aside(),
+		"browse":      a.o.Browse != nil,
 		"backup":      a.backupOut(),
 		"removable":   a.o.Removal != nil,
 		"databases":   a.o.Databases != nil,

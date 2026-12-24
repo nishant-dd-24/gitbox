@@ -28,24 +28,21 @@ type seen struct {
 	edits *app.EditorState
 	// checked is when GitHub was asked last, and later that the user put
 	// the sign-in off.
-	checked  time.Time
-	later    bool
-	pausedIn string
+	checked time.Time
+	later   bool
+	second  *app.SecondHistory
 }
 
-// paused is where another history stops the work, nil if none does.
-func (a *API) paused() *string {
-	if a.o.Paused == nil {
+// paused is the other history that stops the work, nil if none does.
+func (a *API) paused() *app.SecondHistory {
+	if a.o.Repair == nil {
 		return nil
 	}
-	dir := a.o.Paused()
-	if dir == "" {
-		return nil
-	}
+	h := a.o.Repair.Look()
 	a.mu.Lock()
-	a.seen.pausedIn = dir
+	a.seen.second = h
 	a.mu.Unlock()
-	return &dir
+	return h
 }
 
 func (a *API) next(ctx context.Context, s *gitop.Status, c *combiningJSON, paused bool) uiview.Step {
@@ -85,7 +82,7 @@ func (a *API) step() *uiview.Step {
 		return nil
 	}
 	w := *a.seen.work
-	w.Last, w.New, w.Editor, w.Checked, w.Later, w.Folder = a.seen.last, a.seen.news, a.seen.edits, a.seen.checked, a.seen.later, a.seen.pausedIn
+	w.Last, w.New, w.Editor, w.Checked, w.Later, w.Second = a.seen.last, a.seen.news, a.seen.edits, a.seen.checked, a.seen.later, a.seen.second
 	level := a.level
 	a.mu.Unlock()
 	if level != config.Beginner {

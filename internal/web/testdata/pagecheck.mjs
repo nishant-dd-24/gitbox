@@ -714,6 +714,17 @@ const scenarios = {
     expect(has("The folder is open") && !has("Visual Studio is starting"), "the folder: " + shown().slice(0, 600));
     audit("the folder");
   },
+  // Another program's history in the folder: one press, also after a failure.
+  async repair() {
+    expect(headline() === "Saving is paused" && mainAct() === "Repair the folder" && has("2 checkpoints of its own, the newest from today at") && has("deletes nothing"), "paused: " + shown().slice(0, 600));
+    audit("paused");
+    await press("Repair the folder");
+    expect(has("Another program is using that history right now.") && mainAct() === "Repair the folder", "in use: " + shown().slice(0, 600));
+    audit("in use");
+    await press("Repair the folder");
+    expect(has("The folder is repaired.") && has("set-aside") && headline() === "You changed 3 files since your last checkpoint" && !has("Another program is using"), "repaired: " + shown().slice(0, 700));
+    audit("repaired");
+  },
   // Without Visual Studio the folder is the main button; it can fail.
   async opensFolder() {
     expect(mainAct() === "Show the folder" && !has("Open in Visual Studio"), "the next step: " + mainAct());
@@ -1350,6 +1361,8 @@ const scenarios = {
     await press("Sign in to GitHub");
     await until("the code", () => has("ABCD-1231"));
     audit("home, the code");
+    await press("This is my own PC");
+    expect(clip.at(-1) === "ABCD-1231" && has("GitHub is open in your browser. The code is copied: paste it there with Ctrl+V."), "signing in on this PC: " + shown().slice(0, 900));
     await press("Get a new code");
     await until("another code", () => has("ABCD-1232"));
     await until("the project to choose", () => headline() === "Choose your project" && mainAct() === "Get");

@@ -123,10 +123,27 @@ export function act(what) {
     case "finish": return finishCombining();
     case "editor": return saveInEditor();
     case "again": return loadStatus();
+    case "repair": return repair();
     case "open": return openProject("editor");
     case "folder": return openProject("folder");
   }
   return startOp(what);
+}
+
+// repair takes another program's history out of the folder; saving goes on
+// after it.
+async function repair() {
+  if (S.doing) return;
+  S.doing = "repair";
+  S.stepProblem = null;
+  drawTask();
+  try {
+    const r = await api("repair", {});
+    S.told = { said: r.said, lines: [{ kind: "", text: r.more }] };
+  } catch (e) {
+    S.stepProblem = e;
+  }
+  await loadStatus(true);
 }
 
 export function drawTask() {
@@ -218,7 +235,7 @@ function stateTask(n) {
     ["upload", "get", "combine", "bring"].includes(S.doing) ? el("p", { class: "second longer", "data-key": "longer", text: "This can take a few minutes on a slow connection. Leave Gitbox open; you can go on working meanwhile." }) : null];
 }
 
-const doingWords = { open: "Opening\u2026", folder: "Opening\u2026", save: "Saving\u2026", upload: "Uploading\u2026", get: "Getting the latest\u2026", combine: "Combining\u2026", finish: "Finishing\u2026", bring: "Bringing it back\u2026", connect: "Asking GitHub\u2026" };
+const doingWords = { repair: "Moving it\u2026", open: "Opening\u2026", folder: "Opening\u2026", save: "Saving\u2026", upload: "Uploading\u2026", get: "Getting the latest\u2026", combine: "Combining\u2026", finish: "Finishing\u2026", bring: "Bringing it back\u2026", connect: "Asking GitHub\u2026" };
 
 function mainButton(m) {
   const own = m.do === "connect-save" ? "save" : m.do;

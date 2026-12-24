@@ -57,6 +57,8 @@ type HomeOptions struct {
 	Later   func()
 	SignOut func(ctx context.Context) error
 	Repos   func(ctx context.Context) ([]string, error)
+	// Browse opens SignInPage in the user's browser.
+	Browse func() error
 	// Theme is "light", "dark" or "" for what Windows has.
 	Theme func() string
 	// End stops Gitbox; it is called after the answer that says so.
@@ -381,6 +383,7 @@ func (h *Home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"backup/signin":  {"POST", h.connect},
 		"backup/later":   {"POST", h.later},
 		"backup/signout": {"POST", h.disconnect},
+		"backup/browse":  {"POST", h.browse},
 		"end":            {"POST", h.end},
 	}
 	rt, ok := routes[path]
@@ -404,7 +407,7 @@ func (h *Home) state(w http.ResponseWriter, _ *http.Request) {
 	defer h.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"home": h.outLocked(), "repo": "Gitbox", "version": textsafe.Line(h.o.Version, 80), "level": "beginner", "plain": true, "levelChosen": true,
-		"trusted": map[string]any{"managed": true}, "blocked": []string{}, "notes": append([]string{}, h.notes...), "signIn": h.signIn,
+		"trusted": map[string]any{"managed": true}, "blocked": []string{}, "notes": append([]string{}, h.notes...), "signIn": h.signIn, "browse": h.o.Browse != nil,
 		"theme": h.Theme(), "backup": h.backupLocked(), "stopped": problemJSON{What: "Gitbox is closed", Safe: "Your files are on this PC.", Next: "To go on, open Gitbox from the Start menu. It opens a new page."},
 	})
 }

@@ -265,6 +265,28 @@ func TestPageDrawsEveryView(t *testing.T) {
 			managedPage(o)
 			o.Open = (&opener{err: errors.New("the folder is gone")}).link("")
 		}},
+		// Another program's history stops saving, and one press moves it (S-08).
+		{name: "repair", mod: func(o *Options) {
+			managedPage(o)
+			ws, tries := o.App.(*fakeWS), 0
+			ws.stErr = errors.New("a second repository")
+			o.Repair = &app.RepairLink{Look: func() *app.SecondHistory { return &app.SecondHistory{Folder: `C:\x`, Steps: 2, Newest: time.Now()} },
+				Aside: func() []string {
+					if tries < 2 {
+						return nil
+					}
+					return []string{`C:\Users\asha\AppData\Local\gitbox\managed\1\set-aside\20261224-213000`}
+				},
+				Do: func(context.Context) (string, error) {
+					if tries++; tries == 1 {
+						return "", &app.Problem{What: "Another program is using that history right now.", Safe: "Nothing was moved, and your files are as they were.", Next: "Close Visual Studio, then try again."}
+					}
+					ws.mu.Lock()
+					ws.stErr = nil
+					ws.mu.Unlock()
+					return `C:\Users\asha\AppData\Local\gitbox\managed\1\set-aside\20261224-213000`, nil
+				}}
+		}},
 		// Slow, empty and failing answers (W-10).
 		{name: "waits", mod: managedPage},
 		{name: "signin", after: nil},

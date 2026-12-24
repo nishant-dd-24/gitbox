@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 )
@@ -133,6 +134,23 @@ func (a *App) SaveInEditor(ctx context.Context) (EditorState, error) {
 			Next: "Save them there yourself, then go on."}
 	}
 	return s, nil
+}
+
+// SecondHistory is what another program made in the project's folder, such as
+// Visual Studio's "Create Git Repository". It stops saving.
+type SecondHistory struct {
+	Folder string // it is in this one
+	// Steps are its checkpoints, -1 for an unknown number of them, and Newest
+	// is when the last one was made.
+	Steps  int
+	Newest time.Time
+}
+
+// RepairLink moves such a history out of the way.
+type RepairLink struct {
+	Look  func() *SecondHistory // nil when there is none
+	Do    func(ctx context.Context) (to string, err error)
+	Aside func() []string // where the earlier ones are
 }
 
 // OpenLink opens the project's folder and its editor, for the interfaces.

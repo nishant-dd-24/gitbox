@@ -147,6 +147,7 @@ func (p *Project) ignored(ctx context.Context, l *Leaving) error {
 			l.Only = append(l.Only, fmt.Sprintf("%s, a folder (%s, %s)", name, some1(files, "file"), sizeOf(size)))
 		}
 	}
+	l.Only = append(l.Only, p.asideOnly()...)
 	slices.Sort(l.Only)
 	return nil
 }

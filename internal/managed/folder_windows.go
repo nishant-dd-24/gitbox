@@ -125,7 +125,7 @@ func (t *Trouble) Plain() (what, safe, next string) {
 	if len(t.Repositories) > 0 {
 		return "There is a second Git repository in the project: " + list(t.Repositories) + ". Visual Studio's \"Create Git Repository\" makes one, and with it Git would leave your files out.",
 			"Your files are as they were, and recovery copies go on.",
-			"Delete that .git folder; your files are not affected by it. Then try again."
+			"Press \u201cRepair the folder\u201d on Gitbox's page, or delete that .git folder; your files are not affected by it. Then try again."
 	}
 	return list(t.Links) + " leads to another place, outside the project, and Git would write there.",
 		"Nothing was changed.", "Put an ordinary folder in its place, then try again."

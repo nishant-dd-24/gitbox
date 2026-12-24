@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -122,14 +123,28 @@ func TestAPINextRestated(t *testing.T) {
 // A second history in the folder is a state with a way out, not an error;
 // any other failure stays one.
 func TestAPINextPaused(t *testing.T) {
-	dir := `C:\Users\a\source\repos\CampusEvents\CampusEvents`
-	r := newAPIRig(t, func(o *Options) { managedPage(o); o.Paused = func() string { return dir } })
+	second := &app.SecondHistory{Folder: `C:\Users\a\source\repos\CampusEvents\CampusEvents`}
+	moved, fails := 0, error(nil)
+	r := newAPIRig(t, func(o *Options) {
+		managedPage(o)
+		o.Repair = &app.RepairLink{Look: func() *app.SecondHistory { return second }, Do: func(context.Context) (string, error) { moved++; return `C:\private\set-aside\1`, fails }}
+	})
 	r.ws.stErr = errors.New("another repository")
 	code, st := r.call("GET", "/api/status", nil)
 	if s := text(st["next"]); code != 200 || headline(t, st["next"]) != "Saving is paused" || !strings.Contains(s, "Look again") {
 		t.Errorf("%d %s", code, s)
 	}
-	dir = ""
+	if code, out := r.call("POST", "/api/repair", map[string]any{}); code != 200 || moved != 1 || !strings.Contains(text(out), "set-aside") {
+		t.Errorf("repairing: %d %v", code, out)
+	}
+	if code, _ := r.call("POST", "/api/repair", map[string]any{"path": `C:\x`}); code != 400 || moved != 1 {
+		t.Errorf("a path of the page's: %d", code)
+	}
+	fails = errors.New("in use")
+	if code, _ := r.call("POST", "/api/repair", map[string]any{}); code != 500 {
+		t.Errorf("a failure: %d", code)
+	}
+	second = nil
 	if code, st := r.call("GET", "/api/status", nil); code == 200 {
 		t.Errorf("a failure without a cause: %v", st)
 	}

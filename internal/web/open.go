@@ -101,6 +101,43 @@ func (a *API) openFolder(w http.ResponseWriter, said string) {
 	opened(w, said, "If you do not see its window, look in the taskbar.")
 }
 
+// repair takes another program's history out of the project's folder (S-08).
+func (a *API) repair(w http.ResponseWriter, r *http.Request) {
+	var in struct{}
+	if !decode(w, r, &in) {
+		return
+	}
+	if a.o.Repair == nil {
+		refuse(w, http.StatusNotFound, "There is nothing to repair here.", "")
+		return
+	}
+	if !a.begin(w, "repairing the folder") {
+		return
+	}
+	defer a.finish()
+	to, err := a.o.Repair.Do(a.opContext())
+	if err != nil {
+		a.fail(w, app.InWords(err))
+		return
+	}
+	if to == "" {
+		opened(w, "The folder is in order", "Nothing had to be moved.")
+		return
+	}
+	opened(w, "The folder is repaired", "Nothing was deleted. The other history is in "+textsafe.Line(to, 300)+" now.")
+}
+
+// aside are the places of what was moved so before.
+func (a *API) aside() []string {
+	out := []string{}
+	if a.o.Repair != nil && a.o.Repair.Aside != nil {
+		for _, d := range a.o.Repair.Aside() {
+			out = append(out, textsafe.Line(d, 300))
+		}
+	}
+	return out
+}
+
 func opened(w http.ResponseWriter, said, more string) {
 	writeJSON(w, http.StatusOK, map[string]any{"said": said, "more": more})
 }

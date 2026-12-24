@@ -31,8 +31,8 @@ type Work struct {
 	Theirs    bool // it is GitHub's work, which New has
 	Combines  bool // two sides with new work can be combined here
 	Paused    bool // a second history in the folder stops saving
-	Untouched bool // nothing was done with the project here yet
-	Folder    string
+	Second    *app.SecondHistory
+	Untouched bool             // nothing was done with the project here yet
 	Backup    *app.BackupState // nil where there is none
 	Later     bool             // the sign-in was put off
 	Editor    *app.EditorState // nil until it was asked
@@ -82,6 +82,7 @@ const (
 	DoConnectSave = "connect-save"
 	DoOpen        = "open"   // the project, in its editor
 	DoFolder      = "folder" // its folder
+	DoRepair      = "repair"
 )
 
 // What can be opened: the folder can always be, where the editor can.
@@ -188,9 +189,9 @@ func Next(w Work) Step {
 	switch {
 	case w.Paused:
 		s.State, s.Headline = StatePaused, "Saving is paused"
-		s.Sentence = "Another program made a history of its own in this folder. Until that is gone, Gitbox cannot save or back up. Your files are not affected."
-		s.Note = "It is the hidden folder \u201c.git\u201d in " + w.Folder + ". Delete it there, or ask somebody who helps you."
-		s.Main = &Action{app.StepAgain, "Look again"}
+		s.Sentence = "Another program made a history of its own in this folder. Until that is out of the way, Gitbox cannot save or back up. Your files are not affected."
+		s.Note = second(w)
+		s.Main, s.Other = &Action{DoRepair, "Repair the folder"}, []Action{{app.StepAgain, "Look again"}}
 		title("Saving is paused")
 	case w.Combining && conflicts > 0:
 		s.State, s.Headline = StateChoose, "Choose what to keep in "+count(conflicts, "file")
@@ -315,6 +316,21 @@ func Next(w Work) Step {
 	return s
 }
 
+// second says what is moved, and what becomes of it.
+func second(w Work) string {
+	const safe = "Gitbox moves it to a place of its own and deletes nothing."
+	h := w.Second
+	switch {
+	case h == nil || h.Steps < 0:
+		return "That history has checkpoints of its own. " + safe
+	case h.Steps == 0:
+		return "That history is empty. " + safe
+	case h.Newest.IsZero():
+		return "That history has " + count(h.Steps, "checkpoint") + " of its own. " + safe
+	}
+	return "That history has " + count(h.Steps, "checkpoint") + " of its own, the newest from " + Clock(w.Now, h.Newest) + ". " + safe
+}
+
 func facts(w Work, s Step, fresh bool) []Fact {
 	st, n := w.Status, len(w.Status.Files)
 	var out []Fact
@@ -332,7 +348,7 @@ func facts(w Work, s Step, fresh bool) []Fact {
 	e := w.Editor
 	switch {
 	case w.Paused:
-		add("saved", "Saved", SignLook, "Not until that folder is gone", "", "")
+		add("saved", "Saved", SignLook, "Not until the folder is repaired", "", "")
 	case w.Combining:
 		add("saved", "Saved", SignToDo, "Combining is not finished yet", "", "")
 	case e != nil && len(e.Unsaved) > 0:
