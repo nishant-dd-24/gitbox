@@ -128,7 +128,7 @@ func (a *App) planUpload(ctx context.Context, fetch bool) (*SyncPlan, error) {
 	if len(p.Commits) == 0 {
 		w := &Problem{Kind: ProblemInput, What: fmt.Sprintf("GitHub already has every checkpoint on %s.", st.Branch)}
 		if p.Unsaved > 0 {
-			w.Next = "Save a checkpoint of your changes first; only checkpoints are uploaded."
+			w.Next, w.Step = "Save a checkpoint of your changes first; only checkpoints are uploaded.", StepSave
 		}
 		return nil, w
 	}
@@ -166,7 +166,7 @@ func (a *App) planGetLatest(ctx context.Context) (*SyncPlan, error) {
 	}
 	if !onGitHub {
 		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%s is only on this computer, so there is nothing to get.", st.Branch),
-			Next: "Upload it to share it."}
+			Next: "Upload it to share it.", Step: StepUpload}
 	}
 	local, remote := "refs/heads/"+st.Branch, "refs/remotes/origin/"+st.Branch
 	in, err := a.between(ctx, remote, local)

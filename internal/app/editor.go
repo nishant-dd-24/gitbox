@@ -99,7 +99,7 @@ func (a *App) editorReady(ctx context.Context, req gitop.Request) error {
 		Safe: "Nothing was changed. Gitbox did not " + describe(req.Op) + ", which would change files while you may be typing in them.",
 		Next: "Save there, then try again."}
 	if len(s.Unsaved) == 0 {
-		p.Next = "Answer or close what " + s.Name + " shows, then try again."
+		p.Next, p.Step = "Answer or close what "+s.Name+" shows, then try again.", StepAgain
 	}
 	return p
 }

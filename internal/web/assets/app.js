@@ -363,6 +363,7 @@
     const backup = S.state && S.state.backup;
     const later = backup ? button("Not now", async () => {
       later.disabled = true;
+      if (S.review) S.review.waiting = false;
       try {
         await api("backup/later", {});
       } catch (e) {
@@ -400,24 +401,34 @@
     tick();
     S.tick = setInterval(tick, 1000);
     box.hidden = false;
+    if (S.wantCode) focusHeading(box);
+    S.wantCode = false;
   }
 
   // ---- The backup to GitHub (Managed Mode): where it stands is beside
   // the files, and earlier backups are above them. ----
 
-  function backupNote() {
-    const b = S.state && S.state.backup;
-    if (!b) return null;
-    const sign = button("Sign in to GitHub", async (ev) => {
+  // signInButton starts a sign-in to GitHub. The keyboard goes to the code
+  // once it is there.
+  function signInButton(cls) {
+    const b = button("Sign in to GitHub", async (ev) => {
       const pressed = ev.currentTarget;
       pressed.disabled = true;
+      S.wantCode = true;
       try {
         await api("backup/signin", {});
       } catch (e) {
+        S.wantCode = false;
         pressed.disabled = false;
       }
-    });
-    sign.disabled = !!S.signIn || S.ending;
+    }, cls);
+    b.disabled = !!S.signIn || S.ending;
+    return b;
+  }
+
+  function backupNote() {
+    const b = S.state && S.state.backup;
+    if (!b) return null;
     const out = button(S.signingOut ? "Signing out" : "Sign out of GitHub", async () => {
       S.signingOut = true;
       drawRail();
@@ -436,7 +447,7 @@
     out.disabled = !!S.signingOut || S.ending;
     return el("div", { id: "backup-note", class: "editor-note", role: b.safe ? null : "status" },
       b.words.map((w) => el("p", { class: (b.safe ? "second" : "warn") + " small", text: w })),
-      b.signIn ? el("div", { class: "actions" }, sign) : null,
+      b.signIn ? el("div", { class: "actions" }, signInButton()) : null,
       b.signOut ? el("div", { class: "actions" }, out) : null);
   }
 
@@ -483,6 +494,7 @@
     S.state.backup = b;
     drawEarlier();
     if (S.view === "workbench" && S.status) drawRail();
+    connected();
   }
 
   function drawEarlier() {
@@ -525,7 +537,8 @@
       el("div", { class: "strip-text" },
         el("p", {}, e.words, others > 0 ? el("span", { class: "second", text: " " + plural(others, "older backup") + " after this one." }) : null),
         mine.sure ? el("p", { class: "danger", text: "This deletes the backup on GitHub. Nobody can bring it back after that." }) : null,
-        mine.problem ? problem(mine.problem) : null),
+        mine.problem ? problem(mine.problem) : null,
+        mine.problem && mine.problem.do !== "again" ? el("div", { class: "actions" }, nextStep(mine.problem, act("backup/bring"))) : null),
       mine.sure ? el("div", { class: "actions" }, sure, button("Keep it", set(null))) : el("div", { class: "actions" }, bring, del));
     box.hidden = false;
   }
@@ -650,7 +663,13 @@
     const pane = el("section", { class: "pane", id: "pane", "aria-label": "Changes" });
     setMain(el("div", { class: "split", id: "split" }, el("h1", { class: "visually-hidden", text: "Workbench" }), tabs, rail, pane));
     syncPaneTabs();
+    if (S.review && S.review.refused && !S.review.refused.stands) S.review = null;
     if (S.review) drawReview();
+    else if (S.told) {
+      const t = S.told;
+      S.told = null;
+      return showResult(t.title, t.lines);
+    }
     loadStatus();
     loadEditor();
   }
@@ -660,7 +679,7 @@
     try {
       st = await api("status");
     } catch (e) {
-      if (byId("rail-head")) fill(byId("rail-head"), problem(e));
+      if (byId("rail-head")) fill(byId("rail-head"), problem(e), el("div", { class: "actions" }, button("Try again", loadStatus)));
       return;
     }
     S.status = st;
@@ -696,7 +715,7 @@
     if (S.view === "workbench" && S.status) drawRail();
   }
 
-  function editorButton(then) {
+  function editorButton(then, cls) {
     const b = button("Save in " + S.state.editor, async (ev) => {
       ev.currentTarget.disabled = true;
       ev.currentTarget.textContent = "Saving in " + S.state.editor;
@@ -708,7 +727,7 @@
       }
       await loadStatus();
       if (then) then();
-    });
+    }, cls);
     // Not while busy: a review is drawn before the page hears that reading
     // it is over, and nothing would switch the button on again. Pressed too
     // early, Gitbox says what is still running.
@@ -811,7 +830,7 @@
     else if (st.ahead > 0 || st.fresh) primary = "upload";
     if (n > 0) {
       const msg = el("textarea", { id: "msg", rows: 2, maxlength: 2000, placeholder: "Optional here; the review suggests one",
-        oninput: (ev) => { S.message = ev.currentTarget.value; } });
+        oninput: (ev) => setMessage(ev.currentTarget.value) });
       msg.value = S.message;
       kids.push(el("label", { for: "msg", "data-key": "msg-label", text: beginner() ? "Checkpoint message" : "Commit message" }), msg);
     }
@@ -831,12 +850,13 @@
     update(box, ...kids);
   }
 
-  async function startOp(op) {
+  async function startOp(op, from) {
     const pane = byId("pane");
     if (!pane) return;
     let paths = [];
     if (op === "save" || op === "discard") {
-      paths = [...S.selected];
+      if (!S.selected.size) S.selected = new Set(S.status.files.map((f) => f.path));
+      paths = from && from.paths || [...S.selected];
       if (op === "save" && paths.length === S.status.files.length && paths.length > 10000) paths = [];
     }
     S.paneMode = "review";
@@ -845,19 +865,43 @@
     fill(pane, el("p", { class: "second", role: "status", text: "Reading what this would do." }));
     try {
       S.review = await api("plan", { op, paths });
+      S.review.paths = paths;
+      S.review.note = from && from.note;
       drawReview();
+      focusHeading(byId("pane"));
     } catch (e) {
       S.review = null;
-      fill(pane, problem(e), el("div", { class: "actions" }, nextStep(e), button("Back to changes", backToChanges)));
+      refusal(pane, e, () => startOp(op, from));
     }
   }
 
-  // What helps after a refusal: a button for the step it names.
-  function nextStep(e) {
-    const op = S.state.combines && { behind: "get", diverged: "combine" }[e.kind];
-    return op ? button(lab(op), () => startOp(op), "primary") : null;
+  // refusal shows why something was not done, with the button that leads on
+  // and the way back.
+  function refusal(node, e, again) {
+    fill(node, problem(e), el("div", { class: "actions" }, nextStep(e, again), button("Back to changes", backToChanges)));
   }
 
+  // nextStep is the button for the step that solves a refusal, which the API
+  // names (app.Lead). again does once more what was refused.
+  function nextStep(e, again) {
+    const st = S.status;
+    const op = { get: "get", combine: S.state.combines && "combine", save: "save", upload: "upload" }[e.do];
+    if (op) return S.view === "workbench" ? button(lab(op), () => startOp(op), "primary") : null;
+    switch (e.do) {
+      case "connect":
+        return signInButton("primary");
+      case "editor":
+        return S.state.editor ? editorButton(() => { if (!S.editorProblem && again) again(); }, "primary") : null;
+      case "settle":
+        return st && st.combining && st.combining.conflicts.length ? button("Settle " + plural(st.combining.conflicts.length, "file"), goSettle, "primary") : null;
+      case "again":
+        return again ? button("Try again", again, "primary") : null;
+    }
+    return null;
+  }
+
+  // A review stays in S.review from the question to the answer: running,
+  // refused (and why), or waiting for a sign-in to GitHub.
   function drawReview() {
     const rv = S.review;
     const pane = byId("pane");
@@ -865,49 +909,101 @@
     S.paneMode = "review";
     let msg = null;
     if (rv.input !== undefined) {
-      msg = el("textarea", { id: "review-msg", rows: 3, maxlength: 2000 });
-      msg.value = S.message.trim() || rv.input;
+      if (rv.text === undefined) rv.text = S.message.trim() || rv.input;
+      msg = el("textarea", { id: "review-msg", rows: 3, maxlength: 2000, oninput: (ev) => {
+        rv.text = ev.currentTarget.value;
+        setMessage(rv.text);
+      } });
+      msg.value = rv.text;
     }
-    const slot = el("div", { role: "status" });
-    const yes = button(rv.yes, null, rv.danger ? "danger" : "primary");
-    const back = button("Go back", backToChanges);
-    const acts = el("div", { class: "actions" }, yes, back);
-    yes.addEventListener("click", async () => {
-      yes.disabled = back.disabled = true;
-      fill(slot, el("p", { class: "second", text: S.state.trusted && S.state.trusted.managed ? "Running. Git finishes what it has begun, even if this page is closed." : S.state.trusted ? "Running. Git runs as you; an upload or fetch gets a sandbox of its own." : "Running. Each operation gets its own sandbox, taken apart when it ends." }));
-      try {
-        const r = await api("run", { id: rv.id, text: msg ? msg.value : "" });
-        S.review = null;
-        S.message = "";
-        if (r.lines.length) showResult(rv.title, r.lines);
-        else backToChanges(); // files to settle: the page shows them
-      } catch (e) {
-        fill(slot, problem(e));
-        back.disabled = false;
-        if (e.status === 400) {
-          yes.disabled = false; // only the message is missing; the review stands
-          if (msg) msg.focus();
-        } else {
-          S.review = null; // a review is used once
-          yes.hidden = true;
-          back.textContent = "Back to changes";
-          fill(acts, nextStep(e), back);
-          loadStatus();
-        }
-      }
-    });
-    const sec = el("section", { class: "review" + (rv.danger ? " danger-review" : ""), "aria-labelledby": "rv-h" },
-      el("h2", { id: "rv-h", text: rv.title }),
+    const no = rv.refused;
+    const over = no && !no.stands; // a review is used once
+    const yes = over || no && no.do === "connect" ? null : button(rv.yes, runReview, rv.danger ? "danger" : "primary");
+    const back = button(over ? "Back to changes" : "Go back", backToChanges);
+    if (yes) yes.disabled = !!rv.running;
+    back.disabled = !!rv.running;
+    const managed = managedMode();
+    const said = rv.running ? el("p", { class: "second", text: managed ? "Running. Git finishes what it has begun, even if this page is closed." : S.state.trusted ? "Running. Git runs as you; an upload or fetch gets a sandbox of its own." : "Running. Each operation gets its own sandbox, taken apart when it ends." })
+      : no ? [problem(no), rv.waiting ? el("p", { class: "second", text: "Once you are signed in, Gitbox goes on with this by itself." }) : null] : null;
+    const sec = el("section", { class: "review" + (rv.danger ? " danger-review" : ""), "aria-labelledby": "rv-h", "data-key": rv.id },
+      el("h2", { id: "rv-h", tabindex: "-1", text: rv.title }),
+      rv.note ? el("p", { class: "warn", "data-key": "note", text: rv.note }) : null,
       rv.explain ? el("p", { class: "second", text: rv.explain }) : null,
       lines(rv.lines),
-      rv.editor ? el("div", { class: "actions" }, editorButton(() => startOp(rv.op))) : null,
+      rv.editor ? el("div", { class: "actions" }, editorButton(() => startOp(rv.op, rv))) : null,
       msg ? el("div", {}, el("label", { for: "review-msg", text: beginner() ? "Checkpoint message" : "Commit message" }), msg) : null,
       rv.network ? el("p", { class: "second small", text: "This reaches GitHub. If Gitbox has no sign-in for it yet, a code to type on your phone appears at the top of this page." }) : null,
       rv.command ? el("p", {}, el("span", { class: "second small", text: "Git command: " }), el("code", { class: "command", text: rv.command })) : null,
-      acts,
-      slot);
-    fill(pane, sec);
-    focusHeading(pane);
+      el("div", { role: "status", id: "rv-said" }, said),
+      el("div", { class: "actions", "data-key": "rv-acts" }, yes, no && no.status !== 400 && (over || no.do === "connect") ? nextStep(no, () => startOp(rv.op, rv)) : null, back));
+    update(pane, sec);
+  }
+
+  // runReview carries the review out that is shown.
+  async function runReview() {
+    const rv = S.review;
+    if (!rv || rv.running) return;
+    const box = byId("review-msg");
+    if (box && rv.input !== undefined) rv.text = box.value;
+    rv.running = true;
+    rv.refused = null;
+    rv.waiting = false;
+    if (S.paneMode === "review") drawReview();
+    let r;
+    try {
+      r = await api("run", { id: rv.id, text: rv.text || "" });
+    } catch (e) {
+      rv.running = false;
+      if (S.review && S.review !== rv) return;
+      if (!S.review) { // they looked at a file meanwhile; this comes first
+        S.review = rv;
+        S.paneMode = "review";
+      }
+      if (e.kind === "changed-after-review" && S.view === "workbench") {
+        return startOp(rv.op, { paths: rv.paths, note: e.what + " This is how it looks now." });
+      }
+      rv.refused = e;
+      if (e.status === 400) e.stands = true; // only the message is missing
+      rv.waiting = e.do === "connect" && !!e.stands;
+      if (S.paneMode === "review") drawReview();
+      if (e.status === 400 && byId("review-msg")) byId("review-msg").focus();
+      if (!e.stands) loadStatus();
+      return;
+    }
+    if (rv.op === "save") setMessage("");
+    if (S.review === rv) S.review = null;
+    if (!r.lines.length) return backToChanges(); // files to settle: the page shows them
+    if (S.view === "workbench") showResult(rv.title, r.lines);
+    else S.told = { title: rv.title, lines: r.lines }; // for when they come back
+  }
+
+  // connected goes on with what was refused for want of a sign-in, once:
+  // refused again, it waits for a button.
+  function connected() {
+    const rv = S.review;
+    const b = S.state.backup;
+    if (!rv || !rv.waiting || rv.running || S.signIn || S.ending || !b || !b.signOut) return;
+    runReview();
+  }
+
+  // The message is kept until a checkpoint has it: through refusals, other
+  // views, and a page that is loaded again in this tab.
+  const messageKey = () => "gitbox message " + S.state.repo;
+  function setMessage(text) {
+    S.message = text;
+    try {
+      if (text.trim()) window.sessionStorage.setItem(messageKey(), text);
+      else window.sessionStorage.removeItem(messageKey());
+    } catch (e) {
+      // A browser that keeps nothing: then only this page knows it.
+    }
+  }
+  function lastMessage() {
+    try {
+      return window.sessionStorage.getItem(messageKey()) || "";
+    } catch (e) {
+      return "";
+    }
   }
 
   function showResult(title, ls) {
@@ -965,7 +1061,7 @@
     try {
       v = await api("conflict?theirs=" + encodeURIComponent(c.theirs) + "&path=" + encodeURIComponent(path));
     } catch (e) {
-      fill(open, problem(e));
+      fill(open, problem(e), el("div", { class: "actions" }, button("Try again", drawSettle)));
       return;
     }
     if (S.open !== path) return;
@@ -1003,8 +1099,8 @@
     } catch (e) {
       S.pane = "diff";
       syncPaneTabs();
-      if (slot) fill(slot, problem(e));
-      else fill(byId("pane"), problem(e), el("div", { class: "actions" }, button("Back to changes", backToChanges)));
+      if (slot) fill(slot, problem(e), el("div", { class: "actions" }, nextStep(e, finishCombining)));
+      else refusal(byId("pane"), e, finishCombining);
     }
   }
 
@@ -1049,7 +1145,7 @@
     try {
       d = await api(S.shown ? "diff?path=" + encodeURIComponent(S.shown) : "diff");
     } catch (e) {
-      if (seq === S.diffSeq && S.paneMode === "diff") fill(pane, problem(e));
+      if (seq === S.diffSeq && S.paneMode === "diff") fill(pane, problem(e), el("div", { class: "actions" }, button("Try again", loadDiff)));
       return;
     }
     if (seq !== S.diffSeq || S.paneMode !== "diff") return;
@@ -1399,6 +1495,7 @@
   function drawEnding(steps, mine, last) {
     if (S.endingShown) return;
     S.ending = S.endingShown = true;
+    setMessage("");
     if (S.closed) hideClosed();
     clearInterval(S.tick);
     if (S.events) S.events.close();
@@ -1543,6 +1640,7 @@
       S.signIn = c;
       drawSignIn();
       if (S.state.backup) gotBackup(S.state.backup);
+      if (S.view === "workbench" && S.paneMode === "review" && S.review && S.review.refused) drawReview(); // its button
     });
     on("backup", gotBackup);
     on("teardown", (t) => {
@@ -1586,6 +1684,7 @@
       setMain(gate);
       return;
     }
+    S.message = lastMessage();
     if (S.state.ending) return drawEnding(null);
     openEvents();
     // The user comes back from the editor to this page.

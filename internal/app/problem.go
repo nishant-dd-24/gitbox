@@ -43,8 +43,49 @@ type Problem struct {
 	What    string // one sentence
 	Safe    string // what happened to the user's work, when that matters
 	Next    string // what to do
+	Step    string // the step that does it, when the kind does not say (Lead)
 	Details string
 	Err     error
+}
+
+// Steps that lead on after a refusal: an interface offers each as a button.
+const (
+	StepConnect = "connect" // sign in to GitHub; what was refused goes on then
+	StepEditor  = "editor"  // have the editor save its files
+	StepGet     = "get"
+	StepCombine = "combine"
+	StepSettle  = "settle" // choose in the files that hold two versions
+	StepSave    = "save"
+	StepUpload  = "upload"
+	StepAgain   = "again" // the same once more
+)
+
+// Lead is the step that solves p, or "" when only its words can help.
+// connects is whether an interface can start a sign-in to GitHub here.
+func (p *Problem) Lead(connects bool) string {
+	if p.Step != "" {
+		return p.Step
+	}
+	switch p.Kind {
+	case ProblemSignIn, ProblemNoIdentity:
+		if connects {
+			return StepConnect
+		}
+		return StepAgain
+	case ProblemEditor:
+		return StepEditor
+	case ProblemBehind:
+		return StepGet
+	case ProblemDiverged:
+		return StepCombine
+	case ProblemConflict:
+		return StepSettle
+	case ProblemLocalChanges:
+		return StepSave
+	case ProblemNetwork, ProblemInUse, ProblemChanged, ProblemGit, ProblemNoGit, ProblemSandbox, ProblemUntrusted:
+		return StepAgain
+	}
+	return ""
 }
 
 func (p *Problem) Error() string {
@@ -232,7 +273,7 @@ func (a *App) translate(req gitop.Request, err error) error {
 			p.Next = "Close them in the other program, then discard the changes to them here."
 		case gitop.ErrNoUpstream:
 			p.Kind, p.What = ProblemInput, "This branch is only on this computer, so there is nothing to get."
-			p.Next = "Upload it to share it."
+			p.Next, p.Step = "Upload it to share it.", StepUpload
 		case gitop.ErrTooLarge:
 			p.Kind, p.What = ProblemTooLarge, "The answer is too large to show."
 			p.Next = "Narrow it down, for example to a few files."

@@ -301,7 +301,9 @@ class FakeEventSource {
 }
 FakeEventSource.CLOSED = 2;
 
+const kept = new Map(); // the tab's storage
 const win = {
+  sessionStorage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, String(v)); }, removeItem: (k) => { kept.delete(k); } },
   document: doc, location: loc, navigator: { clipboard: { writeText: async (t) => { clip.push(t); } } },
   fetch: pageFetch, EventSource: FakeEventSource, console,
   setTimeout: (f, ms) => setTimeout(f, fast && ms >= 1000 ? ms / 20 : ms), clearTimeout, AbortController, setInterval, clearInterval, Date, Promise, JSON, Math, Set, Map, Array, Object, String, Number, Error, encodeURIComponent, isNaN,
@@ -1099,7 +1101,52 @@ const scenarios = {
     save().click();
     await settle();
     expect(has("Gitbox could not do that.") && has("the disk is full") && !bare(), "a failed checkpoint: " + shown());
+    await press("Try again");
+    expect(doc.getElementById("review-msg").value === "Update a.go" && !has("the disk is full"), "trying again does not show the review again: " + shown());
     audit("failed checkpoint");
+  },
+
+  // Saving without a name: the refusal has the button that solves it, the
+  // message stays, and after the sign-in the checkpoint is saved by itself.
+  async connect() {
+    const inPane = (text) => doc.body.querySelectorAll("#pane button").find((b) => b.textContent.trim() === text);
+    const box = doc.getElementById("msg");
+    box.value = "Registration page"; box.dispatch("input");
+    expect([...kept.values()].join() === "Registration page", "the message is not kept for a page that is loaded again");
+    await press("Save checkpoint");
+    const rev = doc.getElementById("review-msg");
+    expect(rev.value === "Registration page", "the review does not have the message: " + rev.value);
+    rev.value = "Registration page, with a photo"; rev.dispatch("input");
+    inPane("Save checkpoint").click();
+    await settle();
+    expect(has("Git does not know your name") && has("Gitbox goes on with this by itself") && !inPane("Save checkpoint"), "the refusal: " + shown().slice(0, 600));
+    expect(inPane("Sign in to GitHub") && inPane("Sign in to GitHub").className === "primary", "no button that leads on");
+    expect(doc.getElementById("review-msg").value === "Registration page, with a photo", "the refusal took the message away");
+    audit("refused for want of a name");
+    await go("#activity");
+    await go("#workbench");
+    expect(doc.getElementById("msg").value === "Registration page, with a photo" && doc.getElementById("review-msg").value === "Registration page, with a photo" && inPane("Sign in to GitHub"), "the refusal or the message is gone after another view");
+    inPane("Sign in to GitHub").click();
+    for (let i = 0; i < 60 && !has("Saved checkpoint 01234567."); i++) await sleep(50);
+    await settle();
+    expect(has("Save a checkpoint: done") && has("Saved checkpoint 01234567."), "it did not go on after the sign-in: " + shown().slice(0, 600));
+    expect(kept.size === 0 && doc.getElementById("msg").value === "", "the message is still there after it was used");
+    audit("saved after the sign-in");
+  },
+
+  async connectChanged() {
+    const inPane = (text) => doc.body.querySelectorAll("#pane button").find((b) => b.textContent.trim() === text);
+    await press("Save checkpoint");
+    const rev = doc.getElementById("review-msg");
+    rev.value = "My own words"; rev.dispatch("input");
+    inPane("Save checkpoint").click();
+    await settle();
+    inPane("Sign in to GitHub").click();
+    for (let i = 0; i < 60 && !has("This is how it looks now."); i++) await sleep(50);
+    await settle();
+    expect(has("The project changed after the review. This is how it looks now.") && inPane("Save checkpoint") && !has("Saved checkpoint"), "a change after the review: " + shown().slice(0, 600));
+    expect(doc.getElementById("review-msg").value === "My own words", "the message is gone: " + doc.getElementById("review-msg").value);
+    audit("review again after a change");
   },
 
   async signin() {

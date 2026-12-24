@@ -31,9 +31,11 @@ type fakeWS struct {
 	ctxs    []context.Context
 	planErr func(paths []string) error // when set, PlanCheckpoint asks it
 	saveErr error                      // when set, Checkpoint fails with it
+	saveBut []error                    // the first tries of Checkpoint fail with these
 	unsaved app.EditorState            // what the editor holds
 	took    []string                   // conflicted files settled, and how
-	getErr  error                      // when set, GetLatestNow fails with it
+	backup  backupRig
+	getErr  error // when set, GetLatestNow fails with it
 }
 
 // What stands in for a combination: st.Files has the conflicts.
@@ -139,6 +141,11 @@ func (f *fakeWS) Checkpoint(ctx context.Context, p *app.CheckpointPlan, message 
 	defer f.mu.Unlock()
 	if f.saveErr != nil {
 		return nil, f.saveErr
+	}
+	if len(f.saveBut) > 0 {
+		err := f.saveBut[0]
+		f.saveBut = f.saveBut[1:]
+		return nil, err
 	}
 	f.ctxs = append(f.ctxs, ctx)
 	f.saved = append(f.saved, message)
@@ -418,6 +425,58 @@ func TestAPISaveReviewThenRun(t *testing.T) {
 	}
 	if code, _ := r.call("POST", "/api/plan", map[string]any{"op": "reset"}); code != 400 {
 		t.Errorf("an operation the web does not offer: %d", code)
+	}
+}
+
+// Every refusal names the step that leads on (UX-12), and a review that
+// only lacks a sign-in can be carried out after it, once.
+func TestAPIRefusalsLeadOn(t *testing.T) {
+	for _, c := range []struct {
+		p           app.Problem
+		do          string
+		unconnected string // where nobody can sign in from the page
+		stands      bool
+	}{
+		{app.Problem{Kind: app.ProblemNoIdentity}, "connect", "again", true},
+		{app.Problem{Kind: app.ProblemSignIn}, "connect", "again", true},
+		{app.Problem{Kind: app.ProblemEditor}, "editor", "editor", false},
+		{app.Problem{Kind: app.ProblemEditor, Step: app.StepAgain}, "again", "again", false},
+		{app.Problem{Kind: app.ProblemNetwork}, "again", "again", false},
+		{app.Problem{Kind: app.ProblemInUse}, "again", "again", false},
+		{app.Problem{Kind: app.ProblemChanged}, "again", "again", false},
+		{app.Problem{Kind: app.ProblemGit}, "again", "again", false},
+		{app.Problem{Kind: app.ProblemBehind}, "get", "get", false},
+		{app.Problem{Kind: app.ProblemDiverged}, "combine", "combine", false},
+		{app.Problem{Kind: app.ProblemConflict}, "settle", "settle", false},
+		{app.Problem{Kind: app.ProblemLocalChanges}, "save", "save", false},
+		{app.Problem{Kind: app.ProblemInput, Step: app.StepUpload}, "upload", "upload", false},
+		{app.Problem{Kind: app.ProblemInput}, "", "", false},
+	} {
+		for _, can := range []bool{true, false} {
+			r := newAPIRig(t, func(o *Options) {
+				o.Backup = &app.BackupLink{State: func() app.BackupState { return app.BackupState{CanSign: can} }}
+			})
+			c.p.What = "It was refused."
+			r.ws.saveBut = []error{&c.p}
+			_, rv := r.call("POST", "/api/plan", map[string]any{"op": "save"})
+			yes := map[string]any{"id": rv["id"], "text": "Registration page"}
+			code, out := r.call("POST", "/api/run", yes)
+			p, _ := out["problem"].(map[string]any)
+			want := c.do
+			if !can {
+				want = c.unconnected
+			}
+			if do, _ := p["do"].(string); code != 409 || do != want || (p["stands"] == true) != c.stands {
+				t.Errorf("%+v, can sign in %v: %d %v", c.p, can, code, out)
+			}
+			code, _ = r.call("POST", "/api/run", yes)
+			if again := code == 200; again != c.stands || again != (len(r.ws.saved) == 1) {
+				t.Errorf("%+v: the same review again: %d, saved %q", c.p, code, r.ws.saved)
+			}
+			if code, _ = r.call("POST", "/api/run", yes); code != 409 {
+				t.Errorf("%+v: a review was used twice: %d", c.p, code)
+			}
+		}
 	}
 }
 

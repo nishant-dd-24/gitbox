@@ -110,12 +110,12 @@ func TestPageDrawsEveryView(t *testing.T) {
 		{name: "backup", mod: func(o *Options) {
 			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact.", "Second fact.", "Third fact."}, Managed: true}
 			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
-			o.Backup = backupLink()
+			o.Backup = backupLink(o.App.(*fakeWS))
 			o.Last = func(context.Context) ([]string, bool) {
 				return []string{"NOT on GitHub: 2 files with changes in no checkpoint. It is only on this PC, in C:\\x.", "The backup did not work: Gitbox cannot reach GitHub.", "You are signed out."}, false
 			}
 		}, after: func(t *testing.T, r *apiRig) {
-			if got := strings.Join(backupCalls, " "); got != "later signin bring:one bring:one delete:two signout" {
+			if got := strings.Join(r.ws.backup.calls, " "); got != "later signin bring:one bring:one delete:two signout" {
 				t.Errorf("the page asked for %q", got)
 			}
 		}},
@@ -124,7 +124,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 		{name: "typing", mod: func(o *Options) {
 			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact."}, Managed: true}
 			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
-			o.Backup = backupLink()
+			o.Backup = backupLink(o.App.(*fakeWS))
 			at := time.Date(2026, 12, 23, 9, 5, 0, 0, time.Local)
 			left := []app.EarlierBackup{{ID: "new", Time: at, Local: true, Unsaved: []string{"Default.aspx.cs", "Site.css"}}, {ID: "old", Time: at.Add(-time.Hour), Local: true, Unsaved: []string{"Site.css"}}}
 			o.Backup.State = func() app.BackupState {
@@ -136,11 +136,26 @@ func TestPageDrawsEveryView(t *testing.T) {
 			}
 			o.Backup.Delete = func(context.Context, string) error { left = left[1:]; return nil }
 		}},
+		// A checkpoint that needs a sign-in for the name: after it, the
+		// checkpoint is saved without another press (UX-13) ...
+		{name: "connect", mod: connects, ws: func(ws *fakeWS) { ws.saveBut = []error{noName} }, after: func(t *testing.T, r *apiRig) {
+			if len(r.ws.saved) != 1 || r.ws.saved[0] != "Registration page, with a photo" {
+				t.Errorf("checkpoints saved: %q", r.ws.saved)
+			}
+		}},
+		// ... but not when something has changed since the review.
+		{name: "connectChanged", mod: connects, ws: func(ws *fakeWS) {
+			ws.saveBut = []error{noName, &app.Problem{Kind: app.ProblemChanged, What: "The project changed after the review."}}
+		}, after: func(t *testing.T, r *apiRig) {
+			if len(r.ws.saved) != 0 {
+				t.Errorf("checkpoints saved: %q", r.ws.saved)
+			}
+		}},
 		// Gitbox stops, or only seems to.
 		{name: "lost", mod: func(o *Options) {
 			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact."}, Managed: true}
 			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
-			o.Backup = backupLink()
+			o.Backup = backupLink(o.App.(*fakeWS))
 			o.Backup.State = func() app.BackupState {
 				return app.BackupState{Repo: "octo/web", Editor: "Visual Studio", CanSign: true, Account: "ada", Time: time.Date(2026, 12, 23, 9, 5, 0, 0, time.Local)}
 			}
@@ -148,7 +163,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 		{name: "remove", mod: func(o *Options) {
 			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact."}, Managed: true}
 			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
-			o.Backup = backupLink()
+			o.Backup = backupLink(o.App.(*fakeWS))
 			copied, tries := false, 0
 			o.Databases = &app.DatabaseLink{
 				List: func(context.Context) ([]app.Database, error) {
@@ -213,6 +228,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			var srv *Server
 			r := newAPIRig(t, func(o *Options) {
 				if c.mod != nil {
@@ -246,8 +262,8 @@ func TestPageDrawsEveryView(t *testing.T) {
 				r.api.Teardown(uiview.Teardown{What: "upload", Ended: time.Now(), Destroyed: false,
 					Steps: []uiview.TeardownStep{{Name: "stop processes", State: "done"}, {Name: "remove the session directory", State: "FAILED", Err: "device or resource busy", Tries: 3}}})
 			}
-			if c.name == "backup" {
-				showBackup = func(code bool) {
+			if c.name == "backup" || strings.HasPrefix(c.name, "connect") {
+				r.ws.backup.show = func(code bool) {
 					if code {
 						r.api.ShowSignIn(&SignInCode{URI: "github.com/login/device", Code: "ABCD-1234", Expires: time.Now().Add(14 * time.Minute)})
 					} else {
@@ -255,7 +271,9 @@ func TestPageDrawsEveryView(t *testing.T) {
 					}
 					r.api.ShowBackup()
 				}
-				showBackup(true)
+				if c.name == "backup" {
+					r.ws.backup.show(true)
+				}
 			}
 			cookie := pageSignIn(t, srv, base)
 			cmd := exec.Command(node, script)
@@ -284,29 +302,36 @@ func TestPageDrawsEveryView(t *testing.T) {
 	}
 }
 
-// What the page did with the backup, for the case above; showBackup tells
-// it that something changed.
-var (
-	backupCalls []string
-	showBackup  func(code bool)
-)
+var noName = &app.Problem{Kind: app.ProblemNoIdentity, What: "Git does not know your name and email, which every checkpoint records.", Safe: "Nothing was saved, and your files are as they were.", Next: "Sign in to GitHub first."}
 
-func backupLink() *app.BackupLink {
+func connects(o *Options) {
+	o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact."}, Managed: true}
+	o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
+	o.Backup = backupLink(o.App.(*fakeWS))
+}
+
+// backupRig is what the page did with the backup; show tells it that
+// something changed, with a code or without.
+type backupRig struct {
+	calls []string
+	show  func(code bool)
+}
+
+func backupLink(ws *fakeWS) *app.BackupLink {
 	at := time.Date(2026, 12, 23, 9, 5, 0, 0, time.Local)
 	var mu sync.Mutex
 	st := app.BackupState{Repo: "octo/web", Editor: "Visual Studio", CanSign: true}
-	backupCalls = nil
-	did := func(what string) { backupCalls = append(backupCalls, what) }
+	did := func(what string) { ws.backup.calls = append(ws.backup.calls, what) }
 	return &app.BackupLink{
 		State: func() app.BackupState { mu.Lock(); defer mu.Unlock(); return st },
-		Later: func() { mu.Lock(); did("later"); mu.Unlock(); showBackup(false) },
+		Later: func() { mu.Lock(); did("later"); mu.Unlock(); ws.backup.show(false) },
 		SignIn: func(context.Context) error {
 			mu.Lock()
 			did("signin")
 			st.Account, st.Time, st.Unsaved = "ada", at, []string{"Site.css"}
 			st.Earlier = []app.EarlierBackup{{ID: "one", Time: at, Branch: "main"}, {ID: "two", Time: at, Here: true, Unsaved: []string{"a.cs"}}}
 			mu.Unlock()
-			showBackup(false)
+			ws.backup.show(false)
 			return nil
 		},
 		SignOut: func(context.Context) error {
@@ -320,7 +345,7 @@ func backupLink() *app.BackupLink {
 			mu.Lock()
 			defer mu.Unlock()
 			did("bring:" + id)
-			if len(backupCalls) == 3 {
+			if len(ws.backup.calls) == 3 {
 				return nil, &app.Problem{What: "The project has changes of its own that are in no checkpoint.", Next: "Save a checkpoint of them first, then try again."}
 			}
 			st.Earlier = st.Earlier[1:]

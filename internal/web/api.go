@@ -326,7 +326,9 @@ func (a *API) backupSignIn(w http.ResponseWriter, _ *http.Request) {
 				return
 			}
 			a.Note(err.Error())
+			return
 		}
+		a.ShowBackup() // what waits for the sign-in hears of it here
 	}()
 	writeJSON(w, http.StatusOK, map[string]any{})
 }
@@ -356,7 +358,7 @@ func (a *API) backupSignOut(w http.ResponseWriter, _ *http.Request) {
 	a.mu.Unlock()
 	defer a.runs.Done()
 	if err := a.o.Backup.SignOut(a.ctx); err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"backup": a.backupOut()})
@@ -393,7 +395,7 @@ func (a *API) earlier(w http.ResponseWriter, r *http.Request, what string, do fu
 	defer a.finish()
 	said, err := do(a.opContext(), in.ID)
 	if err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"lines": []Line{say("ok", textsafe.Line(said, 400))}, "backup": a.backupOut()})
@@ -435,6 +437,10 @@ type problemJSON struct {
 	// Kind is one of app's Problem values: the page offers the next step
 	// for some.
 	Kind string `json:"kind,omitempty"`
+	// Do is the step that leads on, one of app's: the page has a button for
+	// each. Stands: the review holds, and can be carried out after it.
+	Do     string `json:"do,omitempty"`
+	Stands bool   `json:"stands,omitempty"`
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -445,18 +451,21 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 // fail answers with err in plain words. A Problem is the user's to act
 // on (409); anything else is Gitbox's (500), and its text is cleaned.
-func fail(w http.ResponseWriter, err error) {
+func (a *API) fail(w http.ResponseWriter, err error) { a.failed(w, err, false) }
+
+func (a *API) failed(w http.ResponseWriter, err error, stands bool) {
 	var p *app.Problem
 	if errors.As(err, &p) {
 		writeJSON(w, http.StatusConflict, map[string]any{"problem": problemJSON{
 			What: textsafe.Line(p.What, 400), Safe: textsafe.Line(p.Safe, 400),
 			Next: textsafe.Line(p.Next, 400), Details: textsafe.Text(p.Details, 2000, ""), Kind: p.Kind,
+			Do: p.Lead(a.o.Backup != nil && a.o.Backup.State().CanSign), Stands: stands,
 		}})
 		return
 	}
 	writeJSON(w, http.StatusInternalServerError, map[string]any{"problem": problemJSON{
 		What:    "Gitbox could not do that.",
-		Details: textsafe.Text(err.Error(), 2000, ""),
+		Details: textsafe.Text(err.Error(), 2000, ""), Do: app.StepAgain, Stands: stands,
 	}})
 }
 
@@ -735,7 +744,7 @@ func (a *API) editorSave(w http.ResponseWriter, _ *http.Request) {
 	defer a.finish()
 	s, err := a.o.Editor.Save(a.opContext())
 	if err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"words": editorWords(s), "unsaved": len(s.Unsaved)})
@@ -851,7 +860,7 @@ func fileCode(f gitop.File) string {
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	s, err := a.o.App.Status(r.Context())
 	if err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	files := make([]fileJSON, 0, len(s.Files))
@@ -987,7 +996,7 @@ func (a *API) diff(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := a.o.App.AllChanges(r.Context(), paths)
 	if err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	lines, more := splitPatch(d.Patch)
@@ -1038,7 +1047,7 @@ func intParam(r *http.Request, name string, def, max int) int {
 func (a *API) history(w http.ResponseWriter, r *http.Request) {
 	l, err := a.o.App.History(r.Context(), "", intParam(r, "limit", 50, 500))
 	if err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	cs := []commitJSON{}
@@ -1051,7 +1060,7 @@ func (a *API) history(w http.ResponseWriter, r *http.Request) {
 func (a *API) branches(w http.ResponseWriter, r *http.Request) {
 	b, err := a.o.App.Branches(r.Context())
 	if err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	type branchJSON struct {
@@ -1083,7 +1092,7 @@ func (a *API) activity(w http.ResponseWriter, r *http.Request) {
 	}
 	es, bad, err := a.o.Activity(intParam(r, "limit", 100, 1000))
 	if err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	type entryJSON struct {
@@ -1117,7 +1126,8 @@ func (a *API) begin(w http.ResponseWriter, what string) bool {
 		a.mu.Lock()
 		busy := a.busy
 		a.mu.Unlock()
-		refuse(w, http.StatusConflict, "Another operation is still running: "+busy+".", "Wait for it to finish, then try again.")
+		writeJSON(w, http.StatusConflict, map[string]any{"problem": problemJSON{What: "Another operation is still running: " + busy + ".",
+			Next: "Wait for it to finish, then try again.", Do: app.StepAgain, Stands: true}})
 		return false
 	}
 	a.mu.Lock()
@@ -1209,7 +1219,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 	case "save":
 		p, err := a.o.App.PlanCheckpoint(ctx, in.Paths)
 		if err != nil {
-			fail(w, err)
+			a.fail(w, err)
 			return
 		}
 		rv.Lines, rv.Yes = saveReview(p), lab.Label
@@ -1227,11 +1237,11 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 	case "upload":
 		p, err := a.o.App.PlanUpload(ctx, false)
 		if err != nil {
-			fail(w, err)
+			a.fail(w, err)
 			return
 		}
 		if len(p.Commits) == 0 && !p.New {
-			refuse(w, http.StatusConflict, p.Branch+" has no checkpoints that GitHub does not have, as last checked.", "Save a checkpoint first.")
+			a.fail(w, &app.Problem{Kind: app.ProblemInput, What: p.Branch + " has no checkpoints that GitHub does not have, as last checked.", Next: "Save a checkpoint first.", Step: app.StepSave})
 			return
 		}
 		rv.Lines, rv.Network = uploadReview(p, a.o.Backup), true
@@ -1273,7 +1283,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 	case "discard":
 		p, err := a.o.App.PlanDiscard(ctx, in.Paths)
 		if err != nil {
-			fail(w, err)
+			a.fail(w, err)
 			return
 		}
 		rv.Lines, rv.Yes, rv.Danger = discardReview(p), lab.Label, true
@@ -1287,7 +1297,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 	case "combine":
 		p, err := a.planCombine(ctx)
 		if err != nil {
-			fail(w, err)
+			a.fail(w, err)
 			return
 		}
 		rv.Lines, rv.Yes = combineReview(p), lab.Label
@@ -1417,19 +1427,40 @@ func (a *API) run(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadRequest, "A checkpoint needs a message.", "Say in a few words what changed.")
 		return
 	}
-	delete(a.plans, in.ID) // a review is used once
 	a.mu.Unlock()
+	old := func() {
+		a.fail(w, &app.Problem{Kind: app.ProblemChanged, What: "That review is no longer current.", Next: "Look at it again; the workspace may have changed."})
+	}
 	if p == nil || a.o.Now().Sub(p.made) > planTTL {
-		refuse(w, http.StatusConflict, "That review is no longer current.", "Look at it again; the workspace may have changed.")
+		old()
 		return
 	}
 	if !a.begin(w, strings.ToLower(opTitles[p.op][:1])+opTitles[p.op][1:]) {
-		return
+		return // the review stays
 	}
 	defer a.finish()
+	a.mu.Lock()
+	p = a.plans[in.ID]
+	delete(a.plans, in.ID) // a review is used once
+	a.mu.Unlock()
+	if p == nil { // used meanwhile
+		old()
+		return
+	}
 	lines, err := p.run(a.opContext(), in.Text)
 	if err != nil {
-		fail(w, err)
+		// Refused before anything was done, for want of a sign-in: the
+		// review holds for after it. That nothing has changed since is
+		// checked again then, as each time.
+		var pr *app.Problem
+		stands := errors.As(err, &pr) && (pr.Kind == app.ProblemNoIdentity || pr.Kind == app.ProblemSignIn)
+		if stands {
+			a.mu.Lock()
+			p.made = a.o.Now()
+			a.plans[in.ID] = p
+			a.mu.Unlock()
+		}
+		a.failed(w, err, stands)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
@@ -1453,7 +1484,7 @@ func (a *API) recovery(w http.ResponseWriter, r *http.Request) {
 	}
 	st, err := a.o.Recovery.State()
 	if err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	snaps := []snapshotJSON{}
@@ -1474,7 +1505,7 @@ func (a *API) recoveryDetails(w http.ResponseWriter, r *http.Request) {
 	}
 	lines, err := a.o.Recovery.Details(r.URL.Query().Get("id"))
 	if err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	out := []string{}
@@ -1500,7 +1531,7 @@ func (a *API) recoveryRestore(w http.ResponseWriter, r *http.Request) {
 	defer a.finish()
 	dest, err := a.o.Recovery.Restore(in.ID)
 	if err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"lines": []Line{
@@ -1531,7 +1562,7 @@ func (a *API) recoveryDiscard(w http.ResponseWriter, r *http.Request) {
 	}
 	defer a.finish()
 	if err := a.o.Recovery.Discard(in.ID); err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"lines": []Line{say("ok", "Discarded snapshot "+textsafe.Line(in.ID, 80)+". It cannot be brought back.")}})
@@ -1678,7 +1709,7 @@ func (a *API) databases(w http.ResponseWriter, r *http.Request) {
 	if a.o.Databases != nil {
 		all, err := a.o.Databases.List(r.Context())
 		if err != nil {
-			fail(w, err)
+			a.fail(w, err)
 			return
 		}
 		for _, d := range all {
@@ -1714,7 +1745,7 @@ func (a *API) database(w http.ResponseWriter, r *http.Request) {
 	}
 	defer a.finish()
 	if err := do(a.opContext(), in.Path); err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{})
@@ -1743,7 +1774,7 @@ func (a *API) remove(w http.ResponseWriter, r *http.Request) {
 	defer a.finish()
 	if in.Confirm {
 		if err := a.o.Removal.Remove(a.opContext()); err != nil {
-			fail(w, err)
+			a.fail(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"removed": true})
@@ -1751,7 +1782,7 @@ func (a *API) remove(w http.ResponseWriter, r *http.Request) {
 	}
 	rm, err := a.o.Removal.Look(a.opContext())
 	if err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	lines := []Line{}

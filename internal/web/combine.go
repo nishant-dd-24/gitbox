@@ -65,7 +65,7 @@ func (a *API) planCombine(ctx context.Context) (*app.CombinePlan, error) {
 		return nil, err
 	}
 	if s.Upstream == "" {
-		return nil, &app.Problem{Kind: app.ProblemInput, What: "This branch is not on GitHub yet, so there is nothing to combine it with."}
+		return nil, &app.Problem{Kind: app.ProblemInput, What: "This branch is not on GitHub yet, so there is nothing to combine it with.", Step: app.StepUpload}
 	}
 	return a.o.App.PlanCombine(ctx, s.Upstream)
 }
@@ -136,7 +136,7 @@ func (a *API) conflict(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := a.o.App.ConflictVersions(r.Context(), r.URL.Query().Get("path"))
 	if err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	theirs := "their version"
@@ -197,7 +197,7 @@ func (a *API) settle(w http.ResponseWriter, r *http.Request) {
 	}
 	defer a.finish()
 	if _, err := a.o.App.Resolve(a.opContext(), []string{in.Path}, takes[in.Take]); err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{})
@@ -216,7 +216,7 @@ func (a *API) finishCombine(w http.ResponseWriter, _ *http.Request) {
 	defer a.finish()
 	s, err := a.o.App.FinishCombine(a.opContext())
 	if err != nil {
-		fail(w, err)
+		a.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"lines": append(a.combined(s.Branch), say("second", fmt.Sprintf("It is checkpoint %s.", short(s.ID))))})
