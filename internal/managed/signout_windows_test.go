@@ -86,6 +86,46 @@ func TestBackUpNowWaits(t *testing.T) {
 	}
 }
 
+// The end of a session does not wait for a phone. Whatever began the
+// sign-in, the code goes, and the last copy is made at once.
+func TestFinishWhileTheCodeIsShown(t *testing.T) {
+	for name, begin := range map[string]func(o *online) error{
+		"asked at the start": func(o *online) error { _, err := o.gh.SignIn(context.Background()); return err },
+		"asked by an upload": func(o *online) error {
+			_, err := o.do(gitop.Request{Op: gitop.OpPush, Branch: "main"})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := newOnline(t)
+			o.teammate("main", map[string]string{"a.txt": "1\n"})
+			o.clone()
+			s := o.begin(nil)
+			o.write("a.txt", "2\r\n")
+			o.save("Two", "a.txt")
+			o.write("a.txt", "3\r\n")
+			o.hub.Answer(`{"error":"authorization_pending"}`)
+			before, got := o.codes, make(chan error, 1)
+			go func() { got <- begin(o) }()
+			for end := time.Now().Add(10 * time.Second); o.codes == before && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			}
+			if o.codes == before {
+				t.Fatal("no code was shown")
+			}
+			start := time.Now()
+			if err := s.Finish(t.Context()); err != nil {
+				t.Error(err)
+			}
+			if d := time.Since(start); d > 10*time.Second {
+				t.Errorf("it waited %v", d)
+			}
+			if err := <-got; !errors.Is(err, ErrLater) && !errors.Is(err, ErrAway) {
+				t.Errorf("the sign-in: %v", err)
+			}
+		})
+	}
+}
+
 // A sign-out waits for nobody: not for a download that takes long, nor for
 // a phone, nor for a GitHub that does not answer.
 func TestSignOutNow(t *testing.T) {

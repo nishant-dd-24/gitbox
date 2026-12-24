@@ -113,6 +113,12 @@ func (g *GitHub) signIn(ctx context.Context) (*courier.Client, error) {
 	defer cancel(nil)
 	g.set(&g.later, cancel)
 	defer g.set(&g.later, nil)
+	g.state.Lock()
+	away := g.away > 0 // since begin
+	g.state.Unlock()
+	if away {
+		return nil, ErrAway
+	}
 	grant, err := c.SignIn(ctx, func(code courier.Code) {
 		if g.Show != nil {
 			g.Show(&code)

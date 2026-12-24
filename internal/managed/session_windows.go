@@ -352,8 +352,14 @@ const lastBackup = 5 * time.Minute
 // Finish waits for a change under way, makes a last copy, and a last
 // backup if the user is signed in. The end of ctx ends the backup, not the
 // copy. Afterwards the session only waits for End.
+//
+// A sign-in that waits for the user's phone ends first: they are leaving,
+// and the last backup would wait its turn behind it.
 func (s *Session) Finish(ctx context.Context) error {
 	s.finish.Do(func() {
+		if g := s.Runner.GitHub; g != nil {
+			defer g.Away()()
+		}
 		s.stop()
 		s.rounds.Wait()
 		s.Runner.writing.Lock()
