@@ -30,9 +30,18 @@ func (a *App) record(req gitop.Request, r *gitop.Result) {
 	if a.Activity == nil || r == nil {
 		return
 	}
-	e, ok := entryFor(req, r)
-	if !ok {
+	if e, ok := entryFor(req, r); ok {
+		a.add(e)
+	}
+}
+
+// add keeps an entry, with the time and the copy made before it.
+func (a *App) add(e activity.Entry) {
+	if a.Activity == nil {
 		return
+	}
+	if a.Copies != nil {
+		e.Copy = a.Copies.Before()
 	}
 	now := time.Now
 	if a.Now != nil {
@@ -145,6 +154,9 @@ func entryFor(req gitop.Request, r *gitop.Result) (activity.Entry, bool) {
 		}
 		e.Op, e.Summary = "reset", fmt.Sprintf("Moved %s back to %s (%s).", e.Branch, short(e.After), mode)
 		e.Undo = fmt.Sprintf("reset %s brings the branch back; Gitbox kept it.", short(e.Before))
+		if mode == gitop.ResetKeep {
+			e.Summary = "Went back to how it was before."
+		}
 		if mode == gitop.ResetHard {
 			e.Reversible = activity.Partly
 			e.Undo += " Unsaved changes it threw away are only in the recovery snapshot taken first."

@@ -305,3 +305,24 @@ func (a *App) GetLatestNow(ctx context.Context) (*gitop.Moved, *gitop.Log, error
 	}
 	return m, l, nil
 }
+
+// ChangedBy lists the files that the checkpoint id changed; of one that put
+// two versions together, what it brought to the first. first is whether
+// there was none before it: then it has every file.
+func (a *App) ChangedBy(ctx context.Context, id string) (files []gitop.DiffFile, first bool, err error) {
+	if !gitop.ValidID(id) {
+		return nil, false, &Problem{Kind: ProblemInput, What: "That is not a checkpoint."}
+	}
+	l, err := a.History(ctx, id, 1)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(l.Commits) != 1 || len(l.Commits[0].Parents) == 0 {
+		return nil, true, nil
+	}
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpDiff, Since: l.Commits[0].Parents[0], Rev: id}, false)
+	if err != nil {
+		return nil, false, err
+	}
+	return r.Diff.Files, false, nil
+}

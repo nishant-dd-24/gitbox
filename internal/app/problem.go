@@ -186,6 +186,12 @@ func (a *App) translate(req gitop.Request, err error) error {
 				p.What = "That is the order they are already in, so nothing changes."
 			}
 		case gitop.ErrConflict:
+			if ge.Detail == gitop.LaterChanges {
+				p.Kind, p.What = ProblemInput, "Later checkpoints changed the same lines, so Gitbox cannot undo this one by itself."
+				p.Safe, p.Details = "Nothing was changed.", ""
+				p.Next = "Change the files as you want them, and save another checkpoint."
+				return p
+			}
 			if op == gitop.OpMerge || op == gitop.OpRevert || op == gitop.OpReset || op == gitop.OpCopy || op == gitop.OpAmend || op == gitop.OpRebase {
 				if strings.Contains(ge.Detail, "rebase") {
 					return inProgressProblem("Rearranging checkpoints").with(err, ge.Detail)
@@ -240,6 +246,11 @@ func (a *App) translate(req gitop.Request, err error) error {
 			p.Next = "Save a checkpoint of them first, then try again."
 			if op == gitop.OpBringBack {
 				p.What = "The project has changes of its own that are in no checkpoint."
+			}
+			if req.Mode == gitop.ResetKeep {
+				p.What = "You changed files that this would change too, and your changes are in no checkpoint."
+				p.Next = "Undo your changes to them first, or keep the newer version."
+				p.Kind = ProblemInput // a checkpoint of them would be in the way too
 			}
 		case gitop.ErrExists:
 			p.Kind, p.What = ProblemExists, fmt.Sprintf("There is already a branch called %s.", req.Branch)
@@ -369,6 +380,8 @@ func describe(op string) string {
 		return "forget the kept checkpoints"
 	case gitop.OpBringBack:
 		return "bring the backup back"
+	case opBringFiles:
+		return "bring the files back"
 	}
 	return "do that"
 }

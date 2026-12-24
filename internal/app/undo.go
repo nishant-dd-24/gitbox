@@ -262,7 +262,7 @@ func (a *App) planReset(ctx context.Context, rev, mode string) (*ResetPlan, erro
 	if !gitop.ValidRev(rev) {
 		return nil, &Problem{Kind: ProblemInput, What: fmt.Sprintf("%q is not a checkpoint.", rev)}
 	}
-	if mode != gitop.ResetSoft && mode != gitop.ResetMixed && mode != gitop.ResetHard {
+	if mode != gitop.ResetSoft && mode != gitop.ResetMixed && mode != gitop.ResetHard && mode != gitop.ResetKeep {
 		return nil, &Problem{Kind: ProblemInput, What: "Choose soft, mixed or hard."}
 	}
 	st, err := a.Status(ctx)
@@ -369,4 +369,60 @@ func (a *App) UndoCheckpoint(ctx context.Context, id string) (message string, er
 		return "", err
 	}
 	return c.Subject, nil
+}
+
+// GoBack takes the branch from the checkpoint now, which is its newest, back
+// to the checkpoint to, as it was before getting the latest or combining.
+// Files with changes of the user's stay as they are, or stop it. What has
+// been uploaded since is not taken back.
+func (a *App) GoBack(ctx context.Context, now, to string) error {
+	st, err := a.Status(ctx)
+	if err != nil {
+		return err
+	}
+	if st.Head != now || !gitop.ValidID(now) || !gitop.ValidID(to) {
+		return &Problem{Kind: ProblemInput, What: "There is newer work here by now, so this cannot be undone any more.", Safe: "Nothing was changed."}
+	}
+	l, err := a.History(ctx, now, 1)
+	if err != nil {
+		return err
+	}
+	// One that was combined here has the checkpoint before it as its first
+	// parent; one that came from GitHub so is only got again.
+	if len(l.Commits) == 1 && len(l.Commits[0].Parents) > 1 && l.Commits[0].Parents[0] == to && OnGitHub(st) && st.Ahead == 0 {
+		return &Problem{Kind: ProblemInput, What: "This is on GitHub already, so it stays.", Safe: "Nothing was changed.", Next: "To change something, change the files and save another checkpoint."}
+	}
+	p, err := a.PlanReset(ctx, to, gitop.ResetKeep)
+	if err != nil {
+		return err
+	}
+	if p.From != now { // another program was faster
+		return &Problem{Kind: ProblemInput, What: "There is newer work here by now, so this cannot be undone any more.", Safe: "Nothing was changed."}
+	}
+	_, err = a.Reset(ctx, p)
+	return err
+}
+
+// UndoWithNew undoes the checkpoint id with a new one, as others may have it
+// already. It is all or nothing: where later checkpoints changed the same
+// lines it does nothing.
+func (a *App) UndoWithNew(ctx context.Context, id string) (*gitop.Commit, error) {
+	p, err := a.PlanRevert(ctx, id, 0)
+	if err != nil {
+		return nil, err
+	}
+	if p.NeedsParent() {
+		return nil, &Problem{Kind: ProblemInput, What: "That checkpoint put two versions together, so Gitbox cannot undo it.", Safe: "Nothing was changed."}
+	}
+	if err := a.unchanged(ctx, p.Reviewed); err != nil {
+		return nil, err
+	}
+	req := gitop.Request{Op: gitop.OpRevert, Rev: p.Commit.ID, Message: "Undo \u201c" + p.Commit.Subject + "\u201d"}
+	if who := a.identity(); who != nil && who.Valid() {
+		req.Identity = who
+	}
+	if _, err := a.call(ctx, req, true); err != nil {
+		return nil, err
+	}
+	return &p.Commit, nil
 }

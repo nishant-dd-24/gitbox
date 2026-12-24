@@ -74,12 +74,12 @@ const EditorOnly = "A checkpoint holds only what is saved."
 // project's.
 func changesFiles(req gitop.Request) bool {
 	switch req.Op {
-	case gitop.OpPull, gitop.OpMerge, gitop.OpResolve, gitop.OpFinish, gitop.OpAbort, gitop.OpDiscard, gitop.OpRevert, gitop.OpCopy, gitop.OpRebase, gitop.OpBringBack:
+	case gitop.OpPull, gitop.OpMerge, gitop.OpResolve, gitop.OpFinish, gitop.OpAbort, gitop.OpDiscard, gitop.OpRevert, gitop.OpCopy, gitop.OpRebase, gitop.OpBringBack, opBringFiles:
 		return true
 	case gitop.OpSwitch:
 		return !req.Create || req.Rev != "" // a new branch starts with the files as they are
 	case gitop.OpReset:
-		return req.Mode == gitop.ResetHard
+		return req.Mode == gitop.ResetHard || req.Mode == gitop.ResetKeep
 	}
 	return false
 }

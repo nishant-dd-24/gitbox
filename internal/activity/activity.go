@@ -67,6 +67,9 @@ type Entry struct {
 	// Stopped: it stopped part-way (at conflicts) and is still in
 	// progress.
 	Stopped bool `json:"stopped,omitempty"`
+	// Copy is the recovery copy of how things were before it, where that is
+	// known.
+	Copy string `json:"copy,omitempty"`
 }
 
 var (

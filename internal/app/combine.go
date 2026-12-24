@@ -137,12 +137,17 @@ func (a *App) ConflictVersions(ctx context.Context, path string) (*gitop.Conflic
 }
 
 func (a *App) mustConflict(ctx context.Context, paths []string) error {
-	conflicts, _, err := a.Conflicts(ctx)
+	st, err := a.Status(ctx)
 	if err != nil {
 		return err
 	}
 	is := map[string]bool{}
-	for _, p := range conflicts {
+	for _, f := range st.Files {
+		if f.Kind == gitop.KindConflict {
+			is[f.Path] = true
+		}
+	}
+	for _, p := range st.Settled { // until the end, in another way too
 		is[p] = true
 	}
 	for _, p := range paths {

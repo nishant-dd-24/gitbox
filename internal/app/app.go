@@ -65,6 +65,8 @@ type App struct {
 	Backup *BackupLink
 	// Databases copies the project's databases; nil where nothing does.
 	Databases *DatabaseLink
+	// Copies brings files back from the recovery copies; nil without that.
+	Copies *CopyLink
 }
 
 func (a *App) identity() *gitop.Identity {
