@@ -16,6 +16,7 @@ type CheckpointPlan struct {
 	Branch     string       // "" when not on a branch
 	Files      []gitop.File // the chosen files
 	New        []string     // chosen files Git does not track yet
+	Apart      []string     // files left out that belong to a chosen page
 	Diff       *gitop.Diff  // the chosen tracked files against the last checkpoint; nil before the first
 	Suggestion string       // a message the user can take or change
 	Editor     EditorState  // what the editor has not saved, and the checkpoint lacks
@@ -77,6 +78,7 @@ func (a *App) planCheckpoint(ctx context.Context, paths []string) (*CheckpointPl
 			}
 		}
 	}
+	p.Apart = LeftOut(s.Files, p.Files)
 	if len(p.Files) == 0 {
 		pr := &Problem{Kind: ProblemInput, What: "There are no changes to save."}
 		if e := a.EditorState(ctx); !e.Clear() {
@@ -106,7 +108,7 @@ func (a *App) planCheckpoint(ctx context.Context, paths []string) (*CheckpointPl
 		}
 		p.Diff = r.Diff
 	}
-	p.Suggestion = suggest(p.Files)
+	p.Suggestion = a.suggest(p.Files)
 	return p, nil
 }
 
@@ -144,7 +146,10 @@ func conflictProblem(paths []string) *Problem {
 }
 
 // suggest proposes a checkpoint message from what changed.
-func suggest(files []gitop.File) string {
+func (a *App) suggest(files []gitop.File) string {
+	if a.Managed {
+		return suggestPages(files)
+	}
 	if len(files) == 1 {
 		f := files[0]
 		name := path.Base(f.Path)

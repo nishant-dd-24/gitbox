@@ -705,6 +705,68 @@ func TestJourneyUndo(t *testing.T) {
 // Journey "Replace GitHub's copy" (a force push, addendum §5.3, §10):
 // shown in full first, kept on this computer, refused if GitHub moved
 // since the review, and refused where GitHub protects the branch.
+// The newest checkpoint can be taken back while nobody else has it: its
+// changes are among the files again, and nothing else moves.
+func TestUndoCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	a, l := project(t)
+	shared(t, l)
+	id := func(rev string) string { return strings.TrimSpace(gitOut(t, l.dir, "rev-parse", rev)) }
+	if _, err := a.UndoCheckpoint(ctx, id("HEAD")); problemKind(t, err) != ProblemInput {
+		t.Fatalf("a checkpoint that is on GitHub: %v", err)
+	}
+	before := id("HEAD")
+	commitFile(t, l.dir, "page.aspx", "<h1>\n", "Registration page")
+	saved := id("HEAD")
+	if _, err := a.UndoCheckpoint(ctx, before); problemKind(t, err) != ProblemInput {
+		t.Fatalf("an older checkpoint: %v", err)
+	}
+	m, err := a.UndoCheckpoint(ctx, saved)
+	if err != nil || m != "Registration page" || id("HEAD") != before {
+		t.Fatalf("%q %v, now at %s", m, err, id("HEAD"))
+	}
+	if b, err := os.ReadFile(filepath.Join(l.dir, "page.aspx")); err != nil || string(b) != "<h1>\n" {
+		t.Fatalf("the file: %q %v", b, err)
+	}
+	if _, err := a.UndoCheckpoint(ctx, saved); problemKind(t, err) != ProblemInput {
+		t.Fatalf("twice: %v", err)
+	}
+	if st, err := a.Status(ctx); err != nil || len(st.Files) != 1 || st.Ahead != 0 {
+		t.Fatalf("%+v %v", st, err)
+	}
+}
+
+// What the state in words needs: the newest checkpoint here, and what
+// GitHub has and this PC does not.
+func TestAround(t *testing.T) {
+	ctx := context.Background()
+	a, l := project(t)
+	other := shared(t, l)
+	st, err := a.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, news, err := a.Around(ctx, st)
+	if err != nil || last == nil || last.ID != st.Head || len(news) != 0 {
+		t.Fatalf("%+v %v %v", last, news, err)
+	}
+	commitFile(t, other, "theirs.aspx", "x\n", "Their page")
+	git(t, other, "push", "-q", "origin", "HEAD")
+	git(t, l.dir, "fetch", "-q", l.remote, "+refs/heads/*:refs/remotes/origin/*")
+	git(t, l.dir, "config", "remote.origin.url", l.remote)
+	git(t, l.dir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	git(t, l.dir, "branch", "-q", "--set-upstream-to=origin/main")
+	if st, err = a.Status(ctx); err != nil || st.Behind != 1 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	if _, news, err = a.Around(ctx, st); err != nil || len(news) != 1 || news[0].Subject != "Their page" {
+		t.Fatalf("%v %v", news, err)
+	}
+	if last, news, err := a.Around(ctx, &gitop.Status{}); last != nil || news != nil || err != nil {
+		t.Fatalf("before the first checkpoint: %v %v %v", last, news, err)
+	}
+}
+
 func TestJourneyReplace(t *testing.T) {
 	a, l := project(t)
 	ctx := context.Background()

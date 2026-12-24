@@ -334,3 +334,39 @@ func (a *App) Reset(ctx context.Context, p *ResetPlan) (*gitop.Moved, error) {
 	}
 	return r.Moved, nil
 }
+
+// UndoCheckpoint takes back the newest checkpoint, id, while nobody else has
+// it: its changes are among the files again, as before it. It returns its
+// message, which the user may want to keep.
+func (a *App) UndoCheckpoint(ctx context.Context, id string) (message string, err error) {
+	st, err := a.Status(ctx)
+	if err != nil {
+		return "", err
+	}
+	gone := &Problem{Kind: ProblemInput, What: "That checkpoint is not the newest one any more, so it stays.", Next: "To change something, change the files and save another checkpoint."}
+	if st.Head != id || !gitop.ValidID(id) {
+		return "", gone
+	}
+	if OnGitHub(st) && st.Ahead == 0 {
+		return "", &Problem{Kind: ProblemInput, What: "That checkpoint is on GitHub already, so it stays.", Next: "To change something, change the files and save another checkpoint."}
+	}
+	l, err := a.History(ctx, id, 1)
+	if err != nil {
+		return "", err
+	}
+	if len(l.Commits) != 1 || len(l.Commits[0].Parents) != 1 {
+		return "", &Problem{Kind: ProblemInput, What: "Gitbox cannot take this checkpoint back.", Safe: "Nothing was changed."}
+	}
+	c := l.Commits[0]
+	p, err := a.PlanReset(ctx, c.Parents[0], gitop.ResetMixed)
+	if err != nil {
+		return "", err
+	}
+	if p.From != id { // another program was faster
+		return "", gone
+	}
+	if _, err := a.Reset(ctx, p); err != nil {
+		return "", err
+	}
+	return c.Subject, nil
+}
