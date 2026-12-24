@@ -1276,7 +1276,7 @@ func (g *gitRunner) conflict(path string) (*Conflict, *Error) {
 
 // hasMarkers says whether text still holds conflict markers.
 func hasMarkers(text []byte) bool {
-	for _, m := range []string{"<<<<<<< ", "=======\n", ">>>>>>> "} {
+	for _, m := range []string{"<<<<<<< ", "=======\n", "=======\r\n", ">>>>>>> "} {
 		if bytes.HasPrefix(text, []byte(m)) || bytes.Contains(text, []byte("\n"+m)) {
 			return true
 		}

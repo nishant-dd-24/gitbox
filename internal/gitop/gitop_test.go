@@ -674,6 +674,14 @@ func TestSwitchAndDeleteBranch(t *testing.T) {
 	}
 }
 
+func TestHasMarkers(t *testing.T) {
+	for in, want := range map[string]bool{"a\n=======\r\nb": true, "a\n=======\nb": true, "a ======= b\n": false, "========\n": false} {
+		if hasMarkers([]byte(in)) != want {
+			t.Errorf("%q: markers %v", in, !want)
+		}
+	}
+}
+
 func TestMergeAndResolve(t *testing.T) {
 	dir, _ := repo(t)
 	git(t, dir, "checkout", "-q", "-b", "idea")
