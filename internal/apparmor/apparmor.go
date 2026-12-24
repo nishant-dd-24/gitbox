@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package apparmor writes the AppArmor profile that lets one bwrap
 // binary create user namespaces on hosts that restrict them, such as
 // Ubuntu 23.10 and later with kernel.apparmor_restrict_unprivileged_userns

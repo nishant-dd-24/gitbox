@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package pty allocates pseudo-terminals and handles terminal modes, window
 // sizes and descriptor passing for the sandbox terminal (DESIGN §5, D-008).
 // The sandbox's terminal is always a pty created inside the sandbox; the

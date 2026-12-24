@@ -1,3 +1,5 @@
+//go:build !windows
+
 package cli
 
 // hostProxyVars are the proxy variables other programs read. Gitbox's

@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package verify inspects the actual state of a sandbox (SRS §4.2 G, §6.2).
 // Collect runs inside the sandbox before any untrusted code and reports what
 // the kernel says; the Check* functions compare reports with the security

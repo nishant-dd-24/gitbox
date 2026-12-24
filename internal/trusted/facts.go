@@ -1,3 +1,5 @@
+//go:build !windows
+
 package trusted
 
 // Facts are the three things every interface tells the user about a

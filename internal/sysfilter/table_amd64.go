@@ -1,3 +1,5 @@
+//go:build !windows
+
 package sysfilter
 
 // Numbers from arch/x86/entry/syscalls/syscall_64.tbl.

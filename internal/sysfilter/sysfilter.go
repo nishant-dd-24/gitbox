@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package sysfilter installs the seccomp filter every Gitbox session runs
 // under, in both backends (D-035). It stacks on whatever filter bwrap or
 // the container engine installed, so it can only remove abilities.

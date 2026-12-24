@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package sandboxinit is the first Gitbox code that runs inside a sandbox
 // (`gitbox __init`). It lowers its file limit, collects a verification
 // report for the supervisor, waits for the supervisor's go-ahead, and only

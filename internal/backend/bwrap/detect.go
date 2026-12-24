@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package bwrap implements the Bubblewrap backend (SRS §5.2).
 package bwrap
 

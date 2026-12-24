@@ -1,4 +1,4 @@
-//go:build integration
+//go:build !windows && integration
 
 // Integration tests run real sandboxes. They need bubblewrap, a static
 // gitbox binary in $GITBOX_BIN (make integration builds it) and must run

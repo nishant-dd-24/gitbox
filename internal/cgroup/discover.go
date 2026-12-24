@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package cgroup handles cgroup v2 discovery, delegation and limits for
 // Gitbox sessions (SRS §6.7, §8.3; DESIGN §9).
 package cgroup

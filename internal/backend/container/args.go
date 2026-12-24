@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package container implements the rootless Docker and Podman backends
 // (SRS §5.3, §5.4, DECISIONS D-034).
 package container

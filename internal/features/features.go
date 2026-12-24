@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package features reports the isolation capabilities that Gitbox's own
 // supervisor provides on top of a backend (egress proxy, fresh pty, rlimits,
 // cgroup limits). A capability is reported only when the code enforcing it

@@ -1,3 +1,5 @@
+//go:build !windows
+
 package sysfilter
 
 // Numbers from include/uapi/asm-generic/unistd.h. arm64 has no iopl,

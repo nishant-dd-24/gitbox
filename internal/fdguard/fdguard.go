@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package fdguard keeps descriptors that Gitbox inherited from its parent
 // out of the sandbox. Go opens its own files close-on-exec, but anything a
 // shell, terminal emulator or CI runner left open without that flag would

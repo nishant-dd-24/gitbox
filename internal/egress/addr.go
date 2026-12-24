@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package egress is the host side of the sandbox's only network exit
 // (SRS §6.4, DESIGN §8, D-010): an HTTP CONNECT proxy served on a unix
 // socket in the session runtime directory. The sandbox has no network

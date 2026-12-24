@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package fdpass connects a sandbox to a supervisor service without a
 // socket path (D-078 b). The supervisor keeps one end of a socket pair
 // and the sandbox inherits the other; for each connection a program

@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package hostcheck gathers host facts that do not depend on a particular
 // backend: architecture, kernel, namespace sysctls, cgroup v2 delegation and
 // the memory-backed runtime directory (SRS §3.2). Facts are read from the

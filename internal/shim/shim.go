@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package shim forwards loopback TCP ports inside the sandbox to the
 // supervisor's unix sockets (`gitbox __shim`). The sandbox has no network
 // route; programs reach the egress proxy (and, from Phase 5, the Git

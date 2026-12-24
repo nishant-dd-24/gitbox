@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package backend defines the sandbox backend interface, the registry of
 // backends and fail-closed backend selection (SRS §5.1, §5.5).
 package backend
