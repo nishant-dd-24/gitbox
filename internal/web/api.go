@@ -94,8 +94,8 @@ type Options struct {
 	Open *app.OpenLink
 	// Size, when set, is how large a file of the project is, in bytes.
 	Size func(path string) int64
-	// Repair, when set, is asked when the status cannot be read: another
-	// program may have made a history of its own in the folder.
+	// Repair, when set, is asked with each status: another program may have
+	// made a history of its own in the folder, which stops saving.
 	Repair *app.RepairLink
 	// Idle and SinceInput are for the Server that serves the page: how long
 	// it stays open, and for how long nobody has touched this PC (Managed
@@ -957,11 +957,12 @@ func fileCode(f gitop.File) string {
 }
 
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
-	s, err := a.o.App.Status(r.Context())
-	if err != nil {
-		if n := a.paused(); n != nil {
-			s = &gitop.Status{}
-		} else {
+	// Git may well read the state beside another history, and yet save
+	// nothing.
+	s, stopped := &gitop.Status{}, a.paused() != nil
+	if !stopped {
+		var err error
+		if s, err = a.o.App.Status(r.Context()); err != nil {
 			a.fail(w, err)
 			return
 		}
@@ -989,7 +990,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	}
 	combining := a.combining(r.Context(), s)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"next":   a.next(r.Context(), s, combining, err != nil),
+		"next":   a.next(r.Context(), s, combining, stopped),
 		"branch": textsafe.Line(s.Branch, 200), "head": s.Head, "upstream": textsafe.Line(s.Upstream, 200),
 		"ahead": s.Ahead, "behind": s.Behind, "sync": a.words(app.Sync(s)), "fresh": fresh(s),
 		"files": files, "rows": rowsOf(s.Files), "middle": middle, "combining": combining,

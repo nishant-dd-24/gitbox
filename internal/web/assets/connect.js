@@ -2,7 +2,6 @@
 // (DESIGN_SYSTEM.md, section 6.9), and what else belongs to the account.
 
 import { S, el, byId, button, api } from "./core.js";
-import { plural } from "./words.js";
 import { problem, working, setMain, focusHeading, headline } from "./parts.js";
 import { drawAll, drawTask, loadStatus, showChanges } from "./work.js";
 import { drawFacts } from "./facts.js";
@@ -78,13 +77,16 @@ function drawConnect(c) {
   focusHeading(view);
   if (!c) return;
   const tick = () => {
+    if (S.closed) return; // nobody waits for the answer any more
     const s = (new Date(c.expires) - Date.now()) / 1000;
     if (s <= 0) return drawConnect(null);
-    left.textContent = s < 60 ? "Works for less than a minute." : "Works for " + plural(Math.floor(s / 60), "more minute").replace("1 more minute", "one more minute") + ".";
+    left.textContent = worksFor(Math.floor(s / 60));
     S.tick = setTimeout(tick, Math.min(s, s % 60 || 60) * 1000 + 50);
   };
   tick();
 }
+
+export const worksFor = (min) => !min ? "Works for less than a minute." : min === 1 ? "Works for one more minute." : "Works for " + min + " more minutes.";
 
 // ownPC is the way without a phone, for a PC that nobody else uses.
 function ownPC(c) {

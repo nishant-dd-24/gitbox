@@ -167,7 +167,7 @@ func TestManagedHomeDownload(t *testing.T) {
 	}
 	get("octo/Nothing")
 	s := r.is("why it did not come", func(s homeSaid) bool { return s.Home.Problem != nil })
-	if s.Home.Problem.What != "GitHub did not allow that for octo/Nothing." || s.Home.Doing != nil {
+	if s.Home.Problem.What != "GitHub does not show octo/Nothing to Gitbox." || s.Home.Doing != nil {
 		t.Errorf("the problem: %+v", s.Home.Problem)
 	}
 	folder := filepath.Join(p.home, "ada", "source")
@@ -223,7 +223,8 @@ func TestManagedOpenAgain(t *testing.T) {
 	var mu sync.Mutex
 	var opened []string
 	broken := false
-	was, wasPage := openBrowser, hasPage
+	was, wasPage, wasWindow := openBrowser, hasPage, openWindow
+	openWindow = nil
 	openBrowser = func(_ context.Context, path string) error {
 		mu.Lock()
 		defer mu.Unlock()
@@ -234,7 +235,7 @@ func TestManagedOpenAgain(t *testing.T) {
 		return nil
 	}
 	hasPage = func() bool { return true }
-	defer func() { openBrowser, hasPage = was, wasPage }()
+	defer func() { openBrowser, hasPage, openWindow = was, wasPage, wasWindow }()
 	count := func() int { mu.Lock(); defer mu.Unlock(); return len(opened) }
 	page := func(i int) *browser { // the i-th page that opened, signed in to
 		t.Helper()
@@ -255,6 +256,9 @@ func TestManagedOpenAgain(t *testing.T) {
 	two := p.startHome() // Home is there already
 	two.end(true)
 	p.has("the second start", two.out.String(), "Gitbox is open already; its page is shown again.")
+	if !two.told.Load() {
+		t.Error("the second start keeps its window, although the page is there")
+	}
 	one.b = page(1)
 	time.Sleep(3 * time.Second) // so soon it opens no other window
 	one.b.send("/api/home/open", fmt.Sprintf(`{"id":%q}`, shop.ID), &struct{}{})

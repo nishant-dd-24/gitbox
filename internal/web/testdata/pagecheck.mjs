@@ -1249,6 +1249,7 @@ const scenarios = {
     for (let i = 0; i < 40 && !buttonNamed("Keep working"); i++) await sleep(50);
     expect(has("Your work is only on this PC") && has("NOT on GitHub: 3 files.") && has("dir/new.txt"), "what would stay: " + shown().slice(0, 600));
     expect(main() === "Sign in to GitHub and back up|End anyway|Keep working", "the order of the buttons: " + main());
+    expect(doc.title.startsWith("Your work is only on this PC, "), "the window's title: " + doc.title);
     expect(buttonNamed("Sign in to GitHub and back up").className === "primary" && buttonNamed("End anyway").className !== "primary", "the safe way is not the main one");
     audit("leaving, only on this PC");
     await press("Keep working");
@@ -1446,6 +1447,7 @@ const scenarios = {
 
   async signin() {
     expect(has("Sign in to GitHub with your phone") && has("ABCD-1234") && has("Works for 14 more minutes.") && has("What you started needs GitHub, and goes on after this.") && !buttonNamed("Not now") && !buttonNamed("Get a new code"), "the device sign-in: " + shown().slice(0, 500));
+    expect(doc.title.startsWith("Sign in to GitHub with your phone"), "the window's title: " + doc.title);
     await press("Copy the code");
     expect(clip.includes("ABCD-1234"), "the code was not copied");
     audit("signin");
@@ -1480,6 +1482,8 @@ async function load(entry) {
   }
   for (const f of fs.readdirSync(assets)) if (f.endsWith(".js") && !src.has(f)) failures.push(f + " is loaded by nothing");
   await m.evaluate();
+  const { worksFor } = get("connect.js").namespace;
+  for (const [min, said] of [[0, "Works for less than a minute."], [1, "Works for one more minute."], [2, "Works for 2 more minutes."], [11, "Works for 11 more minutes."]]) expect(worksFor(min) === said, min + " minutes: " + worksFor(min));
 }
 
 process.on("unhandledRejection", (e) => failures.push(scenario + ": unhandled: " + (e && e.stack ? e.stack : JSON.stringify(e))));

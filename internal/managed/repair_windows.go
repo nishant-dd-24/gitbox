@@ -47,6 +47,27 @@ func (p *Project) Seconds() ([]Second, error) {
 	return out, nil
 }
 
+// SecondNear is where another repository is at the top of the project or in a
+// folder there, "" for none. It is quick, for a look every few seconds;
+// Visual Studio makes one beside the solution.
+func (p *Project) SecondNear() string {
+	ents, err := os.ReadDir(p.Folder)
+	if err != nil {
+		return ""
+	}
+	for _, e := range ents {
+		if strings.EqualFold(e.Name(), ".git") {
+			return e.Name()
+		}
+		if e.IsDir() && !machineFolders[strings.ToUpper(e.Name())] {
+			if _, err := os.Lstat(filepath.Join(p.Folder, e.Name(), ".git")); err == nil {
+				return filepath.Join(e.Name(), ".git")
+			}
+		}
+	}
+	return ""
+}
+
 const maxLog = 4 << 20
 
 // steps reads Git's own log of what happened in a repository, a text file.

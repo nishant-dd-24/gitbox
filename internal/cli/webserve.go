@@ -125,12 +125,16 @@ type webPage struct {
 	rt             *runtimedir.Dir
 	srv            *web.Server
 	opened, served chan error
+	gone           chan struct{} // closed with the page's end
 	mu             sync.Mutex
 	code           string // the first code, printed with the address
 }
 
 // remove takes the private directory away, after the page's end.
-func (p *webPage) remove() { p.rt.Remove() }
+func (p *webPage) remove() {
+	close(p.gone)
+	p.rt.Remove()
+}
 
 // openPage serves api at an address of its own and opens a browser there, if
 // it may. On failure it has said why, and returns the exit status.
@@ -143,7 +147,7 @@ func openPage(ctx context.Context, opts *Options, env Env, name, base string, o 
 	if err != nil {
 		return fail("gitbox: %v\n", err)
 	}
-	p := &webPage{env: env, managed: o.managed, browser: !opts.NoOpen && hasPage(), opened: make(chan error, 1), served: make(chan error, 1)}
+	p := &webPage{env: env, managed: o.managed, browser: !opts.NoOpen && hasPage(), opened: make(chan error, 2), gone: make(chan struct{}), served: make(chan error, 1)}
 	if p.rt, err = runtimedir.Create(base, id); err != nil {
 		return fail("gitbox: the web interface's private directory: %v\n", err)
 	}
@@ -175,7 +179,7 @@ func openPage(ctx context.Context, opts *Options, env Env, name, base string, o 
 			if !p.browser {
 				return errors.New("no browser")
 			}
-			return openBrowser(ctx, launch)
+			return p.show(ctx, launch)
 		}
 	}
 	if p.srv, err = web.Listen(conf); err != nil {
@@ -194,9 +198,43 @@ func openPage(ctx context.Context, opts *Options, env Env, name, base string, o 
 	// The browser opens beside wait's loop, so a slow one never keeps
 	// Ctrl-C or the end of the session waiting.
 	if p.browser {
-		go func(open func(context.Context, string) error, path string) { p.opened <- open(ctx, path) }(openBrowser, p.srv.LaunchPath())
+		go func(path string) { p.opened <- p.show(ctx, path) }(p.srv.LaunchPath())
 	}
 	return p, ExitOK
+}
+
+// windowAnswers is how long a window of its own may take to show the page. A
+// rule of the PC's owner may keep Edge from it, which nobody is told.
+var windowAnswers = 20 * time.Second
+
+// show opens the page for the user: a student's in a window of its own, if
+// that works, and otherwise in the browser that they use.
+func (p *webPage) show(ctx context.Context, launch string) error {
+	browser := openBrowser
+	if !p.managed || openWindow == nil || openWindow(ctx, launch) != nil {
+		return browser(ctx, launch)
+	}
+	go func() {
+		for end := time.Now().Add(windowAnswers); time.Now().Before(end); {
+			if p.srv.Entered() {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-p.gone:
+				return
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+		if err := browser(ctx, launch); err != nil {
+			select {
+			case p.opened <- err:
+			default: // it is being said already
+			}
+		}
+	}()
+	return nil
 }
 
 func (p *webPage) newCode(launch, c string) {

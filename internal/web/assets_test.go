@@ -90,7 +90,7 @@ var (
 // reaches another origin (spec §6.3, D-067).
 func TestNoRawStyleOutsideTokens(t *testing.T) {
 	err := fs.WalkDir(Assets(), ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasPrefix(p, "fonts/") {
+		if err != nil || d.IsDir() || strings.HasPrefix(p, "fonts/") || p == "icon.svg" { // which scripts/icon draws and tests
 			return err
 		}
 		b, err := fs.ReadFile(Assets(), p)

@@ -332,6 +332,13 @@ func (s *Server) spend() {
 	os.Remove(s.LaunchPath())
 }
 
+// Entered is whether somebody came in with the way in that was made last.
+func (s *Server) Entered() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.token == ""
+}
+
 func eq(a, b string) bool {
 	return a != "" && len(a) == len(b) && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
@@ -373,8 +380,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.reopen(w, r)
 			return
 		}
-	case "/fonts.css", "/tokens.css", "/login.css":
-		// Styles the sign-in page needs; they say nothing about the work.
+	case "/fonts.css", "/tokens.css", "/login.css", "/icon.svg":
+		// What the sign-in page needs; it says nothing about the work.
 		s.asset(w, r)
 		return
 	}
@@ -561,7 +568,7 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) {
 	// and a SameSite=Strict cookie is not sent on that; this page moves
 	// to / from Gitbox's own origin instead (D-068).
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	io.WriteString(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><title>Gitbox</title></head><body><p><a href="/">Open Gitbox</a></p></body></html>`)
+	io.WriteString(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><link rel="icon" type="image/svg+xml" href="/icon.svg"><title>Gitbox</title></head><body><p><a href="/">Open Gitbox</a></p></body></html>`)
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {

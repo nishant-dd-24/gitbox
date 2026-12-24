@@ -11,24 +11,46 @@ guide is [USER-GUIDE.md](USER-GUIDE.md).
 
 ## Start working
 
-1. Open **Gitbox** from the Start menu. It lists the projects on this PC.
-   Type the number of yours. If it is not in the list, type its name on
-   GitHub (`OWNER/REPO`) or paste its address, and Gitbox downloads it into
-   `source\repos` in your user folder.
+1. Open **Gitbox** from the Start menu. It opens a window with the projects
+   on this PC, and says for each one whether all of its work is on GitHub.
+   Choose **Open** beside yours. If it is not there, paste its address from
+   GitHub, and Gitbox downloads it into `source\repos` in your user folder.
 2. When GitHub is needed, choose **Sign in to GitHub**. Scan the picture with
    your **phone**, or open github.com/login/device there, sign in and type the
    code that Gitbox shows. Do not sign in to GitHub in the PC's browser: that
    sign-in would stay there after you leave.
-3. Your project opens as a page in the browser. Leave the black window open;
-   closing it ends the session. If no page opens, the black window says where
-   it is and shows a **page code** of nine letters and numbers to type there.
-   That is not the code for GitHub.
-4. In Visual Studio, open the solution from the folder that Gitbox names,
-   and work as you always do.
+3. Choose **Open in Visual Studio**, and work as you always do. **Show the
+   folder** opens it in the Explorer.
+
+You can close the Gitbox window and go on working; open Gitbox again to have it
+back, with what you had typed. A second, black window waits in the taskbar.
+Leave it there: closing it ends the session. If no Gitbox window opens, the
+black one says where the page is and shows a **page code** of nine letters and
+numbers to type there. That is not the code for GitHub.
 
 If Visual Studio offers to create a Git repository, say no. Gitbox keeps
 the project's history in a place of its own, and stops saving when a second
-one appears in the folder.
+one appears in the folder. The page then says so, and **Repair the folder** moves
+the second one out of the way without deleting it.
+
+### Your project is not on GitHub yet
+
+1. Create an empty project on github.com with the button **New**, on your phone
+   or your own computer. Leave everything there as it is: no README, no
+   licence.
+2. Get it with Gitbox, by its address. It arrives as an empty folder.
+3. Close Visual Studio, and copy everything from your old folder into the new
+   one. Leave out folders called `.git` and `.vs`, if you see them.
+4. Open the project in Gitbox, choose **Save checkpoint**, then **Upload**.
+
+From then on, work in the new folder. Keep the old one until you have seen your
+files on GitHub.
+
+### On your own PC
+
+On the sign-in page, **This is my own PC** copies the code and opens GitHub in
+your browser, so that you need no phone. Use it only where nobody else uses the
+PC: the browser stays signed in to GitHub.
 
 ## While you work
 
@@ -151,6 +173,11 @@ project alone. They stay for 30 days.
 - **The backup did not work.** The page says why, usually the network.
   Gitbox tries again after the next copy. Until then your work is only on
   this PC.
+- **"GitHub does not show … to Gitbox."** Check the name first. If it is right,
+  the project's owner has to let you or Gitbox in. The page has a message for
+  them that you can copy.
+- **"Saving is paused."** Another program made a history of its own in the
+  folder. Choose **Repair the folder**.
 - **"Newer work on GitHub."** Someone uploaded before you. Choose **Get
   latest**, then **Upload** again.
 - **The same lines were changed twice.** Gitbox shows both versions. See
@@ -190,4 +217,5 @@ opens in the terminal instead of the browser.
 - **It does not run Git hooks**, and refuses projects that need
   submodules or Git LFS.
 - **It does not take over a project you already have** in a folder with its
-  own `.git`. Download it afresh through Gitbox.
+  own `.git`. Download it afresh through Gitbox, or follow
+  [these steps](#your-project-is-not-on-github-yet) if GitHub does not have it.

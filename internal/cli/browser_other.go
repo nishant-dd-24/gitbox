@@ -18,6 +18,9 @@ const browserNote = "A browser installed as a snap or Flatpak (Ubuntu's Firefox 
 // browser. One still running after it is running the browser itself.
 const browserLimit = 15 * time.Second
 
+// openWindow would open a window of its own; here nothing does.
+var openWindow func(ctx context.Context, path string) error
+
 // openBrowser opens path in the desktop's browser, and returns when
 // xdg-open has ended, at browserLimit, or when ctx ends. The browser is
 // the user's: it gets a session of its own, so Ctrl-C here does not

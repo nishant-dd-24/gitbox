@@ -270,7 +270,12 @@ func TestPageDrawsEveryView(t *testing.T) {
 			managedPage(o)
 			ws, tries := o.App.(*fakeWS), 0
 			ws.stErr = errors.New("a second repository")
-			o.Repair = &app.RepairLink{Look: func() *app.SecondHistory { return &app.SecondHistory{Folder: `C:\x`, Steps: 2, Newest: time.Now()} },
+			o.Repair = &app.RepairLink{Look: func() *app.SecondHistory {
+				if tries > 1 {
+					return nil
+				}
+				return &app.SecondHistory{Folder: `C:\x`, Steps: 2, Newest: time.Now()}
+			},
 				Aside: func() []string {
 					if tries < 2 {
 						return nil

@@ -77,10 +77,12 @@ export function setMain(...kids) {
   return m;
 }
 
-// Focus moves to a new heading so a screen reader hears where it is.
+// Focus moves to a new heading so a screen reader hears where it is. The
+// end and the sign-in have no other name for the window.
 export function focusHeading(node) {
   const h = node && node.querySelector("h1, h2");
   if (h) {
+    if (S.view === "end" || S.view === "connect") document.title = [h.textContent, (S.state.repo || "").split("/").pop()].filter(Boolean).join(", ");
     h.setAttribute("tabindex", "-1");
     h.focus({ preventScroll: false });
   }

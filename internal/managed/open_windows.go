@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 	"github.com/nishant-dd-24/gitbox/internal/vstudio"
@@ -48,8 +49,13 @@ func (p *Project) ShowEditor(self, solution string) bool {
 	return slices.ContainsFunc(vstudio.Parse(&out.Buffer), func(w vstudio.Window) bool { return w.Shown })
 }
 
-// OpenInEditor starts Visual Studio with solution, one of Solutions.
-func (p *Project) OpenInEditor(solution string) error {
+// startsWithin is how long Visual Studio may take to show the solution.
+const startsWithin = 90 * time.Second
+
+// OpenInEditor starts Visual Studio with solution, one of Solutions. Windows
+// leaves the window of a program that a page asked for behind that page, so
+// it is brought to the front once it has the solution open.
+func (p *Project) OpenInEditor(self, solution string) error {
 	if !slices.Contains(p.Solutions(), solution) {
 		return errors.New(solution + " is not there any more")
 	}
@@ -64,5 +70,16 @@ func (p *Project) OpenInEditor(solution string) error {
 	if !ok {
 		return ErrNoEditor
 	}
-	return winsys.OpenWith(vs.Program, file)
+	if err := winsys.OpenWith(vs.Program, file); err != nil {
+		return err
+	}
+	go func() {
+		for end := time.Now().Add(startsWithin); time.Now().Before(end); {
+			time.Sleep(1500 * time.Millisecond)
+			if p.ShowEditor(self, solution) {
+				return
+			}
+		}
+	}()
+	return nil
 }

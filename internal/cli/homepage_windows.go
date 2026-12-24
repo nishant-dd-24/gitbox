@@ -31,6 +31,7 @@ func runHomePage(ctx context.Context, opts *Options, cfg *config.Config, path st
 	}
 	if !opts.NoOpen && hasPage() && showPage(ctx, base, "") == nil {
 		sayln(env.Stdout, "Gitbox is open already; its page is shown again.")
+		env.seen()
 		return ExitOK
 	}
 	root, err := managed.Root()

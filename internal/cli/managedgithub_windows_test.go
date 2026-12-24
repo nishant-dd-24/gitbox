@@ -201,7 +201,7 @@ func TestManagedDownloadFails(t *testing.T) {
 	p.has("refused", e, "The sign-in was refused on GitHub.", "choose Authorize")
 	hub.Answer("")
 	_, e = p.run(false, "", "octo/StudentWeb")
-	p.has("no such repository", e, "GitHub did not allow that for octo/StudentWeb", "signed out on this PC")
+	p.has("no such repository", e, "GitHub does not show octo/StudentWeb to Gitbox.", "signed out on this PC")
 	hub.Close()
 	_, e = p.run(false, "", "octo/StudentWeb")
 	p.has("no network", e, "Gitbox cannot reach GitHub.", "Check the internet connection")

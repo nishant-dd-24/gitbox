@@ -47,6 +47,13 @@ func (e Env) byPage(stop func()) func() {
 	}
 }
 
+// seen is that the user looks at a page now, and not at this window.
+func (e Env) seen() {
+	if e.told != nil {
+		e.told.Store(true)
+	}
+}
+
 // notSaid takes back what byPage said.
 func (e Env) notSaid() {
 	if e.told != nil {

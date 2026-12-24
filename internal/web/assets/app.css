@@ -167,7 +167,7 @@ legend { font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 /* Dark on light in every theme, or a phone cannot read it. */
 .qr { color-scheme: light; forced-color-adjust: none; background: var(--bg-elevated); color: var(--ink-primary); border: var(--border-width) solid var(--border-hairline); border-radius: var(--radius-container); }
 .qr svg { display: block; width: 100%; }
-.own { margin-top: var(--space-6); max-width: var(--measure-prose); }
+.own { max-width: var(--measure-prose); }
 .own .second { margin: 0; }
 .fine { font-size: var(--text-ui); overflow-wrap: anywhere; }
 

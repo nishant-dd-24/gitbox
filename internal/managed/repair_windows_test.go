@@ -56,6 +56,9 @@ func TestRepair(t *testing.T) {
 			if err := save(r); err == nil {
 				t.Fatal("saved beside a second repository")
 			}
+			if near := r.p.SecondNear(); near != filepath.FromSlash(c.at) {
+				t.Errorf("seen at a glance: %q", near)
+			}
 			all, err := r.p.Seconds()
 			if err != nil || len(all) != 1 || all[0].Path != filepath.FromSlash(c.at) || all[0].Steps != c.steps || c.steps > 0 && time.Since(all[0].Newest) > time.Minute {
 				t.Fatalf("what is there: %+v %v", all, err)
@@ -64,8 +67,8 @@ func TestRepair(t *testing.T) {
 			if err != nil || !strings.HasPrefix(to, r.p.dir) {
 				t.Fatalf("moved to %q: %v", to, err)
 			}
-			if err := save(r); err != nil {
-				t.Errorf("saving after it: %v", err)
+			if err := save(r); err != nil || r.p.SecondNear() != "" {
+				t.Errorf("saving after it: %v, %q", err, r.p.SecondNear())
 			}
 			if b, err := os.ReadFile(filepath.Join(r.p.Folder, "WebShop", "Default.aspx")); err != nil || string(b) != "page 2" {
 				t.Errorf("the project's file: %q %v", b, err)

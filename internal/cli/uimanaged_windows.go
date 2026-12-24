@@ -129,7 +129,10 @@ func (s *managedSession) page(ctx context.Context, stop func(), set webSettings,
 			Repo: s.Project.Repo, Version: version.String(), App: a,
 			// The level is each student's own, not the Windows account's (D-087).
 			Level: set.level, LevelChosen: set.chosen, Prefs: prefs, SavePrefs: savePrefs, Explain: set.explain,
-			Trusted: s.view(), Watch: func() (string, error) { return a.Seen(ctx) }, Editor: editorOf(a), Open: s.opens(),
+			Trusted: s.view(), Watch: func() (string, error) {
+				seen, err := a.Seen(ctx)
+				return s.Project.SecondNear() + "\x00" + seen, err
+			}, Editor: editorOf(a), Open: s.opens(),
 			Activity: s.readHistory, Recovery: s.recovery(s.env),
 			Sandbox: noSandbox, End: s.env.byPage(stop), Browse: openGitHub, Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
 			Before: s.before, Repair: s.repairs(), Size: s.sizeOf,
@@ -211,7 +214,8 @@ func editorOf(a *app.App) *app.EditorLink {
 // opens is how the page opens the project.
 func (s *managedSession) opens() *app.OpenLink {
 	p := s.Project
-	l := &app.OpenLink{Solutions: p.Solutions, Open: p.OpenInEditor, Folder: p.OpenFolder,
+	l := &app.OpenLink{Solutions: p.Solutions, Folder: p.OpenFolder,
+		Open: func(solution string) error { return p.OpenInEditor(s.Copies.Self, solution) },
 		Show: func(solution string) bool { return p.ShowEditor(s.Copies.Self, solution) }}
 	if managed.HasEditor() {
 		l.Name = visualStudioName

@@ -397,6 +397,7 @@ func openManaged(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		if p, e := findManaged(opts, opts.Repo, env); e == nil {
 			if base, _, e := runtimedir.Base(); e == nil && showPage(ctx, base, p.ID) == nil {
 				sayf(env.Stdout, "%s is open already; its page is shown again.\n", p.Repo)
+				env.seen()
 				return nil, ExitOK
 			}
 		}

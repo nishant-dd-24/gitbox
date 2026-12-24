@@ -2,6 +2,8 @@ package winsys
 
 import (
 	"errors"
+	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,11 +19,9 @@ import (
 var (
 	procForeground      = user32.NewProc("GetForegroundWindow")
 	procSetForeground   = user32.NewProc("SetForegroundWindow")
-	procThreadOfWindow  = user32.NewProc("GetWindowThreadProcessId")
-	procAttachInput     = user32.NewProc("AttachThreadInput")
+	procSendInput       = user32.NewProc("SendInput")
 	procShowWindowAsync = user32.NewProc("ShowWindowAsync")
 	procIsIconic        = user32.NewProc("IsIconic")
-	procCurrentThread   = kernel32.NewProc("GetCurrentThreadId")
 )
 
 // OpenFolder shows a folder in the user's file manager. A path that is not a
@@ -46,6 +46,33 @@ func OpenWith(program, file string) error {
 		return err
 	}
 	return shellOpen(program, arg, filepath.Dir(program))
+}
+
+// Edge is the browser that comes with Windows 11, where its installer puts
+// it. The user's own settings are not asked, so that nothing else is taken
+// for it.
+func Edge() (string, error) {
+	for _, base := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles")} {
+		exe := filepath.Join(base, `Microsoft\Edge\Application\msedge.exe`)
+		if fi, err := os.Stat(exe); filepath.IsAbs(exe) && err == nil && fi.Mode().IsRegular() {
+			return exe, nil
+		}
+	}
+	return "", errors.New("Edge is not on this PC")
+}
+
+// OpenWindow shows the page at path in a window of its own, without tabs and
+// address, of width by height at first. The user's own Edge shows it.
+func OpenWindow(path string, width, height int) error {
+	exe, err := Edge()
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(path) || strings.HasPrefix(path, `\\`) {
+		return errors.New("not a file on this PC")
+	}
+	page := url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(path)}
+	return shellOpen(exe, fmt.Sprintf(`"--app=%s" --window-size=%d,%d --no-first-run`, page.String(), width, height), filepath.Dir(exe))
 }
 
 // OpenAddress opens a web address in the user's browser. It takes only one
@@ -96,28 +123,26 @@ func shellOpen(what, args, dir string) error {
 }
 
 // ToFront puts a window before the others, and says whether it is there.
-// Windows lets only the program in front do that, so this one shares the
-// input of that program for a moment.
+// Windows lets a program do that which had the latest input. So this one gives
+// itself some: an event of the mouse in which nothing moves or is pressed.
 func ToFront(window uintptr) bool {
 	if iconic, _, _ := procIsIconic.Call(window); iconic != 0 {
 		const restore = 9
 		procShowWindowAsync.Call(window, restore)
 	}
-	me, _, _ := procCurrentThread.Call()
 	for range 10 {
-		front, _, _ := procForeground.Call()
-		if front == window {
+		if front, _, _ := procForeground.Call(); front == window {
 			return true
 		}
-		other, _, _ := procThreadOfWindow.Call(front, 0)
-		joined := uintptr(0)
-		if front != 0 && other != 0 && other != me {
-			joined, _, _ = procAttachInput.Call(me, other, 1)
+		var nothing struct { // INPUT, with a MOUSEINPUT
+			kind          uint32
+			dx, dy        int32
+			data, flags   uint32
+			time          uint32
+			extra, beyond uintptr
 		}
+		procSendInput.Call(1, uintptr(unsafe.Pointer(&nothing)), unsafe.Sizeof(nothing))
 		procSetForeground.Call(window)
-		if joined != 0 {
-			procAttachInput.Call(me, other, 0)
-		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	front, _, _ := procForeground.Call()
