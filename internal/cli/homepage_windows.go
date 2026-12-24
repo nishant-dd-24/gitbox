@@ -40,7 +40,8 @@ func runHomePage(ctx context.Context, opts *Options, cfg *config.Config, path st
 		return ExitFailure
 	}
 	set := webSettingsOf(cfg, path)
-	home := web.NewHome(ctx, web.HomeOptions{
+	in := newHomeSignIn(cfg, env, stop)
+	ho := web.HomeOptions{
 		Version: version.String(),
 		Rows:    func() ([]web.HomeRow, error) { return homeRows(root) },
 		Look: func(ctx context.Context, r web.HomeRow, account string) web.HomeRow {
@@ -50,8 +51,14 @@ func runHomePage(ctx context.Context, opts *Options, cfg *config.Config, path st
 		Show:   func(ctx context.Context, id string) error { return showPage(ctx, base, id) },
 		Browse: openGitHub,
 		End:    env.byPage(stop),
-	})
+	}
+	if cfg.Auth.ClientID != "" {
+		ho.SignIn, ho.Later, ho.SignOut, ho.Repos = in.signIn, in.later, in.signOut, in.list
+	}
+	home := web.NewHome(ctx, ho)
 	defer home.Wait()
+	in.begin(home)
+	defer in.end()
 	idle, since := pageIdle(set)
 	p, code := openPage(ctx, opts, env, "Gitbox", base, pageOptions{managed: true, idle: idle, since: since}, home)
 	if p == nil {
@@ -82,7 +89,7 @@ func runHomePage(ctx context.Context, opts *Options, cfg *config.Config, path st
 				}
 				o.TrustedPath = chosen.Folder
 			}
-			s, err := openProject(c.Ctx, &o, cfg, quiet, stop, home)
+			s, err := openProject(c.Ctx, &o, cfg, quiet, stop, in)
 			if s == nil {
 				var some *partly
 				if c.Ctx.Err() != nil && !errors.As(err, &some) {

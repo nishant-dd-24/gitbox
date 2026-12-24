@@ -21,7 +21,8 @@ import (
 type GitHub struct {
 	// Start starts a courier.
 	Start func() (*courier.Client, error)
-	// Settings are for the courier; the repository is filled in.
+	// Settings are for the courier. Without a repository somebody can sign
+	// in and see the names of theirs, and Bind chooses one.
 	Settings courier.Settings
 	// App is the GitHub App's short name, "" when it is not known.
 	App string
@@ -219,6 +220,81 @@ func (g *GitHub) SignIn(ctx context.Context) (*auth.Grant, error) {
 		return nil, err
 	}
 	return g.Grant(), nil
+}
+
+// Repo is the project that this is for, OWNER/REPO, or "" before one is
+// chosen.
+func (g *GitHub) Repo() string {
+	g.state.Lock()
+	defer g.state.Unlock()
+	if g.Settings.Repo == "" {
+		return ""
+	}
+	return g.Settings.Owner + "/" + g.Settings.Repo
+}
+
+// Repos are the projects that the account can open with Gitbox, asked for
+// before one is chosen. It makes way for whatever the user wants of GitHub.
+func (g *GitHub) Repos(ctx context.Context) (repos []string, err error) {
+	err = g.quietly(ctx, true, func(ctx context.Context, c *courier.Client, _ auth.Account) error {
+		repos, err = c.List(ctx)
+		return err
+	})
+	if errors.Is(err, errYield) || errors.Is(err, ErrLater) {
+		return nil, nil // the page has something else to show
+	}
+	return repos, err
+}
+
+// Bind chooses the project, once and for good: the sign-in, if there is one,
+// is good for no other from now on. With look GitHub is asked first whether
+// it shows that project to the account; if not, nothing is chosen. taken runs
+// once it is, before anything else is asked of GitHub.
+func (g *GitHub) Bind(ctx context.Context, repo string, look bool, taken func()) error {
+	owner, name, _ := strings.Cut(repo, "/")
+	ctx, done, err := g.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if g.Repo() != "" {
+		return errors.New("this sign-in is for " + g.Repo() + " only")
+	}
+	grant := g.Grant()
+	if grant != nil {
+		c, err := g.client(ctx)
+		if err != nil {
+			return err
+		}
+		if g.Grant() != nil { // it has not run out just now
+			if grant, err = c.Bind(ctx, courier.Binding{Owner: owner, Repo: name, Look: look}); err != nil {
+				g.ended(err)
+				return err
+			}
+		} else {
+			grant = nil
+		}
+	}
+	if grant == nil {
+		g.drop() // a courier without a project
+	}
+	g.state.Lock()
+	g.Settings.Owner, g.Settings.Repo = owner, name
+	if grant != nil {
+		g.grant = grant
+	}
+	g.state.Unlock()
+	taken()
+	return nil
+}
+
+// Hand has f run while nothing is under way with GitHub, so that Show, Signed
+// and the others can change hands.
+func (g *GitHub) Hand(f func()) {
+	g.call(&g.yield, errYield)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	f()
 }
 
 // begin waits for the turn of something that the user wants of GitHub.
@@ -769,5 +845,13 @@ func (g *GitHub) Explain(err error) error {
 	if err == nil || errors.As(err, &said) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrEnded) {
 		return err
 	}
-	return &NetworkError{Repo: g.Settings.Owner + "/" + g.Settings.Repo, Err: err, App: g.App, Grant: g.Grant()}
+	return g.ExplainFor(g.Repo(), err)
+}
+
+// ExplainFor is Explain for a project that is not chosen yet.
+func (g *GitHub) ExplainFor(repo string, err error) error {
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	return &NetworkError{Repo: repo, Err: err, App: g.App, Grant: g.Grant()}
 }

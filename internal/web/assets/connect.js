@@ -63,7 +63,7 @@ function drawConnect(c) {
   const body = c ? [el("p", { class: "code", text: c.code }), el("p", { class: "second" }, left), el("div", { class: "actions" }, copy, fresh)]
     : [S.signInProblem ? problem(S.signInProblem) : el("p", { class: "second", text: "This code no longer works." }), el("div", { class: "actions" }, fresh)];
   const known = address === "github.com/login/device";
-  const view = el("div", { class: "page" }, el("h1", { text: "Sign in to GitHub with your phone" }),
+  const view = el("div", { class: "page" }, el("h1", { text: "Sign in to GitHub with your phone" }), c && c.why ? el("p", { text: c.why }) : null,
     el("div", { class: "connect" },
       el("ol", { class: "steps" },
         step("1", known ? "Scan the picture with your phone\u2019s camera" : "Open this address on your phone", el("p", { class: "second" }, known ? "Or open " : "", el("span", { class: "uri", text: address }), known ? " on the phone." : "")),

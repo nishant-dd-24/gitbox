@@ -38,8 +38,14 @@ type server struct {
 	place Place
 	out   *frames
 	flow  *auth.Flow // nil before opOpen
+	tr    http.RoundTripper
 	set   Settings
-	git   *broker.Broker
+	git   *broker.Broker // nil before there is a repository
+	grant *auth.Grant    // of tok
+	// names are the repositories that GitHub listed, in lower case; nil
+	// before it was asked.
+	names map[string]bool
+	reach int         // how many they are
 	tok   *auth.Token // nil without a sign-in
 	who   auth.Account
 	// refused is why the last push was not passed on, lost why GitHub's
@@ -182,6 +188,8 @@ func problem(ctx context.Context, err error) *Problem {
 		return &Problem{Expired, err.Error()}
 	case errors.Is(err, auth.ErrNoClient):
 		return &Problem{NoClient, "auth.client_id is not set in config.json"}
+	case errors.Is(err, auth.ErrNotAccepted):
+		return &Problem{SignedOut, "GitHub no longer accepts the sign-in"}
 	case errors.Is(err, auth.ErrUnreachable):
 		return &Problem{Offline, logx.Redact(err.Error())}
 	}
@@ -197,7 +205,14 @@ func (s *server) do(q *question) (*answer, error) {
 		return nil, s.open(q.Open)
 	case opSignIn:
 		return s.signIn(q)
+	case opList:
+		return s.list(q)
+	case opBind:
+		return s.bind(q)
 	case opGit:
+		if s.git == nil {
+			return nil, &Problem{OutOfOrder, "no repository is chosen"}
+		}
 		return nil, s.gitRequest(q)
 	case opRevoke:
 		return s.revoke(q)
@@ -214,25 +229,119 @@ func (s *server) open(set *Settings) error {
 	if set == nil || set.Version != Version {
 		return &Problem{OutOfOrder, "the courier is of another version of Gitbox"}
 	}
-	for _, n := range []string{set.Owner, set.Repo} {
-		if !nameRE.MatchString(n) || strings.Trim(n, ".") == "" {
-			return fmt.Errorf("%q is no name on GitHub", n)
-		}
-	}
 	tr, err := s.place.Transport(set.Proxy)
 	if err != nil {
 		return err
 	}
 	log := logx.New(noteLog{s.out}, logx.LevelInfo)
-	b := &broker.Broker{Owner: set.Owner, Repo: set.Repo, Upstream: s.place.Git, Transport: tr, Log: log,
+	s.tr = tr
+	if set.Owner != "" || set.Repo != "" {
+		if err := s.goesTo(set.Owner, set.Repo, log); err != nil {
+			return err
+		}
+	}
+	s.set.ClientID, s.set.Scopes = set.ClientID, set.Scopes
+	s.flow = &auth.Flow{Log: log, Sleep: s.place.Sleep, ClientID: set.ClientID, Scopes: set.Scopes, Endpoints: s.place.Endpoints,
+		HTTP: &http.Client{Transport: tr, CheckRedirect: auth.NoRedirect, Timeout: auth.RequestTimeout}}
+	return nil
+}
+
+func validName(owner, repo string) error {
+	for _, n := range []string{owner, repo} {
+		if !nameRE.MatchString(n) || strings.Trim(n, ".") == "" {
+			return fmt.Errorf("%q is no name on GitHub", n)
+		}
+	}
+	return nil
+}
+
+// goesTo sets the one repository that Git's requests go to.
+func (s *server) goesTo(owner, repo string, log *logx.Logger) error {
+	if err := validName(owner, repo); err != nil {
+		return err
+	}
+	b := &broker.Broker{Owner: owner, Repo: repo, Upstream: s.place.Git, Transport: s.tr, Log: log,
 		Refused: func(p *broker.PushRefused) { s.refused = p }, Lost: func(err error) { s.lost = err }, Ended: func() { s.ended = true }, Shut: func(status int) { s.shut = status }}
 	if err := b.Prepare(); err != nil {
 		return err
 	}
-	s.set, s.git = *set, b
-	s.flow = &auth.Flow{Log: log, Sleep: s.place.Sleep, ClientID: set.ClientID, Scopes: set.Scopes, Endpoints: s.place.Endpoints,
-		HTTP: &http.Client{Transport: tr, CheckRedirect: auth.NoRedirect, Timeout: auth.RequestTimeout}}
+	if s.tok != nil {
+		b.Token = s.tok.Secret
+	}
+	s.set.Owner, s.set.Repo, s.git = owner, repo, b
 	return nil
+}
+
+// list asks GitHub which repositories the account can open with this app.
+// Names that could not be one are left out.
+func (s *server) list(q *question) (*answer, error) {
+	switch {
+	case s.git != nil:
+		return nil, &Problem{OutOfOrder, "the repository is chosen already"}
+	case s.tok == nil:
+		return nil, &Problem{NoSignIn, "there is no sign-in"}
+	}
+	r, err := s.flow.Reach(q.ctx, s.tok, "", 0)
+	if err != nil {
+		return nil, s.lostSignIn(err)
+	}
+	s.names = map[string]bool{}
+	a := &answer{Repos: []string{}}
+	for _, n := range r.Names {
+		owner, repo, _ := strings.Cut(n, "/")
+		if low := strings.ToLower(n); validName(owner, repo) == nil && !s.names[low] {
+			s.names[low] = true
+			a.Repos = append(a.Repos, n)
+		}
+	}
+	s.reach = r.Repositories
+	return a, nil
+}
+
+// lostSignIn erases the credential if err says that it is of no use.
+func (s *server) lostSignIn(err error) error {
+	if errors.Is(err, auth.ErrNotAccepted) {
+		if e := s.wipe(); e != nil {
+			return e
+		}
+	}
+	return err
+}
+
+// bind chooses the repository, once and for good.
+func (s *server) bind(q *question) (*answer, error) {
+	b := q.Bind
+	switch {
+	case b == nil || s.git != nil:
+		return nil, &Problem{OutOfOrder, "the repository is chosen once"}
+	case s.tok == nil:
+		return nil, &Problem{NoSignIn, "there is no sign-in"}
+	}
+	if err := validName(b.Owner, b.Repo); err != nil {
+		return nil, err
+	}
+	id := b.Owner + "/" + b.Repo
+	if b.Look && !s.names[strings.ToLower(id)] {
+		switch _, err := s.flow.LookupAs(q.ctx, s.tok, b.Owner, b.Repo); {
+		case errors.Is(err, auth.ErrNotVisible):
+			return nil, &Problem{Unseen, "GitHub shows no " + id + " to this account"}
+		case err != nil:
+			return nil, s.lostSignIn(err)
+		}
+	}
+	if err := s.goesTo(b.Owner, b.Repo, s.flow.Log); err != nil {
+		return nil, err
+	}
+	g := s.grant
+	if g.Kind == auth.KindApp {
+		if s.names != nil {
+			in := s.names[strings.ToLower(id)]
+			g.Reach = &auth.Reach{Repositories: s.reach, Includes: in, Only: in && s.reach == 1}
+		} else {
+			s.flow.AskReach(q.ctx, s.tok, g, id)
+		}
+	}
+	return &answer{Grant: g}, nil
 }
 
 func (s *server) signIn(q *question) (*answer, error) {
@@ -256,7 +365,10 @@ func (s *server) signIn(q *question) (*answer, error) {
 	if err != nil && q.ctx.Err() == nil {
 		g.WhoProblem = err.Error()
 	}
-	s.tok, s.git.Token, s.who = tok, tok.Secret, g.Who
+	s.tok, s.grant, s.who = tok, g, g.Who
+	if s.git != nil {
+		s.git.Token = tok.Secret
+	}
 	return &answer{Grant: g}, nil
 }
 
@@ -279,7 +391,10 @@ func (s *server) wipe() error {
 		return nil
 	}
 	err := s.tok.Secret.Wipe()
-	s.tok, s.git.Token, s.who = nil, nil, auth.Account{}
+	s.tok, s.grant, s.names, s.who = nil, nil, nil, auth.Account{}
+	if s.git != nil {
+		s.git.Token = nil
+	}
 	return err
 }
 

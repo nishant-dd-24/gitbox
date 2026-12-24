@@ -386,6 +386,7 @@ const checks = {
     await look("list");
     await p.press("Get another project from GitHub");
     await shows("ABCD-1231");
+    await look("again");
     await p.press("Get a new code");
     await shows("Your other projects");
     await look("others");

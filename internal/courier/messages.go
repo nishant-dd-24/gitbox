@@ -17,6 +17,8 @@ import (
 const (
 	opOpen   = "open"    // the first one: which repository, and how to reach GitHub
 	opSignIn = "sign-in" // the device flow; its code comes as a note
+	opList   = "list"    // the repositories to choose from, before there is one
+	opBind   = "bind"    // the repository, if it was not known at first; once
 	opGit    = "git"     // one request of Git's to GitHub, for that repository
 	opRevoke = "revoke"  // GitHub is asked to revoke the credential, which is then erased
 )
@@ -27,15 +29,25 @@ type ask struct {
 	Op   string
 	Open *Settings   `json:",omitempty"`
 	Git  *GitRequest `json:",omitempty"`
+	Bind *Binding    `json:",omitempty"`
 }
 
 // Settings are what the courier is told once, before anything else.
 type Settings struct {
 	Version     int
-	Owner, Repo string   // the only repository it goes to
+	Owner, Repo string   // the only repository it goes to; "" when it is not chosen yet
 	ClientID    string   // of the GitHub app
 	Scopes      []string // asked for with an OAuth app
 	Proxy       string   // http://host:port, or ""
+}
+
+// Binding is the repository that a courier goes to from now on, and never to
+// another one.
+type Binding struct {
+	Owner, Repo string
+	// Look has GitHub say first whether it shows that repository to the
+	// account. If not, nothing is bound and another one can be tried.
+	Look bool
 }
 
 // GitRequest is one of the four requests with which Git fetches and
@@ -92,6 +104,7 @@ type answer struct {
 	Problem *Problem    `json:",omitempty"`
 	Grant   *auth.Grant `json:",omitempty"`
 	Revoked *Revoked    `json:",omitempty"`
+	Repos   []string    `json:",omitempty"`
 }
 
 // Revoked is what became of the credential at GitHub. The courier's own

@@ -216,6 +216,216 @@ func TestManagedHomeDownload(t *testing.T) {
 	}
 }
 
+// Signing in before a project is chosen (S-02, S-03): one sign-in, the
+// account's projects, and then it is good for the chosen one only.
+func TestManagedHomeSignIn(t *testing.T) {
+	type said struct {
+		Home *struct {
+			Account, Told, ReposWhy string
+			Repos                   []string
+			Listing                 bool
+			Problem                 *struct{ What, Ask string }
+			Doing                   *struct{ Said string }
+		}
+		Repo   string
+		SignIn *struct{ Code, Why string }
+		Backup struct{ Account string }
+	}
+	var none struct{}
+	begin := func(t *testing.T, config string) (*lab, *pc, *homeRun, func(string, func(said) bool) said) {
+		p, l := newPC(t), newLab(t)
+		l.hub.Private(true)
+		l.teammate("<h1>One</h1>\n")
+		l.hub.Reaches("octo/StudentWeb", "octo/WebShop")
+		write(t, filepath.Join(p.home, "Roaming", "Gitbox", "config.json"), config)
+		p.project("octo/WebShop", "WebShop")
+		r := p.startHome("--no-open").open()
+		return l, p, r, func(what string, f func(said) bool) (s said) {
+			t.Helper()
+			defer func() {
+				if t.Failed() {
+					b, _ := json.Marshal(s)
+					t.Logf("%s: %s %s %s", what, b, r.out, r.errb)
+				}
+			}()
+			until(t, what, func() bool { s = said{}; r.b.read("/api/state", &s); return f(s) })
+			return s
+		}
+	}
+	signsIn := `{"auth":{"client_id":"Iv1.test"}}`
+	listed := func(s said) bool {
+		return s.Home != nil && s.Home.Account == "octo-student" && !s.Home.Listing && len(s.Home.Repos) == 1
+	}
+	git := func(l *lab, but string) (other []string) {
+		for _, r := range l.hub.Requests() {
+			if strings.Contains(r, ".git/") && !strings.Contains(r, "/"+but+".git/") {
+				other = append(other, r)
+			}
+		}
+		return other
+	}
+
+	t.Run("choose", func(t *testing.T) {
+		l, p, r, is := begin(t, signsIn)
+		r.b.post("/api/backup/signin")
+		s := is("the projects to choose from", listed)
+		if s.Home.Repos[0] != "octo/StudentWeb" || s.Home.ReposWhy != "" {
+			t.Errorf("the projects: %+v", s.Home)
+		}
+		if g := git(l, "nothing"); len(g) != 0 {
+			t.Errorf("before a project is chosen Git asked for %q", g)
+		}
+		// A mistake costs no second sign-in.
+		r.b.send("/api/home/get", `{"address":"octo/Nothing"}`, &none)
+		s = is("why it did not come", func(s said) bool { return s.Home.Problem != nil && s.Home.Doing == nil })
+		if s.Home.Problem.What != "GitHub does not show octo/Nothing to Gitbox." || !strings.Contains(s.Home.Problem.Ask, "my account, octo-student") || s.Home.Account != "octo-student" {
+			t.Errorf("the mistake: %+v", s.Home)
+		}
+		r.b.send("/api/home/get", `{"address":"octo/StudentWeb"}`, &none)
+		is("the project's page", func(s said) bool { return s.Home == nil && s.Repo == "octo/StudentWeb" })
+		until(t, "the backup of who is signed in", func() bool { return !strings.Contains(r.b.backup(), "obody is signed in") })
+		if n := l.hub.SignIns(); n != 1 {
+			t.Errorf("%d sign-ins", n)
+		}
+		if g := git(l, "octo/StudentWeb"); len(g) != 0 {
+			t.Errorf("Git asked for %q", g)
+		}
+		r.cancel()
+		r.end(true)
+		if !l.hub.Revoked() {
+			t.Error("the sign-in outlives the session")
+		}
+		p.has("the end", r.errb.String(), "signed out on this PC")
+	})
+
+	t.Run("one that is here", func(t *testing.T) {
+		l, p, r, is := begin(t, signsIn)
+		r.b.post("/api/backup/signin")
+		is("the projects to choose from", listed)
+		all, _, err := managed.List(p.root)
+		if err != nil || len(all) != 1 {
+			t.Fatal(all, err)
+		}
+		r.b.send("/api/home/open", fmt.Sprintf(`{"id":%q}`, all[0].ID), &none)
+		is("the project's page, signed in", func(s said) bool { return s.Repo == "octo/WebShop" && s.Backup.Account == "octo-student" })
+		if n := l.hub.SignIns(); n != 1 {
+			t.Errorf("%d sign-ins", n)
+		}
+		r.cancel()
+		r.end(true)
+		if !l.hub.Revoked() {
+			t.Error("the sign-in outlives the session")
+		}
+	})
+
+	t.Run("another one after a stop", func(t *testing.T) {
+		l, p, r, is := begin(t, signsIn)
+		r.b.post("/api/backup/signin")
+		is("the projects to choose from", listed)
+		started, release := make(chan bool, 8), make(chan bool)
+		var once sync.Once
+		free := func() { once.Do(func() { close(release) }) }
+		defer free()
+		l.hub.Before(func(req *http.Request) { started <- true; <-release })
+		r.b.send("/api/home/get", `{"address":"octo/StudentWeb"}`, &none)
+		<-started
+		r.b.post("/api/home/stop")
+		s := is("that it stopped", func(s said) bool { return s.Home.Doing == nil })
+		if s.Home.Account != "octo-student" || l.hub.Revoked() {
+			t.Errorf("stopping signed out: %+v", s.Home)
+		}
+		l.hub.Before(nil)
+		free()
+		l.hub.Serve("octo/Other", l.there)
+		l.hub.Answer(`{"error":"authorization_pending"}`)
+		r.b.send("/api/home/get", `{"address":"octo/Other"}`, &none)
+		s = is("the second code", func(s said) bool { return s.SignIn != nil })
+		if s.SignIn.Why != "Your sign-in was for octo/StudentWeb only. Gitbox asks for a new one for each project." || !l.hub.Revoked() {
+			t.Errorf("why again: %+v", s.SignIn)
+		}
+		l.hub.Answer("")
+		is("the other project's page", func(s said) bool { return s.Home == nil && s.Repo == "octo/Other" })
+		if _, err := os.Stat(filepath.Join(p.home, "ada", "source", "repos", "Other", "Default.aspx")); err != nil {
+			t.Error(err)
+		}
+		r.cancel()
+		r.end(true)
+	})
+
+	t.Run("nobody chooses", func(t *testing.T) {
+		const session, power, lock, suspend = 0x2B1, 0x218, 7, 4
+		l, p, r, is := begin(t, signsIn)
+		for name, do := range map[string]func(){
+			"because Windows was locked":     func() { tells(t, session, lock) },
+			"because the PC went to sleep":   func() { tells(t, power, suspend) },
+			"Gitbox signed out of GitHub at": func() { r.b.post("/api/backup/signout") },
+		} {
+			r.b.post("/api/backup/signin")
+			is("the projects to choose from", listed)
+			do()
+			s := is("that it signed out", func(s said) bool { return s.Home.Account == "" })
+			if !strings.Contains(s.Home.Told, name) || len(s.Home.Repos) != 0 || !l.hub.Revoked() {
+				t.Errorf("%s: %+v, revoked %v", name, s.Home, l.hub.Revoked())
+			}
+		}
+		// A code that waits for somebody who has left.
+		l.hub.Answer(`{"error":"authorization_pending"}`)
+		r.b.post("/api/backup/signin")
+		is("the code", func(s said) bool { return s.SignIn != nil })
+		tells(t, session, lock)
+		is("no code any more", func(s said) bool { return s.SignIn == nil && s.Home.Problem == nil })
+		l.hub.Answer("")
+		r.b.post("/api/backup/signin")
+		is("the projects to choose from", listed)
+		r.cancel()
+		r.end(true)
+		if !l.hub.Revoked() {
+			t.Error("the sign-in outlives Gitbox")
+		}
+		p.has("the end", r.errb.String(), "signed out on this PC")
+		if g := git(l, "nothing"); len(g) != 0 {
+			t.Errorf("without a project Git asked for %q", g)
+		}
+	})
+
+	t.Run("nobody is there", func(t *testing.T) {
+		var clock atomic.Int64
+		real1, real2, real3, real4 := sinceInput, uptime, idleLook, hasPeople
+		defer func() { sinceInput, uptime, idleLook, hasPeople = real1, real2, real3, real4 }()
+		clock.Store(int64(time.Hour))
+		uptime = func() time.Duration { return time.Duration(clock.Load()) }
+		sinceInput = func() (time.Duration, error) { return time.Duration(clock.Load()) - time.Hour, nil }
+		idleLook, hasPeople = 20*time.Millisecond, func() bool { return true }
+		l, _, r, is := begin(t, `{"auth":{"client_id":"Iv1.test","idle_sign_out":"1m"}}`)
+		r.b.post("/api/backup/signin")
+		is("the projects to choose from", listed)
+		time.Sleep(5 * idleLook)
+		clock.Add(int64(40 * time.Second))
+		time.Sleep(5 * idleLook)
+		if l.hub.Revoked() {
+			t.Error("signed out too early")
+		}
+		clock.Add(int64(40 * time.Second))
+		until(t, "the sign-out", l.hub.Revoked)
+		r.cancel()
+		r.end(true)
+	})
+
+	t.Run("signed out elsewhere", func(t *testing.T) {
+		l, _, r, is := begin(t, signsIn)
+		r.b.post("/api/backup/signin")
+		is("the projects to choose from", listed)
+		l.hub.EndSignIn()
+		r.b.post("/api/home/refresh")
+		s := is("that it is over", func(s said) bool { return s.Home.Account == "" })
+		if !strings.Contains(s.Home.Told, "You were signed out of GitHub") {
+			t.Errorf("why: %+v", s.Home)
+		}
+		r.cancel()
+		r.end(true)
+	})
+}
+
 // The tab was closed: a second start brings the page back and ends.
 func TestManagedOpenAgain(t *testing.T) {
 	p := newPC(t)

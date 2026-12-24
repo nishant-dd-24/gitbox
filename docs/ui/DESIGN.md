@@ -155,15 +155,27 @@ The views of section 3 stay as they are until the tasks of [`docs/product-ux/IMP
 - **Fail-closed rule:** Any `FAIL` disables `Continue to sign in`, renders an inline vermilion (`--state-danger`) cause + fix block, and never silently downgrades isolation.
 - Experience level selector (`Beginner` / `Advanced` / `Expert`) persisted as presentation preference only.
 
+### A2. Home (Managed Mode, before a project is open)
+- **Bar:** `Gitbox`, `Help`, the GitHub account, and `Sign out` or `Close Gitbox`. No places.
+- **With projects on this PC:** the headline "Projects on this PC", one row for each, hairline between them: the name, whose work it was and whether GitHub has it, and `Open`, `Show it` (in another window) or `Get it again` (its folder is gone). One button is the main one only if the project is open already, or was last used by whoever is signed in.
+- **Signed in:** below, the account's other projects with `Get`, 40 at first, and from ten on a field to find one.
+- **The first time:** three numbered steps, sign in, choose, open in Visual Studio. Without a GitHub app the address comes first.
+- **A download:** what it is, the amount so far in `--text-lg`, and `Stop`. No bar, as GitHub does not say how much is to come.
+- "How to begin" opens four steps for a project that is only in a folder so far.
+- **The window:** the title is the state and the project's name. The mark is a check in a dark blue square with round corners, `assets/icon.svg`.
+
 ### B. Signing In to GitHub (its own view while a code waits)
 - Three numbered steps: scan the picture, type the code, press Authorize. The QR picture is `https://github.com/login/device`, always the same and part of the page; it stays dark on light in every theme.
 - The code in `--text-display` `--font-mono`, "Copy the code", "Get a new code", and in words how long it works. No spinner. A code that ran out goes, and the way to a new one stays.
-- Below: who can see the backup, that the password stays on the phone, and "Not now".
+- Below: who can see the backup, that the password stays on the phone, and "Not now". Last, for a PC of one's own, the way without a phone.
+- If a sign-in is needed once more, one sentence above the steps says why.
 
 ### C. Work (Default View)
 - **Bar (`--topbar-height`, hairline below, aligned to `--page-width`):** project name, the three places (`Work`, `History`, `Details`), `Help`, the GitHub account, `End session`. One row from 768px, two below. The Linux modes add the isolation line and the experience level. "Skip to the next step" is the first stop of the keyboard.
 - **Task (left):** the result of the last action with its `Undo`, one headline, one sentence, one main button. With changed files, the message box is the only raised box of the page and holds that button. Its words come from `internal/uiview/next.go`.
 - **Where your work is (right, `--side-width`; below the task under 960px):** four facts (saved, backed up, uploaded, from the team), each with a sign, words, and the button that solves it.
+- **Paused:** when another program made a history in the folder, "Saving is paused" is the headline and `Repair the folder` the main button. The four facts say what does not happen meanwhile.
+- **To Visual Studio:** `Open in Visual Studio` and `Show the folder` stand below the four facts. With several solutions the page asks which one.
 - **What changed (below the task):** one row for each page as Visual Studio knows it, 40 at first, opening in place: "Before" and "Now" for a student, a diff with line numbers from the advanced level up and on Linux.
 - **Single Primary Action Rule:** the state decides it, and it stands in the same place in every state. A button under the pointer never becomes another one.
 - **Recovery strip (`--bg-recessed`):** only when a session was cut off. Calm copy (*"Nothing has been lost"*). A student sees it on Work until they looked at the copy or closed it.

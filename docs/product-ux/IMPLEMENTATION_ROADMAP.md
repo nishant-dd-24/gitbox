@@ -323,6 +323,16 @@ P0, size M. Needs W-03, W-04, W-05, W-06, W-07, W-08, W-09, W-12. Solves UX-45.
 
 From the Start menu to an open project on a page. S-02 is the only task that changes how the sign-in is protected. It is P1 on purpose: with S-04 the pilot does not depend on it.
 
+**Built on 24 December 2026.** Used by hand on the Windows test PC (Windows 11, Edge, Visual Studio 2022 and 2026), and looked at in Chrome on Linux in both themes, from 360 to 1440 pixels. The decisions are in D-088. Different from what is written below, or still open:
+
+- S-02: a sign-in is good for one project. Somebody who stops a download and chooses another project signs in once more; the page says why. A mistyped address costs nothing.
+- S-02, S-03 were tried against a stand-in for GitHub. A sign-in at the real GitHub on this new way has still to be done once.
+- S-03: with an OAuth app instead of a GitHub App there is no list, only the address.
+- S-05: "Open in Visual Studio" stands below the four facts and is never the main button.
+- S-06: the message has a link for the owner only if `auth.app` is in the configuration.
+- S-09: the steps are on Home and in the guide. Nobody has gone through them with a real project yet.
+- S-13: the way back to the default browser was tried by a test that has no Edge, and one in which nobody uses the window, not on a PC without Edge or with a policy. 200 % scaling was looked at in the page, not in the window.
+
 | Task | Outcome | Priority | Size | Needs | Solves |
 |---|---|---|---|---|---|
 | S-01 | Gitbox opens with a page, not with a question in a black window | P0 | L | W-01, W-02 | UX-06, UX-07 |

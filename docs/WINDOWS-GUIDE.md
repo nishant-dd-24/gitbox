@@ -13,12 +13,14 @@ guide is [USER-GUIDE.md](USER-GUIDE.md).
 
 1. Open **Gitbox** from the Start menu. It opens a window with the projects
    on this PC, and says for each one whether all of its work is on GitHub.
-   Choose **Open** beside yours. If it is not there, paste its address from
-   GitHub, and Gitbox downloads it into `source\repos` in your user folder.
-2. When GitHub is needed, choose **Sign in to GitHub**. Scan the picture with
+   Choose **Open** beside yours.
+2. If yours is not there, choose **Sign in to GitHub**. Scan the picture with
    your **phone**, or open github.com/login/device there, sign in and type the
-   code that Gitbox shows. Do not sign in to GitHub in the PC's browser: that
+   code that Gitbox shows. Gitbox then lists your projects: choose **Get**, and
+   it downloads yours into `source\repos` in your user folder. You can also paste
+   the address of a project. Do not sign in to GitHub in the PC's browser: that
    sign-in would stay there after you leave.
+   A sign-in is good for one project. For another one you sign in again.
 3. Choose **Open in Visual Studio**, and work as you always do. **Show the
    folder** opens it in the Explorer.
 

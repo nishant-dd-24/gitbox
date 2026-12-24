@@ -49,9 +49,14 @@ func (a Account) Address() string {
 // credential reaches that repository only; afterwards GitHub is asked what
 // the credential really reaches (D-040). shown gets the code as soon as
 // there is one, and nil when it is no longer needed.
+//
+// With owner "" no repository is chosen yet: the credential is not limited,
+// and what it reaches is not asked.
 func (f *Flow) SignIn(ctx context.Context, owner, repo string, shown func(*Code)) (*Token, *Grant, error) {
 	id, g := owner+"/"+repo, &Grant{}
-	if f.RepositoryID == 0 {
+	if owner == "" {
+		g.Unbound = "the sign-in came before the project was chosen"
+	} else if f.RepositoryID == 0 {
 		rid, err := f.LookupRepository(ctx, owner, repo)
 		switch {
 		case err == nil:
@@ -78,20 +83,31 @@ func (f *Flow) SignIn(ctx context.Context, owner, repo string, shown func(*Code)
 		f.Log.Infof("the GitHub credential could not be locked in memory (RLIMIT_MEMLOCK); it is still excluded from core dumps")
 	}
 	g.Kind, g.Scopes, g.Expires = tok.Kind, tok.Scopes, tok.Expires
-	switch g.Kind {
-	case KindOAuth:
+	switch {
+	case g.Kind == KindOAuth:
 		f.Log.Infof("credential: OAuth app, scopes %v", g.Scopes)
-	case KindApp:
-		if g.Reach, err = f.Reach(ctx, tok, id, f.RepositoryID); err != nil {
-			g.Reach, g.ReachProblem = nil, err.Error()
-			f.Log.Infof("credential: GitHub App, reach not confirmed: %v", err)
-		} else {
-			f.Log.Infof("credential: GitHub App, reaches %d repositories, includes %s: %v, only it: %v", g.Reach.Repositories, id, g.Reach.Includes, g.Reach.Only)
-		}
-	default:
+	case g.Kind != KindApp:
 		f.Log.Infof("credential: unrecognised kind")
+	case owner == "":
+		f.Log.Infof("credential: GitHub App, for a project that is not chosen yet")
+	default:
+		f.AskReach(ctx, tok, g, id)
 	}
 	return tok, g, nil
+}
+
+// AskReach notes in g what a GitHub App credential reaches, and whether id
+// is among it.
+func (f *Flow) AskReach(ctx context.Context, tok *Token, g *Grant, id string) {
+	r, err := f.Reach(ctx, tok, id, f.RepositoryID)
+	if err != nil {
+		g.Reach, g.ReachProblem = nil, err.Error()
+		f.Log.Infof("credential: GitHub App, reach not confirmed: %v", err)
+		return
+	}
+	r.Names = nil // one is enough
+	g.Reach, g.ReachProblem = r, ""
+	f.Log.Infof("credential: GitHub App, reaches %d repositories, includes %s: %v, only it: %v", r.Repositories, id, r.Includes, r.Only)
 }
 
 var loginRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,98}[A-Za-z0-9])?$`)

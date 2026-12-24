@@ -144,6 +144,19 @@ func (h *Hub) serve(git http.Handler, w http.ResponseWriter, r *http.Request) {
 			answer = `{"access_token":"` + Token + `","token_type":"bearer","scope":"","expires_in":28800}`
 		}
 		io.WriteString(w, answer)
+	case strings.HasPrefix(r.URL.Path, "/repos/") && signedIn:
+		repo := strings.TrimPrefix(r.URL.Path, "/repos/")
+		h.mu.Lock()
+		dir := h.at[repo]
+		h.mu.Unlock()
+		if dir == "" {
+			dir = filepath.Join(h.Root, filepath.FromSlash(repo)+".git")
+		}
+		if _, err := os.Stat(dir); err != nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"id": 42, "full_name": repo})
 	case r.URL.Path == "/user" && signedIn:
 		io.WriteString(w, `{"id":4711,"login":"octo-student","name":"Asha Rao"}`)
 	case r.URL.Path == "/user/installations" && signedIn:

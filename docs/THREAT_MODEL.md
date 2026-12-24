@@ -179,6 +179,12 @@ user can do.
   and transfer for one repository, with the push policy (D-039) applied
   inside it. For backups it may change only the signed-in account's own
   backup branches.
+- When somebody signs in before they choose a project (section 8.1), the
+  courier transfers nothing until one is chosen, and then for that one only.
+- The page can have Gitbox open three things: the project's folder, one of its
+  solutions in Visual Studio, and GitHub's sign-in page. It sends the wish and
+  the number of a solution in a list that Gitbox made. No path, address or
+  program name from the page reaches a command line (D-088 b).
 - It signs out by itself when Windows locks, sleeps, signs out or shuts
   down, and after a time without input on the whole PC, and asks GitHub to
   revoke the credential each time.
@@ -220,3 +226,42 @@ branch holds and when it goes. Without a sign-in GitHub shows nothing of the
 private repository.
 
 **Not verified yet:** sleep on PCs with Modern Standby.
+
+### 8.1 A sign-in before a project is chosen (S-02, D-088 c)
+
+On Gitbox's first page a student can sign in, see the names of their projects
+and choose one. Before, the courier knew its one repository from its first
+moment. This is what changed.
+
+**What the sign-in reaches in between.** At GitHub, everything that the app and
+the account reach together: with a GitHub App, the repositories whose owners
+allowed the app; with an OAuth app, all of the account's. Through the courier
+only this: the list of the repositories' names, a look whether GitHub shows one
+that was typed, the sign-out, and the choice. It refuses every request of Git's,
+so whoever takes over the rest of Gitbox at that moment can read names, and
+choose, but transfer nothing without a choice.
+
+**The choice is made once.** The courier takes a repository's name one time and
+keeps it until it ends, also over a sign-out. A second one is refused, and so is
+another list. A courier that was started for a project takes no other from the
+beginning. When GitHub does not show the project that was typed, nothing is
+chosen, so that a typing mistake does not cost a second sign-in. When a chosen
+project was not opened because the student stopped it, the next one needs a new
+sign-in, and the page says why.
+
+**If nothing is chosen.** The first page signs out as a session does: when
+Windows locks, sleeps, signs out or shuts down, when nobody has touched the PC
+for 15 minutes, with the button "Sign out", and when Gitbox ends. GitHub is asked
+to revoke the credential each time.
+
+**What got weaker.** For a public repository GitHub itself used to limit the
+credential to that one, because Gitbox could name it before the sign-in (D-040).
+After a sign-in on the first page only the courier limits it, as has always been
+so for private ones. A credential that leaked out of the courier's memory would
+then reach every repository where the app is allowed. Nothing else holds it, so
+this needs a fault in the courier or in Windows' protection of it, or an
+administrator. `gitbox OWNER/REPO` still names the repository first.
+
+**Names on a shared screen.** The list shows the names of private projects to
+whoever looks at the screen. It is there only while somebody is signed in, and is
+neither stored nor logged.

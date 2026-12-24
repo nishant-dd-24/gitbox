@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +36,7 @@ type fake struct {
 	works   bool     // the credential is accepted
 	pushed  []byte
 	fetched []byte
+	repos   []string      // what the app may open; octo/web without any
 	hold    chan struct{} // git-upload-pack waits for it
 	big     []byte        // what git-upload-pack answers
 }
@@ -80,8 +83,25 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/repos/octo/web":
 		io.WriteString(w, `{"id":42,"full_name":"octo/web"}`)
 	case "/api/user/installations":
+		if f.repos != nil && len(f.repos) == 0 {
+			io.WriteString(w, `{"total_count":0,"installations":[]}`)
+			return
+		}
 		io.WriteString(w, `{"total_count":1,"installations":[{"id":5}]}`)
 	case "/api/user/installations/5/repositories":
+		if f.repos != nil {
+			type repo struct {
+				ID   int    `json:"id"`
+				Name string `json:"full_name"`
+			}
+			page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+			var some []repo
+			for i := (page - 1) * 100; i < min(page*100, len(f.repos)); i++ {
+				some = append(some, repo{i + 1, f.repos[i]})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"total_count": len(f.repos), "repositories": some})
+			return
+		}
 		io.WriteString(w, `{"total_count":1,"repositories":[{"id":42,"full_name":"octo/web"}]}`)
 	case "/api/user":
 		io.WriteString(w, `{"id":7,"login":"octo-student","name":"Asha\n <Rao>"}`)
@@ -323,7 +343,7 @@ func TestHangingCourier(t *testing.T) {
 // Anything but a question in its place ends the courier.
 func TestNotTheProtocol(t *testing.T) {
 	newFake(t)
-	open := `{"ID":1,"Op":"open","Open":{"Version":1,"Owner":"octo","Repo":"web","ClientID":"","Scopes":null,"Proxy":""}}`
+	open := `{"ID":1,"Op":"open","Open":{"Version":2,"Owner":"octo","Repo":"web","ClientID":"","Scopes":null,"Proxy":""}}`
 	raw := func(kind byte, s string) string {
 		var b bytes.Buffer
 		(&frames{w: &b}).send(kind, []byte(s))
@@ -338,7 +358,7 @@ func TestNotTheProtocol(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
-	for name, set := range map[string]Settings{"a path": {Owner: "octo", Repo: "../x"}, "dots": {Owner: "octo", Repo: ".."}, "nothing": {}} {
+	for name, set := range map[string]Settings{"a path": {Owner: "octo", Repo: "../x"}, "dots": {Owner: "octo", Repo: ".."}, "half a name": {Owner: "octo"}} {
 		c, _ := serveHere(t)
 		if err := c.Open(t.Context(), set); err == nil {
 			t.Errorf("opened with %s", name)
@@ -406,5 +426,160 @@ func TestBackupPushes(t *testing.T) {
 	push(&Backup{session, zeros, now}, zeros, old, ref)
 	if err := push(nil, zeros, now, ref); !IsProblem(err, Refused) {
 		t.Errorf("an old permission still holds: %v", err)
+	}
+}
+
+// Signed in before there is a project (S-02): until one is chosen the
+// courier lists names and signs out, and nothing else; then it goes to that
+// one, and never to another.
+func TestChosenLater(t *testing.T) {
+	refs := GitRequest{Service: "git-upload-pack", Refs: true}
+	begin := func(t *testing.T, signIn bool) (*fake, *Client) {
+		f := newFake(t)
+		c, _ := serveHere(t)
+		if err := c.Open(t.Context(), Settings{ClientID: "Iv1.fake"}); err != nil {
+			t.Fatal(err)
+		}
+		if !signIn {
+			return f, c
+		}
+		g, err := c.SignIn(t.Context(), nil)
+		if err != nil || g.Reach != nil || g.Unbound == "" || g.Who.Login != "octo-student" {
+			t.Fatalf("%+v %v", g, err)
+		}
+		return f, c
+	}
+	asked := func(f *fake, what string) (n int) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, s := range f.seen {
+			if strings.Contains(s, what) {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("order", func(t *testing.T) {
+		f, c := begin(t, false)
+		if _, err := c.List(t.Context()); !IsProblem(err, NoSignIn) {
+			t.Errorf("listing for nobody: %v", err)
+		}
+		if _, err := c.Bind(t.Context(), Binding{Owner: "octo", Repo: "web"}); !IsProblem(err, NoSignIn) {
+			t.Errorf("choosing for nobody: %v", err)
+		}
+		if _, err := c.SignIn(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range []GitRequest{refs, {Service: "git-receive-pack", Refs: true}, {Service: "git-upload-pack"}} {
+			if err := c.Git(t.Context(), r, strings.NewReader("0000"), io.Discard); !IsProblem(err, OutOfOrder) {
+				t.Errorf("Git before there is a project: %v", err)
+			}
+		}
+		if n := asked(f, ".git/"); n != 0 {
+			t.Errorf("GitHub got %d requests of Git's", n)
+		}
+		for _, bad := range []Binding{{}, {Owner: "octo"}, {Owner: "octo", Repo: ".."}, {Owner: "octo", Repo: "web.git/../../else"}, {Owner: "octo", Repo: "web\x00"}} {
+			if _, err := c.Bind(t.Context(), bad); err == nil {
+				t.Errorf("%+v was taken", bad)
+			}
+		}
+		g, err := c.Bind(t.Context(), Binding{Owner: "octo", Repo: "web"})
+		if err != nil || g.Reach == nil || !g.Reach.Only || g.Reach.Names != nil || !strings.Contains(g.Describe("octo/web"), "It reaches octo/web only.") {
+			t.Fatalf("%+v %v", g, err)
+		}
+		for _, b := range []Binding{{Owner: "octo", Repo: "other"}, {Owner: "octo", Repo: "web"}} {
+			if _, err := c.Bind(t.Context(), b); !IsProblem(err, OutOfOrder) {
+				t.Errorf("choosing twice: %v", err)
+			}
+		}
+		if _, err := c.List(t.Context()); !IsProblem(err, OutOfOrder) {
+			t.Errorf("listing afterwards: %v", err)
+		}
+		if err := c.Git(t.Context(), refs, nil, io.Discard); err != nil {
+			t.Error(err)
+		}
+		if asked(f, "/octo/web.git/info/refs") != 1 || asked(f, "other") != 0 {
+			t.Errorf("GitHub got %q", f.seen)
+		}
+		if r, err := c.Revoke(t.Context()); err != nil || r.Result != auth.RevokeConfirmed {
+			t.Errorf("%+v %v", r, err)
+		}
+		f.works = true
+		if _, err := c.SignIn(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Bind(t.Context(), Binding{Owner: "octo", Repo: "other"}); !IsProblem(err, OutOfOrder) {
+			t.Errorf("another one after a new sign-in: %v", err)
+		}
+	})
+
+	t.Run("bound from the start", func(t *testing.T) {
+		newFake(t)
+		c, _ := openHere(t)
+		if _, err := c.SignIn(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Bind(t.Context(), Binding{Owner: "octo", Repo: "other"}); !IsProblem(err, OutOfOrder) {
+			t.Errorf("another one: %v", err)
+		}
+	})
+
+	t.Run("nothing chosen", func(t *testing.T) {
+		_, c := begin(t, true)
+		if r, err := c.Revoke(t.Context()); err != nil || r.Result != auth.RevokeConfirmed {
+			t.Errorf("%+v %v", r, err)
+		}
+	})
+
+	t.Run("looked for first", func(t *testing.T) {
+		_, c := begin(t, true)
+		if _, err := c.Bind(t.Context(), Binding{Owner: "octo", Repo: "wbe", Look: true}); !IsProblem(err, Unseen) {
+			t.Errorf("one that GitHub does not show: %v", err)
+		}
+		if _, err := c.Bind(t.Context(), Binding{Owner: "octo", Repo: "web", Look: true}); err != nil {
+			t.Errorf("the right one after it: %v", err)
+		}
+	})
+
+	t.Run("signed out elsewhere", func(t *testing.T) {
+		f, c := begin(t, true)
+		f.works = false
+		if _, err := c.List(t.Context()); !IsProblem(err, SignedOut) {
+			t.Error(err)
+		}
+		if _, err := c.List(t.Context()); !IsProblem(err, NoSignIn) {
+			t.Errorf("the credential is still there: %v", err)
+		}
+	})
+
+	many := make([]string, 250)
+	for i := range many {
+		many[i] = fmt.Sprintf("octo/project-%d", i)
+	}
+	for name, c := range map[string]struct{ there, want []string }{
+		"none":  {[]string{}, []string{}},
+		"one":   {[]string{"octo/web"}, []string{"octo/web"}},
+		"many":  {many, many},
+		"names": {[]string{"octo/we\u202eb", "octo/a\nb", "octo", "octo/a/b", "octo/..", "octo/Web", "octo/web", "o/ok", "octo/" + strings.Repeat("x", 300)}, []string{"octo/Web", "o/ok"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, cl := begin(t, true)
+			f.repos = c.there
+			got, err := cl.List(t.Context())
+			if err != nil || strings.Join(got, " ") != strings.Join(c.want, " ") {
+				t.Errorf("%d of %d: %.200q %v", len(got), len(c.want), got, err)
+			}
+			if name != "many" {
+				return
+			}
+			g, err := cl.Bind(t.Context(), Binding{Owner: "octo", Repo: "project-249", Look: true})
+			if err != nil || g.Reach == nil || !g.Reach.Includes || g.Reach.Only || g.Reach.Repositories != 250 {
+				t.Errorf("%+v %v", g, err)
+			}
+			if n := asked(f, "/api/repos/"); n != 0 {
+				t.Errorf("a listed one was looked for %d times", n)
+			}
+		})
 	}
 }

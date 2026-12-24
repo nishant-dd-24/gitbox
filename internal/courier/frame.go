@@ -22,7 +22,7 @@ import (
 
 // Version is the protocol version, which both sides must have: they are
 // the same program, so another one means that something else answers.
-const Version = 1
+const Version = 2
 
 // maxFrame is the most that one frame holds, pieceSize the most that
 // Gitbox puts into one piece of a body.

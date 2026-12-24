@@ -50,6 +50,8 @@ type managedSession struct {
 	quit    func()        // stops the interface when Windows ends the session; may be nil
 	closed  chan struct{} // closed when the interface has stopped
 	home    *web.Home     // where the project was chosen on Home; may be nil
+	from    *homeSignIn   // the sign-in there; nil without home
+	again   string        // why the student has to sign in once more; may be ""
 	github  *managed.GitHub
 	repo    string // OWNER/REPO
 	canSign bool   // the configuration names a GitHub app
@@ -99,27 +101,48 @@ var startCourier = func() (*courier.Client, error) {
 	return p.Client, nil
 }
 
-// newGitHub is a session's way to GitHub for repo; it asks nobody yet.
-func (s *managedSession) newGitHub(repo string, cfg *config.Config) (*managed.GitHub, error) {
+// gitHubOf is a way to GitHub as cfg says, for no project yet.
+func gitHubOf(cfg *config.Config) *managed.GitHub {
+	return &managed.GitHub{Start: startCourier, App: cfg.Auth.App,
+		Settings: courier.Settings{ClientID: cfg.Auth.ClientID, Scopes: cfg.Auth.Scopes, Proxy: cfg.Network.UpstreamProxy}}
+}
+
+// connect gives the session its way to GitHub for repo; nobody is asked to
+// sign in yet. With look, repo may be one that GitHub does not show, which is
+// then the error if somebody is signed in already.
+func (s *managedSession) connect(ctx context.Context, repo string, cfg *config.Config, look bool) error {
 	id, err := workspace.ParseID(repo)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	var g *managed.GitHub
+	if s.from != nil {
+		if g, err = s.from.give(ctx, s, repo, look); err != nil {
+			return err
+		}
+	} else {
+		g = gitHubOf(cfg)
+		g.Settings.Owner, g.Settings.Repo = id.Owner, id.Repo
+		s.takes(g, repo)
+	}
+	s.mu.Lock() // the watch may look at it
+	s.github = g
+	s.mu.Unlock()
+	return nil
+}
+
+// takes has g speak to the session, which is for repo.
+func (s *managedSession) takes(g *managed.GitHub, repo string) {
 	s.repo = repo
-	return &managed.GitHub{
-		Start: startCourier, App: cfg.Auth.App,
-		Settings: courier.Settings{Owner: id.Owner, Repo: id.Repo, ClientID: cfg.Auth.ClientID, Scopes: cfg.Auth.Scopes,
-			Proxy: cfg.Network.UpstreamProxy},
-		Show: func(c *courier.Code) {
-			s.mu.Lock()
-			show := s.show
-			s.mu.Unlock()
-			show(c)
-		},
-		Signed: func(g *auth.Grant) { s.signedIn(repo, g) },
-		Ended:  s.endedElsewhere,
-		Notice: func(m string) { sayf(s.env.Stderr, "gitbox: %s.\n", textsafe.Line(m, 500)) },
-	}, nil
+	g.Show = func(c *courier.Code) {
+		s.mu.Lock()
+		show := s.show
+		s.mu.Unlock()
+		show(c)
+	}
+	g.Signed = func(gr *auth.Grant) { s.signedIn(repo, gr) }
+	g.Ended = s.endedElsewhere
+	g.Notice = func(m string) { sayf(s.env.Stderr, "gitbox: %s.\n", textsafe.Line(m, 500)) }
 }
 
 // showInTerminal is how a code is shown where no interface is open.
@@ -303,13 +326,10 @@ func (s *managedSession) download(ctx context.Context, repo string, cfg *config.
 	if err != nil {
 		return nil, err
 	}
-	g, err := s.newGitHub(repo, cfg)
-	if err != nil {
+	if err := s.connect(ctx, repo, cfg, true); err != nil {
 		return nil, err
 	}
-	s.mu.Lock() // the watch may look at it
-	s.github = g
-	s.mu.Unlock()
+	g := s.github
 	// The sign-in comes first: the checkpoints need a name, and an upload
 	// will need it anyway. Without a GitHub app what is public still comes.
 	if cfg.Auth.ClientID != "" {
@@ -408,9 +428,10 @@ func openManaged(ctx context.Context, opts *Options, cfg *config.Config, env Env
 
 var errNoCopies = errors.New("recovery.enabled is false in the configuration; Managed Mode works on your only copy, so it does not run without recovery copies.")
 
-// openProject is openManaged without words of its own. home, if it is not
-// nil, is where the project was chosen: it hears how far a download is.
-func openProject(ctx context.Context, opts *Options, cfg *config.Config, env Env, quit func(), home *web.Home) (*managedSession, error) {
+// openProject is openManaged without words of its own. from, if it is not
+// nil, is Home, where the project was chosen: it hears how far a download is,
+// and the project takes over its sign-in.
+func openProject(ctx context.Context, opts *Options, cfg *config.Config, env Env, quit func(), from *homeSignIn) (*managedSession, error) {
 	fail := func(err error) (*managedSession, error) { return nil, err }
 	if !cfg.Recovery.Enabled {
 		return fail(errNoCopies)
@@ -423,8 +444,15 @@ func openProject(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		canSign: cfg.Auth.ClientID != "", backsUp: cfg.Recovery.BacksUp()}
 	ms.env.Stderr = ms.says
 	ms.show = ms.showInTerminal
-	if ms.home = home; home != nil {
-		ms.show = func(c *courier.Code) { home.ShowSignIn(codeOf(c)) }
+	if from != nil {
+		ms.from, ms.home = from, from.home
+		ms.show = func(c *courier.Code) {
+			code := codeOf(c)
+			if code != nil {
+				code.Why = ms.again
+			}
+			ms.home.ShowSignIn(code)
+		}
 	}
 	ms.rush, ms.hurry = context.WithCancel(context.Background())
 	ms.quit = quit
@@ -432,7 +460,9 @@ func openProject(ctx context.Context, opts *Options, cfg *config.Config, env Env
 	// Whatever does not become a session takes the sign-in with it.
 	begun := false
 	defer func() {
-		if !begun {
+		if !begun && from != nil {
+			from.back(ms)
+		} else if !begun {
 			ms.signOut()
 			if ms.unwatch != nil {
 				ms.unwatch()
@@ -440,7 +470,7 @@ func openProject(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		}
 	}()
 	found, err := findManaged(opts, opts.Repo, env)
-	if home != nil && err == nil && opts.Repo != "" && errors.Is(found.CheckFolder(), managed.ErrFolderGone) {
+	if from != nil && err == nil && opts.Repo != "" && errors.Is(found.CheckFolder(), managed.ErrFolderGone) {
 		err = &notHere{found.Repo} // chosen to be brought here again
 	}
 	var not *notHere
@@ -462,13 +492,9 @@ func openProject(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		return fail(fmt.Errorf("cannot find the gitbox program: %w", err))
 	}
 	if ms.github == nil {
-		g, err := ms.newGitHub(p.Repo, cfg)
-		if err != nil {
+		if err := ms.connect(ctx, p.Repo, cfg, false); err != nil {
 			return fail(err)
 		}
-		ms.mu.Lock()
-		ms.github = g
-		ms.mu.Unlock()
 	}
 	if g := ms.github.Grant(); g != nil {
 		if err := p.SetAccount(g.Who); err != nil {
@@ -492,7 +518,7 @@ func openProject(ctx context.Context, opts *Options, cfg *config.Config, env Env
 	}
 	if ctx := context.Background(); ms.canSign && hasPeople() {
 		ctx, ms.idle = context.WithCancel(ctx)
-		go ms.whileIdle(ctx, cfg.Auth.Idle())
+		go whileIdle(ctx, cfg.Auth.Idle(), func() bool { return ms.github.Grant() != nil }, func(why string) { ms.leave(why, true) })
 	}
 	if len(ms.Locks) > 0 {
 		sayln(env.Stderr, "gitbox: a Git operation was cut off the last time; the lock files it left are removed.")

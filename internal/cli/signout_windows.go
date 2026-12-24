@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/auth"
-	"github.com/nishant-dd-24/gitbox/internal/courier"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"github.com/nishant-dd-24/gitbox/internal/winsys"
 )
@@ -84,16 +83,13 @@ func (s *managedSession) goAway(ctx context.Context, why string) {
 		}
 		stop()
 	}
-	r, g := s.revoke(ctx)
+	r, g := revoke(ctx, s.github)
 	if g == nil {
 		return
 	}
 	line, left := r.Result.Report(r.Why, g.Kind, g.Expires)
-	said := "Gitbox signed out of GitHub at " + time.Now().Format("15:04") + why + "."
-	sayf(s.env.Stderr, "gitbox: %s %s\n", said, textsafe.Line(line, textsafe.MaxText))
-	if left != "" {
-		said += " Nobody can use the sign-in on this PC any more, but GitHub has not confirmed the end of it."
-	}
+	sayf(s.env.Stderr, "gitbox: %s %s\n", signedOutWords(why, ""), textsafe.Line(line, textsafe.MaxText))
+	said := signedOutWords(why, left)
 	s.mu.Lock()
 	s.why = said
 	s.mu.Unlock()
@@ -101,7 +97,7 @@ func (s *managedSession) goAway(ctx context.Context, why string) {
 
 // endedElsewhere says that GitHub has ended the sign-in by itself.
 func (s *managedSession) endedElsewhere() {
-	said := "You were signed out of GitHub, noticed at " + time.Now().Format("15:04") + ": when you end Gitbox on one computer, GitHub signs you out of it on all of them."
+	said := endedElsewhere()
 	sayf(s.env.Stderr, "gitbox: %s\n", said)
 	s.mu.Lock()
 	s.why = said
@@ -126,19 +122,6 @@ func soon(hurry context.Context, cancel func()) (stop func()) {
 		}
 	}()
 	return func() { close(over) }
-}
-
-// revoke has GitHub take the sign-in back, if there is one. Gitbox's own
-// copy is gone in every case. The end of hurry leaves it little time.
-func (s *managedSession) revoke(hurry context.Context) (*courier.Revoked, *auth.Grant) {
-	ctx, cancel := context.WithTimeout(context.Background(), signOutLimit)
-	defer cancel()
-	defer soon(hurry, cancel)()
-	r, g, err := s.github.SignOut(ctx)
-	if g != nil && err != nil {
-		r = &courier.Revoked{Result: auth.RevokeNotDone, Why: err.Error()}
-	}
-	return r, g
 }
 
 // signOut is the sign-out at the end, and says what came of it. An
@@ -167,7 +150,7 @@ func (s *managedSession) signOff() string {
 		l.hurry()
 		<-l.done
 	}
-	r, g := s.revoke(s.rush)
+	r, g := revoke(s.rush, s.github)
 	if g == nil {
 		return "Nobody is signed in to GitHub on this PC."
 	}
@@ -203,12 +186,20 @@ func (s *managedSession) signOutNow(ctx context.Context) error {
 // that they are away. It ends the session before Windows signs out or
 // shuts down.
 func (s *managedSession) watch() {
+	if s.from != nil { // it watches already
+		s.from.watchFor(s)
+		return
+	}
 	stop, err := winsys.Watch("Gitbox is making a last copy of your work", s.happened)
 	if err != nil {
-		sayf(s.env.Stderr, "gitbox: Gitbox will not notice when Windows locks or shuts down (%v). Its last copy is then the one from a few minutes before, and you have to end Gitbox yourself to sign out of GitHub.\n", err)
+		s.env.notWatched(err)
 		return
 	}
 	s.unwatch = stop
+}
+
+func (e Env) notWatched(err error) {
+	sayf(e.Stderr, "gitbox: Gitbox will not notice when Windows locks or shuts down (%v). Its last copy is then the one from a few minutes before, and you have to end Gitbox yourself to sign out of GitHub.\n", err)
 }
 
 // begun is whether the session has begun. Before that a download may be
@@ -287,10 +278,10 @@ func (l *leaving) wait(limit time.Duration) {
 	}
 }
 
-// whileIdle signs the student out once nobody has touched the PC for
-// limit, whatever program it was in: they work in Visual Studio, not in
-// Gitbox. It returns with the end of ctx.
-func (s *managedSession) whileIdle(ctx context.Context, limit time.Duration) {
+// whileIdle calls leave once nobody has touched the PC for limit, whatever
+// program it was in, while the student is signed in: they work in Visual
+// Studio, not in Gitbox. It returns with the end of ctx.
+func whileIdle(ctx context.Context, limit time.Duration, signedIn func() bool, leave func(why string)) {
 	t := time.NewTicker(idleLook)
 	defer t.Stop()
 	before := uptime()
@@ -304,7 +295,7 @@ func (s *managedSession) whileIdle(ctx context.Context, limit time.Duration) {
 		now := uptime()
 		slept := now-before > idleLook+time.Minute // and Windows did not say so
 		before = now
-		if s.github.Grant() == nil {
+		if !signedIn() {
 			since = 0
 			continue
 		}
@@ -312,7 +303,7 @@ func (s *managedSession) whileIdle(ctx context.Context, limit time.Duration) {
 			since = now
 		}
 		if slept {
-			s.leave(whySleep, true)
+			leave(whySleep)
 			continue
 		}
 		idle, err := sinceInput()
@@ -320,7 +311,7 @@ func (s *managedSession) whileIdle(ctx context.Context, limit time.Duration) {
 			continue
 		}
 		if idle >= limit && now-since >= limit {
-			s.leave(fmt.Sprintf(", because nobody had used this PC for %s", minutes(limit)), true)
+			leave(fmt.Sprintf(", because nobody had used this PC for %s", minutes(limit)))
 		}
 	}
 }

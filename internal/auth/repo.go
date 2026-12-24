@@ -22,9 +22,14 @@ var ErrNotVisible = errors.New("GitHub does not show this repository before sign
 // too many came from this network address.
 var ErrRateLimited = errors.New("GitHub's limit for requests without sign-in was reached from this network")
 
+// ErrNotAccepted means GitHub does not know the credential any more.
+var ErrNotAccepted = errors.New("GitHub no longer accepts the sign-in")
+
 const (
 	maxInstallations = 100
 	maxReachPages    = 10 // 1000 repositories per installation
+	maxNames         = 2000
+	maxFullName      = 201
 )
 
 // get sends a GET to the API and returns status and body (the caller
@@ -81,7 +86,16 @@ func rateLimited(status int, h http.Header) bool {
 // missing repository gives ErrNotVisible; a renamed one is an error,
 // because the session must name the repository it works on.
 func (f *Flow) LookupRepository(ctx context.Context, owner, repo string) (int64, error) {
-	status, h, body, err := f.get(ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo), nil)
+	return f.lookup(ctx, nil, owner, repo)
+}
+
+// LookupAs is LookupRepository for whoever tok is of.
+func (f *Flow) LookupAs(ctx context.Context, tok *Token, owner, repo string) (int64, error) {
+	return f.lookup(ctx, tok.Secret, owner, repo)
+}
+
+func (f *Flow) lookup(ctx context.Context, tok *Secret, owner, repo string) (int64, error) {
+	status, h, body, err := f.get(ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo), tok)
 	if err != nil {
 		return 0, err
 	}
@@ -89,6 +103,8 @@ func (f *Flow) LookupRepository(ctx context.Context, owner, repo string) (int64,
 	switch {
 	case status == http.StatusNotFound:
 		return 0, ErrNotVisible
+	case status == http.StatusUnauthorized && tok != nil:
+		return 0, ErrNotAccepted
 	case rateLimited(status, h):
 		return 0, ErrRateLimited
 	case status == http.StatusMovedPermanently:
@@ -114,6 +130,8 @@ type Reach struct {
 	Repositories int  // how many repositories, across installations
 	Only         bool // the session's repository is the only one
 	Includes     bool // the session's repository is among them
+	// Names are the repositories, OWNER/REPO, but no more than 2000 of them.
+	Names []string `json:",omitempty"`
 }
 
 // Reach asks GitHub which repositories tok reaches (GET
@@ -164,6 +182,9 @@ func (f *Flow) Reach(ctx context.Context, tok *Token, fullName string, id int64)
 				return nil, errors.New("GitHub's repository list changed or is malformed while it was read")
 			}
 			for _, rp := range repos.Repos {
+				if len(r.Names) < maxNames && len(rp.FullName) <= maxFullName {
+					r.Names = append(r.Names, rp.FullName)
+				}
 				if (id > 0 && rp.ID == id) || (id == 0 && strings.EqualFold(rp.FullName, fullName)) {
 					r.Includes = true
 				}
@@ -185,6 +206,9 @@ func (f *Flow) getJSON(ctx context.Context, path string, tok *Secret, v any) err
 		return err
 	}
 	defer zero(body)
+	if status == http.StatusUnauthorized {
+		return ErrNotAccepted
+	}
 	if status != http.StatusOK {
 		return fmt.Errorf("GitHub's API answered HTTP %d", status)
 	}

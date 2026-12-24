@@ -55,7 +55,7 @@ type HomeOptions struct {
 	// now. Repos are the projects the account reaches.
 	SignIn  func(ctx context.Context) (account string, err error)
 	Later   func()
-	SignOut func(ctx context.Context) error
+	SignOut func(ctx context.Context) error // Gitbox calls SignedOut before it returns
 	Repos   func(ctx context.Context) ([]string, error)
 	// Browse opens SignInPage in the user's browser.
 	Browse func() error
@@ -276,7 +276,7 @@ func (h *Home) Opened() {
 // it away.
 func (h *Home) ShowSignIn(c *SignInCode) {
 	if c != nil {
-		c = &SignInCode{URI: textsafe.Line(c.URI, 200), Code: textsafe.Line(c.Code, 40), Expires: c.Expires}
+		c = &SignInCode{URI: textsafe.Line(c.URI, 200), Code: textsafe.Line(c.Code, 40), Expires: c.Expires, Why: line(c.Why)}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -284,10 +284,26 @@ func (h *Home) ShowSignIn(c *SignInCode) {
 	h.publishLocked("signin", c)
 }
 
+// SignedIn says whose sign-in is there after a project was not opened, "" for
+// nobody's.
+func (h *Home) SignedIn(who string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if who = textsafe.Line(who, 100); who == h.account {
+		return
+	}
+	if h.account = who; who == "" {
+		h.repos, h.reposWhy = []string{}, ""
+	}
+	h.publishLocked("backup", h.backupLocked())
+	h.tellLocked()
+}
+
 // SignedOut says that the sign-in is gone, and why.
 func (h *Home) SignedOut(why string) {
 	h.mu.Lock()
 	h.account, h.repos, h.reposWhy, h.told = "", []string{}, "", line(why)
+	h.publishLocked("backup", h.backupLocked())
 	h.mu.Unlock()
 	h.Refresh()
 }
@@ -729,7 +745,6 @@ func (h *Home) disconnect(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"problem": homeProblem(err)})
 		return
 	}
-	h.SignedOut("Signed out of GitHub.")
 	h.mu.Lock()
 	b := h.backupLocked()
 	h.mu.Unlock()

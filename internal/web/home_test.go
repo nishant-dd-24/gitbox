@@ -145,7 +145,11 @@ func signsInHome(r *homeRig, o *HomeOptions) {
 		for len(yes) > 0 {
 			<-yes
 		}
-		r.ShowSignIn(&SignInCode{URI: "https://github.com/login/device", Code: fmt.Sprintf("ABCD-123%d", n), Expires: time.Now().Add(15 * time.Minute)})
+		c := &SignInCode{URI: "https://github.com/login/device", Code: fmt.Sprintf("ABCD-123%d", n), Expires: time.Now().Add(15 * time.Minute)}
+		if len(r.rows) > 0 {
+			c.Why = "Your sign-in was for wad-lab/CampusEvents only. Gitbox asks for a new one for each project."
+		}
+		r.ShowSignIn(c)
 		defer func() { r.ShowSignIn(nil) }()
 		if n == 1 {
 			select {
@@ -160,7 +164,7 @@ func signsInHome(r *homeRig, o *HomeOptions) {
 	}
 	o.Later = func() { yes <- true }
 	o.Browse = func() error { r.say("browser"); return nil }
-	o.SignOut = func(context.Context) error { r.say("signout"); return nil }
+	o.SignOut = func(context.Context) error { r.say("signout"); r.SignedOut("Signed out of GitHub."); return nil }
 	o.Repos = func(context.Context) ([]string, error) { return r.repos, nil }
 }
 

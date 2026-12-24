@@ -48,7 +48,7 @@ func (c *Client) Close() error {
 // Alive is false after Close, or once the courier was found gone.
 func (c *Client) Alive() bool { return !c.dead.Load() }
 
-// Open tells the courier which repository it is for.
+// Open tells the courier which repository it is for; without one, Bind does.
 func (c *Client) Open(ctx context.Context, set Settings) error {
 	set.Version = Version
 	_, err := c.ask(ctx, ask{Op: opOpen, Open: &set}, nil, nil, nil)
@@ -58,6 +58,28 @@ func (c *Client) Open(ctx context.Context, set Settings) error {
 // SignIn runs the device flow. shown gets the code that the user types.
 func (c *Client) SignIn(ctx context.Context, shown func(Code)) (*auth.Grant, error) {
 	a, err := c.ask(ctx, ask{Op: opSignIn}, nil, nil, shown)
+	if err != nil {
+		return nil, err
+	}
+	if a.Grant == nil {
+		return nil, c.gone(errFrame)
+	}
+	return a.Grant, nil
+}
+
+// List are the repositories to choose from, OWNER/REPO, while the courier has
+// none.
+func (c *Client) List(ctx context.Context) ([]string, error) {
+	a, err := c.ask(ctx, ask{Op: opList}, nil, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	return a.Repos, nil
+}
+
+// Bind chooses the courier's repository, if Open named none. That works once.
+func (c *Client) Bind(ctx context.Context, b Binding) (*auth.Grant, error) {
+	a, err := c.ask(ctx, ask{Op: opBind, Bind: &b}, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}

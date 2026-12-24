@@ -1408,7 +1408,7 @@ const scenarios = {
     expect(!shown().includes("access denied") || doc.body.querySelector("details"), "the details are put away");
     audit("home, not opened");
     await press("Get another project from GitHub");
-    await until("the code", () => has("ABCD-1231"));
+    await until("the code", () => has("ABCD-1231") && has("Gitbox asks for a new one for each project."));
     await press("Not now");
     await until("the list again", () => headline() === "Projects on this PC");
     await press("Get another project from GitHub");

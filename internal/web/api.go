@@ -179,6 +179,7 @@ type SignInCode struct {
 	URI     string    `json:"uri"`
 	Code    string    `json:"code"`
 	Expires time.Time `json:"expires"`
+	Why     string    `json:"why,omitempty"` // it is needed once more; one sentence or two
 }
 
 type event struct {
