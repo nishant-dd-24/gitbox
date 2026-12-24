@@ -46,6 +46,7 @@ type server struct {
 	// last answer did not come, or not all of it.
 	refused *broker.PushRefused
 	lost    error
+	ended   bool // GitHub does not know the credential any more
 }
 
 // question is one that is being answered.
@@ -223,7 +224,7 @@ func (s *server) open(set *Settings) error {
 	}
 	log := logx.New(noteLog{s.out}, logx.LevelInfo)
 	b := &broker.Broker{Owner: set.Owner, Repo: set.Repo, Upstream: s.place.Git, Transport: tr, Log: log,
-		Refused: func(p *broker.PushRefused) { s.refused = p }, Lost: func(err error) { s.lost = err }}
+		Refused: func(p *broker.PushRefused) { s.refused = p }, Lost: func(err error) { s.lost = err }, Ended: func() { s.ended = true }}
 	if err := b.Prepare(); err != nil {
 		return err
 	}
@@ -335,7 +336,7 @@ func (s *server) gitRequest(q *question) error {
 		}
 		defer s.git.ClearGrants()
 	}
-	s.refused, s.lost = nil, nil
+	s.refused, s.lost, s.ended = nil, nil, false
 	w := &reply{out: s.out, head: http.Header{}, status: http.StatusOK}
 	err = serve(s.git, w, r)
 	switch {
@@ -343,6 +344,11 @@ func (s *server) gitRequest(q *question) error {
 		return err
 	case q.ctx.Err() != nil:
 		return context.Cause(q.ctx)
+	case s.ended:
+		if err := s.wipe(); err != nil {
+			return err
+		}
+		return &Problem{SignedOut, "GitHub no longer accepts the sign-in"}
 	case s.refused != nil:
 		return &Problem{Refused, s.refused.Error()}
 	case w.err != nil:

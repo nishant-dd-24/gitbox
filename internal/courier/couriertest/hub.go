@@ -96,6 +96,10 @@ func (h *Hub) SignIns() int { h.mu.Lock(); defer h.mu.Unlock(); return h.signIns
 // Revoked is whether Gitbox had the sign-in taken back.
 func (h *Hub) Revoked() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.revoked }
 
+// EndSignIn is what a session on another computer does when it ends: GitHub
+// revokes all of the user's sign-ins to the app.
+func (h *Hub) EndSignIn() { h.mu.Lock(); h.revoked = true; h.mu.Unlock() }
+
 // Requests are the paths asked for so far.
 func (h *Hub) Requests() []string {
 	h.mu.Lock()

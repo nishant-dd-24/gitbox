@@ -197,7 +197,11 @@ func (r Revocation) Report(why string, k Kind, expires time.Time) (line, reason 
 	}
 	switch r {
 	case RevokeConfirmed:
-		return "remote revocation of the GitHub credential: confirmed; GitHub no longer accepts it (" + notice + ").", ""
+		line = "remote revocation of the GitHub credential: confirmed; GitHub no longer accepts it (" + notice + ")."
+		if k == KindApp { // seen on GitHub on 24 Dec 2026; its documentation does not say so
+			line += " GitHub ends all of your Gitbox sign-ins together: sessions on your other computers need a new one."
+		}
+		return line, ""
 	case RevokeRequested:
 		return "remote revocation of the GitHub credential: requested (GitHub accepted it; " + notice + "), not confirmed yet: " + why + ". " + unrevokedAdvice(k, expires, "If GitHub does not carry it out, "), "requested, not confirmed yet"
 	}

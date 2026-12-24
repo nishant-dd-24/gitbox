@@ -293,6 +293,38 @@ func TestPrivateProject(t *testing.T) {
 	if o.hub.SignIns() != 1 || o.gh.Grant() == nil || o.gh.Grant().Who.Login != "octo-student" {
 		t.Errorf("%d sign-ins, %+v", o.hub.SignIns(), o.gh.Grant())
 	}
+	// The user ended Gitbox on another computer, and GitHub this sign-in
+	// with it: whatever they want next asks for a new one.
+	ended := 0
+	o.gh.Ended = func() { ended++ }
+	s := o.begin(nil)
+	for i, op := range []func(){
+		func() { o.must(gitop.Request{Op: gitop.OpFetch}) },
+		func() {
+			o.write("a.txt", "2\r\n")
+			if err := s.CopyNow(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Backups.send(t.Context(), true); !errors.Is(err, ErrLater) || o.gh.Grant() != nil {
+				t.Errorf("a backup with a dead sign-in: %v, %+v", err, o.gh.Grant())
+			}
+			if st := s.Backups.State(); st.Account != "" || st.Trouble != "" || !s.Backups.Waiting() {
+				t.Errorf("the backup's state: %+v", st)
+			}
+			o.must(gitop.Request{Op: gitop.OpFetch})
+			if err := s.Backups.send(t.Context(), true); err != nil {
+				t.Errorf("the backup after a new sign-in: %v", err)
+			}
+		},
+	} {
+		o.hub.EndSignIn()
+		if op(); ended != i+1 || o.hub.SignIns() != i+2 || o.gh.Grant() == nil {
+			t.Errorf("%d: told %d times, %d sign-ins, %+v", i, ended, o.hub.SignIns(), o.gh.Grant())
+		}
+	}
+	if err := s.End(t.Context()); err != nil {
+		t.Error(err)
+	}
 	// Not a repository of this account's.
 	other := o.github()
 	other.Settings.Repo = "Secret"

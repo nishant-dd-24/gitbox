@@ -108,6 +108,7 @@ const (
 	Expired    = "expired"      // nobody typed the code in time
 	NoClient   = "no-client"    // no GitHub app is configured
 	NoSignIn   = "no-sign-in"   // it needs the credential, and there is none
+	SignedOut  = "signed-out"   // GitHub does not know the credential any more
 	Refused    = "refused"      // GitHub, or the rules for pushes, said no
 	Offline    = "offline"      // GitHub cannot be reached
 	OutOfOrder = "out-of-order" // not a question for now, or not one at all

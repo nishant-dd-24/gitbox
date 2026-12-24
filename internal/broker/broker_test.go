@@ -197,6 +197,28 @@ func TestBrokerUpstreamAnswers(t *testing.T) {
 	}
 }
 
+// GitHub knows the credential no more, or knows it and shows it nothing.
+func TestBrokerSignInEnded(t *testing.T) {
+	h := newHarness(t, true)
+	ended := 0
+	h.b.Ended = func() { ended++ }
+	for _, c := range []struct {
+		status, ended int
+		says          string
+	}{{http.StatusUnauthorized, 1, "no longer accepts this session's sign-in"}, {http.StatusNotFound, 0, "refused access to Octo/hello"},
+		{http.StatusForbidden, 0, "refused access to Octo/hello"}} {
+		ended = 0
+		h.reply = func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("WWW-Authenticate", `Basic realm="GitHub"`)
+			w.WriteHeader(c.status)
+		}
+		resp, body := h.do("GET", "/octo/hello.git/info/refs?service=git-receive-pack", nil, "")
+		if resp.StatusCode != http.StatusForbidden || resp.Header.Get("WWW-Authenticate") != "" || !strings.Contains(body, c.says) || ended != c.ended {
+			t.Errorf("%d: %d %v %q, ended %d times", c.status, resp.StatusCode, resp.Header, body, ended)
+		}
+	}
+}
+
 func TestBrokerWipedToken(t *testing.T) {
 	h := newHarness(t, true)
 	h.b.Token.Wipe()

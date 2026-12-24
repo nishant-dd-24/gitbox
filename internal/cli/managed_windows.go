@@ -113,6 +113,7 @@ func (s *managedSession) newGitHub(repo string, cfg *config.Config) (*managed.Gi
 			show(c)
 		},
 		Signed: func(g *auth.Grant) { s.signedIn(repo, g) },
+		Ended:  s.endedElsewhere,
 		Notice: func(m string) { sayf(s.env.Stderr, "gitbox: %s.\n", textsafe.Line(m, 500)) },
 	}, nil
 }

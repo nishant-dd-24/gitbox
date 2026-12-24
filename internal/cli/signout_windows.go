@@ -99,6 +99,16 @@ func (s *managedSession) goAway(ctx context.Context, why string) {
 	s.mu.Unlock()
 }
 
+// endedElsewhere says that GitHub has ended the sign-in by itself.
+func (s *managedSession) endedElsewhere() {
+	said := "You were signed out of GitHub, noticed at " + time.Now().Format("15:04") + ": when you end Gitbox on one computer, GitHub signs you out of it on all of them."
+	sayf(s.env.Stderr, "gitbox: %s\n", said)
+	s.mu.Lock()
+	s.why = said
+	s.mu.Unlock()
+	s.backedUp()
+}
+
 // soon calls cancel a moment after the end of hurry, unless stop comes
 // first.
 func soon(hurry context.Context, cancel func()) (stop func()) {
@@ -166,7 +176,11 @@ func (s *managedSession) signOff() string {
 	s.signedOff = line
 	s.mu.Unlock()
 	if left == "" {
-		return "You are signed out of GitHub, and GitHub no longer accepts the sign-in from this PC."
+		said := "You are signed out of GitHub, and GitHub no longer accepts the sign-in from this PC."
+		if g.Kind == auth.KindApp {
+			said += " It ends all of your Gitbox sign-ins together: on another computer you sign in again."
+		}
+		return said
 	}
 	said := "You are signed out: nobody can use your sign-in on this PC any more. GitHub has not confirmed the end of it"
 	if !g.Expires.IsZero() {

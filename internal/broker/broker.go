@@ -55,6 +55,10 @@ type Broker struct {
 	// Lost, if set, is told why GitHub could not be reached, or why its
 	// answer broke off.
 	Lost func(error)
+	// Ended, if set, is told that GitHub does not know the credential any
+	// more. That happens in the middle of a session: GitHub ends all of a
+	// user's sign-ins to an app when one of them is revoked.
+	Ended func()
 	// OnFailure, if set, is called once if the broker stops serving other
 	// than by Close, or a request's handler panics (PLAN 9.2).
 	OnFailure func(error)
@@ -338,8 +342,16 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	switch {
+	case resp.StatusCode == http.StatusUnauthorized && b.Token != nil:
+		// GitHub says 404 to a user without access, and 401 only to a
+		// credential that it does not know. Never pass 401 on: git would
+		// ask for a password inside the sandbox.
+		if b.Ended != nil {
+			b.Ended()
+		}
+		b.refuse(w, r, http.StatusForbidden, "GitHub no longer accepts this session's sign-in. It ends when another Gitbox session of the same account ends; to sign in again, start a new session")
+		return
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound:
-		// Never pass 401 on: git would ask for a password inside the sandbox.
 		msg := "GitHub refused access to " + b.Owner + "/" + b.Repo
 		if b.Token == nil {
 			msg += " (no GitHub sign-in in this session)"

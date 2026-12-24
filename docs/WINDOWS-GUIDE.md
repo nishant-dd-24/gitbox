@@ -100,6 +100,10 @@ If you just walk away, Gitbox signs you out by itself:
 Your project stays open on the PC until you remove it. When you are back,
 choose **Sign in to GitHub** on the page.
 
+GitHub signs you out of Gitbox on every computer at once. If you end it in the
+lab while it is still open at home, the page at home says that you were signed
+out and since when your work there is not backed up. Sign in again there.
+
 ## On another PC, or after a crash
 
 Open Gitbox and the same project there. When you sign in and GitHub has a

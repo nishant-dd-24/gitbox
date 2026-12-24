@@ -26,7 +26,7 @@ func TestRevocationReport(t *testing.T) {
 		want, not []string
 	}{
 		{auth.RevokeConfirmed, nil, app, true,
-			[]string{"remote revocation of the GitHub credential: confirmed", "no longer accepts it", "emails you"},
+			[]string{"remote revocation of the GitHub credential: confirmed", "no longer accepts it", "emails you", "on your other computers need a new one"},
 			[]string{"stops working", "not done", "settings"}},
 		{auth.RevokeRequested, errors.New("GitHub accepted it, and the credential still worked when last checked"), app, false,
 			[]string{"requested (GitHub accepted it;", "not confirmed yet", "If GitHub does not carry it out, this GitHub App credential stops working at 12:30", "github.com/settings/apps/authorizations"},

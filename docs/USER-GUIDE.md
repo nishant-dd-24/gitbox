@@ -342,7 +342,10 @@ of your Git configuration: your own `git push` keeps using whatever
 credentials you already had.
 
 **When the session ends**, Gitbox asks GitHub to withdraw the credential
-and says whether GitHub confirmed it. GitHub emails you each time.
+and says whether GitHub confirmed it. GitHub emails you each time. With a
+GitHub App it ends all of your Gitbox sign-ins together, so a session that
+is still open, here or on another computer, needs a new one. This holds in
+both modes.
 Confirmation means GitHub no longer accepts it; otherwise Gitbox says when
 it stops working (8 hours for a GitHub App sign-in) or, for the OAuth App
 fallback, where to withdraw it in GitHub's settings. If Gitbox is killed,

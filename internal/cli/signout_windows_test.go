@@ -101,7 +101,20 @@ func TestManagedSignsOut(t *testing.T) {
 		if c.name == "lock" { // and the student is back
 			b.post("/api/backup/signin")
 			until(t, "signed in again", func() bool { return strings.HasPrefix(b.backup(), "Backed up to GitHub") })
+			// They end Gitbox on another computer, and GitHub every
+			// sign-in with it. The next backup notices.
+			l.hub.EndSignIn()
+			write(t, page, "after the end elsewhere\r\n")
 			b.post("/api/backup/signout")
+			if got := b.backup(); !strings.HasPrefix(got, "You were signed out of GitHub, noticed at ") || !strings.Contains(got, "what came later is only on this PC") {
+				t.Errorf("signed out from elsewhere: %s", got)
+			}
+			b.post("/api/backup/signin")
+			until(t, "signed in once more", func() bool { return strings.HasPrefix(b.backup(), "Backed up to GitHub") })
+			b.post("/api/backup/signout")
+			if got := onGitHub(); got != "after the end elsewhere" {
+				t.Errorf("the backup after signing in once more has %q", got)
+			}
 			if got := b.backup(); !strings.HasPrefix(got, "Gitbox signed out of GitHub at ") || strings.Contains(got, "because") || !l.hub.Revoked() {
 				t.Errorf("their own sign-out: %s", got)
 			}

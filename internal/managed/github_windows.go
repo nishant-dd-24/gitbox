@@ -27,6 +27,9 @@ type GitHub struct {
 	Show func(*courier.Code)
 	// Signed hears of each sign-in that worked.
 	Signed func(*auth.Grant)
+	// Ended hears that GitHub no longer accepts the sign-in, which is gone
+	// here by then. The user can sign in again.
+	Ended func()
 	// Log hears what the courier writes into the log.
 	Log func(string)
 	// Notice hears what the user should know; Progress how many bytes of
@@ -178,7 +181,23 @@ func (g *GitHub) quietly(ctx context.Context, give bool, do func(ctx context.Con
 	if g.Grant() == nil { // it ran out just now
 		return ErrLater
 	}
-	return do(ctx, c, grant.Who)
+	if err = do(ctx, c, grant.Who); g.ended(err) {
+		return ErrLater
+	}
+	return err
+}
+
+// ended is whether err says that GitHub no longer accepts the sign-in. It
+// is then forgotten here too.
+func (g *GitHub) ended(err error) bool {
+	if !courier.IsProblem(err, courier.SignedOut) {
+		return false
+	}
+	g.drop()
+	if g.Ended != nil {
+		g.Ended()
+	}
+	return true
 }
 
 // SignIn has the user sign in, if they are not.
@@ -246,15 +265,19 @@ func (g *GitHub) with(ctx context.Context, signedIn bool, do func(ctx context.Co
 		if err != nil {
 			return err
 		}
-		if err := do(ctx, c); !courier.IsProblem(err, courier.NoSignIn) {
+		if err := do(ctx, c); !g.ended(err) && !courier.IsProblem(err, courier.NoSignIn) {
 			return err
 		}
 	}
-	c, err := g.signIn(ctx)
-	if err != nil {
-		return err
+	for again := true; ; again = false {
+		c, err := g.signIn(ctx)
+		if err != nil {
+			return err
+		}
+		if err = do(ctx, c); !g.ended(err) || !again {
+			return err
+		}
 	}
-	return do(ctx, c)
 }
 
 // Away keeps the user from beginning anything with GitHub, and ends a
@@ -618,7 +641,7 @@ func (e *NetworkError) Unwrap() error { return e.Err }
 
 // SignIn is whether the sign-in is what did not work.
 func (e *NetworkError) SignIn() bool {
-	for _, k := range []string{courier.Denied, courier.Expired, courier.NoClient, courier.NoSignIn} {
+	for _, k := range []string{courier.Denied, courier.Expired, courier.NoClient, courier.NoSignIn, courier.SignedOut} {
 		if courier.IsProblem(e.Err, k) {
 			return true
 		}
@@ -644,6 +667,8 @@ func (e *NetworkError) Plain() (what, safe, next string) {
 			"Whoever installed Gitbox has to put the client ID of a GitHub app into its configuration (auth.client_id)."
 	case errors.Is(e.Err, courier.ErrGone):
 		return "The part of Gitbox that holds your GitHub sign-in has stopped, and the sign-in is gone with it.", safe, "Try again; you sign in once more."
+	case courier.IsProblem(e.Err, courier.SignedOut):
+		return "GitHub no longer accepts your sign-in.", safe, "Sign in again, then try once more."
 	case courier.IsProblem(e.Err, courier.Offline):
 		return "Gitbox cannot reach GitHub.", safe, "Check the internet connection, then try again."
 	case courier.IsProblem(e.Err, courier.Refused), courier.IsProblem(e.Err, courier.NoSignIn):
