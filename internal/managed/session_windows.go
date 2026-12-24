@@ -45,6 +45,7 @@ type Session struct {
 	// soon asks for a copy and backup before the clock does, and up for
 	// what is left to do on GitHub.
 	soon, up     chan struct{}
+	ask          chan struct{} // for news
 	typedLock    sync.Mutex
 	typed        []Typing // by earlier sessions, newest first
 	finish, once sync.Once
@@ -75,7 +76,7 @@ func (p *Project) Start(ctx context.Context, o StartOptions) (_ *Session, err er
 	if err != nil {
 		return nil, err
 	}
-	s := &Session{Project: p, ID: id, notice: o.Notice, stop: func() {}, soon: make(chan struct{}, 1), up: make(chan struct{}, 1)}
+	s := &Session{Project: p, ID: id, notice: o.Notice, stop: func() {}, soon: make(chan struct{}, 1), up: make(chan struct{}, 1), ask: make(chan struct{}, 1)}
 	if s.notice == nil {
 		s.notice = func(string) {}
 	}
@@ -138,6 +139,7 @@ func (p *Project) Start(ctx context.Context, o StartOptions) (_ *Session, err er
 		if g := p.LastOnGitHub(); g != nil {
 			s.Backups.state.Before = g.Time
 		}
+		s.Backups.hold = s.still
 		s.Runner.After = func() { poke(s.soon) }
 		s.Runner.BeforeWrite = func(ctx context.Context, name string) error {
 			err := s.Copies.BeforeWrite(ctx, name)
@@ -155,10 +157,12 @@ func (p *Project) Start(ctx context.Context, o StartOptions) (_ *Session, err er
 			s.Backups.todo()
 			s.Backups.update(func(*BackupState) {})
 			poke(s.soon)
+			poke(s.ask)
 		}
 		o.GitHub.state.Unlock()
 		if o.GitHub.Grant() != nil {
 			poke(s.soon)
+			poke(s.ask)
 		}
 	}
 	if o.Every > 0 {
@@ -182,13 +186,36 @@ func poke(c chan struct{}) {
 // backupPause is the least time between two copies that are asked for.
 var backupPause = time.Minute
 
+// newsEvery is how often GitHub is asked what others uploaded, and newsAgain
+// when, after the user wanted something of GitHub's just then.
+var newsEvery, newsAgain = 5 * time.Minute, 10 * time.Second
+
 // sendAll does what is to be done on GitHub. What did not work is tried
-// again after the next copy.
+// again after the next copy. It also asks for news, while somebody is
+// signed in.
 func (s *Session) sendAll(ctx context.Context) {
+	look := time.NewTimer(newsEvery)
+	defer look.Stop()
+	news := func() {
+		if s.Backups.GitHub.Grant() == nil {
+			return // signing in asks
+		}
+		if err := s.Backups.news(ctx); errors.Is(err, errYield) {
+			look.Reset(newsAgain)
+			return
+		}
+		look.Reset(newsEvery)
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.ask:
+			news()
+			continue
+		case <-look.C:
+			news()
+			continue
 		case <-s.up:
 		}
 		if err := s.Backups.send(ctx, true); errors.Is(err, errAgain) || errors.Is(err, errYield) {
@@ -254,26 +281,36 @@ func (s *Session) CopyNow(ctx context.Context) error {
 // and waits until GitHub has it. A change under way comes first. The end
 // of ctx ends the waiting and the backup, not the copy.
 func (s *Session) BackUpNow(ctx context.Context) error {
+	release, err := s.still(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.Copies.Take(context.WithoutCancel(ctx), recovery.ReasonPeriodic)
+	if err == nil {
+		s.gather(ctx)
+	}
+	release()
+	if err != nil {
+		return err
+	}
+	return s.upload(ctx)
+}
+
+// still waits until nobody changes the project, and keeps it so until
+// release is called.
+func (s *Session) still(ctx context.Context) (release func(), err error) {
 	for !s.Runner.writing.TryLock() {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
 	if s.Runner.over {
 		s.Runner.writing.Unlock()
-		return ErrEnded
+		return nil, ErrEnded
 	}
-	_, err := s.Copies.Take(context.WithoutCancel(ctx), recovery.ReasonPeriodic)
-	if err == nil {
-		s.gather(ctx)
-	}
-	s.Runner.writing.Unlock()
-	if err != nil {
-		return err
-	}
-	return s.upload(ctx)
+	return s.Runner.writing.Unlock, nil
 }
 
 // prepare makes a backup of the copy just made, and has it sent. The

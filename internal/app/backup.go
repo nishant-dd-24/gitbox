@@ -91,6 +91,10 @@ type BackupState struct {
 	// Why is how Gitbox came to sign out, a sentence; "" if it did not.
 	Why     string
 	Earlier []EarlierBackup
+	// Checked is when Gitbox last looked by itself what others uploaded, and
+	// News how often there was something: the status is another one then.
+	Checked time.Time
+	News    int
 }
 
 // EarlierBackup is a backup of the same user's that is not in the project.

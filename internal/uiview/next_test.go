@@ -112,6 +112,7 @@ func TestNextFacts(t *testing.T) {
 		want map[string]string
 	}{
 		{"quiet", func(w *Work) {}, map[string]string{"saved": "ok: Everything is in a checkpoint", "backup": "ok: Today at 13:23, with everything", "shared": "ok: Every checkpoint is on GitHub", "team": "ok: Nothing new today at 13:23 [Get latest]"}},
+		{"quiet, and nobody looked for a while", func(w *Work) { w.Now = w.Checked.Add(16 * time.Minute) }, map[string]string{"team": "todo: Not looked at since today at 13:23 [Get latest]"}},
 		{"a day of work", func(w *Work) { w.Status.Files, w.Status.Ahead, w.Checked = changed(8), 2, time.Time{} }, map[string]string{"saved": "todo: 8 files are in no checkpoint yet", "shared": "todo: 2 checkpoints to upload [Upload]", "team": "todo: Not looked at since you opened Gitbox [Get latest]"}},
 		{"the main button is not there twice", func(w *Work) { w.Status.Ahead = 2 }, map[string]string{"shared": "todo: 2 checkpoints to upload"}},
 		{"unsaved", func(w *Work) { w.Editor.Unsaved = []app.UnsavedFile{{Path: `Web\Register.aspx.cs`}} }, map[string]string{"saved": "look: Register.aspx.cs is not saved in Visual Studio [Save it there]"}},

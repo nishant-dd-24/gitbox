@@ -193,6 +193,9 @@ func (g *GitHub) quietly(ctx context.Context, give bool, do func(ctx context.Con
 	if err = do(ctx, c, grant.Who); g.ended(err) {
 		return ErrLater
 	}
+	if err != nil && errors.Is(context.Cause(ctx), errYield) {
+		return errYield
+	}
 	return err
 }
 
@@ -455,13 +458,20 @@ const (
 func (p *Project) Fetch(ctx context.Context, g *GitHub) (string, error) {
 	head := ""
 	err := g.with(ctx, false, func(ctx context.Context, c *courier.Client) (err error) {
-		head, err = p.fetch(ctx, g, c)
+		head, err = p.fetch(ctx, g, c, nil)
 		return err
 	})
 	return head, err
 }
 
-func (p *Project) fetch(ctx context.Context, g *GitHub, c *courier.Client) (string, error) {
+// fetch does it. One that nobody asked for has a hold: it says nothing, and
+// waits with hold until no command changes the project, as Git's lock files
+// would stop that one.
+func (p *Project) fetch(ctx context.Context, g *GitHub, c *courier.Client, hold func(context.Context) (func(), error)) (string, error) {
+	progress := g.Progress
+	if hold != nil {
+		progress = nil
+	}
 	there, err := listRefs(ctx, c, fetchService)
 	if err != nil {
 		return "", err
@@ -490,7 +500,7 @@ func (p *Project) fetch(ctx context.Context, g *GitHub, c *courier.Client) (stri
 		seen[winsys.UpperName(mine)] = mine
 		want[mine] = there.refs[name]
 	}
-	if len(cannot) > 0 {
+	if len(cannot) > 0 && hold == nil {
 		g.notice("Windows cannot hold these branches of GitHub's beside the others, so they are left out: %s", some(cannot))
 	}
 
@@ -509,7 +519,7 @@ func (p *Project) fetch(ctx context.Context, g *GitHub, c *courier.Client) (stri
 		}
 	}
 	if len(lines) > 0 {
-		if _, _, err := p.relay(ctx, c, fetchService, there, lines, g.Progress,
+		if _, _, err := p.relay(ctx, c, fetchService, there, lines, progress,
 			"fetch-pack", "--stateless-rpc", "--stdin", "--thin", "--no-progress", "https://github.com/"+p.Repo+".git"); err != nil {
 			return "", err
 		}
@@ -518,6 +528,13 @@ func (p *Project) fetch(ctx context.Context, g *GitHub, c *courier.Client) (stri
 		if _, err := p.feed(ctx, strings.Join(tips, "\n")+"\n", transferLimit, "rev-list", "--objects", "--stdin", "--not", "--all", "--quiet"); err != nil {
 			return "", fmt.Errorf("the download is not complete: %w", err)
 		}
+	}
+	if hold != nil && len(gone)+len(moved) > 0 {
+		release, err := hold(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer release()
 	}
 	// A new branch a/b cannot stand beside one a that is gone.
 	for _, change := range [][]string{gone, moved} {

@@ -34,6 +34,8 @@ type Backups struct {
 	Session string
 	// Changed hears of each new State; may be nil.
 	Changed func(BackupState)
+	// hold waits until nobody changes the project, and keeps it so.
+	hold func(context.Context) (release func(), err error)
 
 	mu    sync.Mutex
 	state BackupState
@@ -55,6 +57,10 @@ type BackupState struct {
 	Trouble string    // why the last try did not work
 	Before  time.Time // GitHub had the work as it was then, before this session; zero: not known
 	Found   []FoundBackup
+	// Checked is when GitHub was last asked what others uploaded, and News
+	// how often there was something: what this PC knows is then another.
+	Checked time.Time
+	News    int
 }
 
 // FoundBackup is an earlier backup of the same student's.
@@ -572,7 +578,7 @@ func (b *Backups) send(ctx context.Context, give bool) error {
 			}
 			if !all {
 				// GitHub has less than this PC thought.
-				if _, err := b.Project.fetch(ctx, b.GitHub, c); err != nil {
+				if _, err := b.Project.fetch(ctx, b.GitHub, c, b.hold); err != nil {
 					return err
 				}
 				return errAgain
@@ -599,6 +605,33 @@ func (b *Backups) send(ctx context.Context, give bool) error {
 		b.trouble(err)
 	}
 	return err
+}
+
+// news asks GitHub what others uploaded, and brings what this PC needs to
+// tell of it. The project's files and its own branches stay as they are.
+func (b *Backups) news(ctx context.Context) error {
+	p, moved := b.Project, false
+	err := b.GitHub.quietly(ctx, true, func(ctx context.Context, c *courier.Client, _ auth.Account) error {
+		was, err := p.tracked(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err := p.fetch(ctx, b.GitHub, c, b.hold); err != nil {
+			return err
+		}
+		is, err := p.tracked(ctx)
+		moved = err == nil && !maps.Equal(was, is)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	b.update(func(s *BackupState) {
+		if s.Checked = time.Now(); moved {
+			s.News++
+		}
+	})
+	return nil
 }
 
 // errAgain: the files must be looked at again first.

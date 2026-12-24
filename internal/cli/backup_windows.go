@@ -61,7 +61,7 @@ func (s *managedSession) backup(a *app.App) *app.BackupLink {
 func (s *managedSession) backupState() app.BackupState {
 	st := s.Backups.State()
 	out := app.BackupState{Repo: s.repo, Editor: visualStudioName, CanSign: s.canSign, Account: st.Account, Time: st.Time, All: st.All,
-		Branch: st.Branch, Unsaved: st.Unsaved, Left: st.Left, Trouble: st.Trouble, Before: st.Before}
+		Branch: st.Branch, Unsaved: st.Unsaved, Left: st.Left, Trouble: st.Trouble, Before: st.Before, Checked: st.Checked, News: st.News}
 	s.mu.Lock()
 	out.Why = s.why
 	s.mu.Unlock()

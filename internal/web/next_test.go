@@ -159,3 +159,44 @@ func TestAPINextCombining(t *testing.T) {
 		t.Errorf("%s", s)
 	}
 }
+
+// Gitbox looks at GitHub by itself: the page hears of news once, and says
+// when that was.
+func TestAPINews(t *testing.T) {
+	b := app.BackupState{Repo: "wad-lab/CampusEvents", Editor: "Visual Studio", CanSign: true, Account: "asha-k", Time: time.Now(), All: true}
+	r := newAPIRig(t, func(o *Options) {
+		managedPage(o)
+		o.Backup = &app.BackupLink{State: func() app.BackupState { return b }}
+	})
+	r.ws.st.Files, r.ws.st.Ahead = nil, 0
+	_, st := r.call("GET", "/api/status", nil)
+	if s := text(st["next"]); !strings.Contains(s, "Not looked at since you opened Gitbox") {
+		t.Errorf("%s", s)
+	}
+	ch := make(chan event, 20)
+	r.api.mu.Lock()
+	r.api.subs[ch] = true
+	r.api.mu.Unlock()
+	heard := func() string {
+		r.api.ShowBackup()
+		var kinds []string
+		for len(ch) > 0 {
+			kinds = append(kinds, (<-ch).kind)
+		}
+		return strings.Join(kinds, " ")
+	}
+	b.Checked = time.Now()
+	if k := heard(); k != "backup next" {
+		t.Errorf("nothing new: %s", k)
+	}
+	if s := text(r.api.step()); !strings.Contains(s, "Nothing new today at") {
+		t.Errorf("%s", s)
+	}
+	b.News++
+	if k := heard(); k != "backup next changed" {
+		t.Errorf("news: %s", k)
+	}
+	if k := heard(); k != "backup next" {
+		t.Errorf("told already: %s", k)
+	}
+}

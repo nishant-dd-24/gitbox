@@ -30,6 +30,7 @@ type seen struct {
 	// the sign-in off.
 	checked time.Time
 	later   bool
+	team    int // how often Gitbox itself had found news, when last told
 	second  *app.SecondHistory
 }
 
@@ -91,7 +92,9 @@ func (a *API) step() *uiview.Step {
 	w.Now, w.Me, w.Opens = a.o.Now(), a.o.App.Me(), a.opens()
 	if a.o.Backup != nil {
 		b := a.o.Backup.State()
-		w.Backup = &b
+		if w.Backup = &b; b.Checked.After(w.Checked) {
+			w.Checked = b.Checked
+		}
 	}
 	s := uiview.Next(w)
 	if a.plain() {
@@ -112,6 +115,15 @@ func (a *API) restate() {
 	if s := a.step(); s != nil {
 		a.publish("next", s)
 	}
+}
+
+// found is whether there is news from GitHub that the page has not heard of.
+func (a *API) found(news int) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	is := news != a.seen.team
+	a.seen.team = news
+	return is
 }
 
 // asked notes that GitHub was asked what it has: an operation that reached

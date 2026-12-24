@@ -312,6 +312,9 @@ func (a *API) ShowBackup() {
 		a.whoIsHere()
 		a.publish("backup", b)
 		a.restate()
+		if n := a.o.Backup.State().News; a.found(n) {
+			a.publish("changed", true)
+		}
 	}
 }
 

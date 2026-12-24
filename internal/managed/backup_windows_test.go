@@ -638,3 +638,99 @@ func TestBackupByItself(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// What others upload is known a few minutes later, and no file changes.
+func TestNews(t *testing.T) {
+	was, again := newsEvery, newsAgain
+	newsEvery, newsAgain = 100*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { newsEvery, newsAgain = was, again })
+	o := newOnline(t)
+	o.teammate("main", map[string]string{"a.txt": "1\n", "b.txt": "1\n"})
+	o.clone()
+	o.write("a.txt", "mine\r\n")
+	self, _ := os.Executable()
+	s, err := o.p.Start(context.Background(), StartOptions{Self: self, Every: time.Hour, GitHub: o.gh, Backup: true, Backed: func(BackupState) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.End(context.Background()) })
+	o.run = s.Runner
+	until := func(what string, ok func(st BackupState) bool) {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); !ok(s.Backups.State()); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: %+v", what, s.Backups.State())
+			}
+		}
+	}
+	head := o.at(o.p.Folder, "--git-dir="+o.p.GitDir(), "rev-parse", "HEAD")
+
+	// Nobody is signed in: GitHub hears nothing.
+	before := len(o.hub.Requests())
+	o.teammate("main", map[string]string{"b.txt": "2\n"})
+	time.Sleep(400 * time.Millisecond)
+	if n := len(o.hub.Requests()); n != before || !s.Backups.State().Checked.IsZero() {
+		t.Errorf("%d requests while nobody is signed in: %q", n-before, o.hub.Requests()[before:])
+	}
+
+	o.signIn()
+	until("news that was there", func(st BackupState) bool { return st.News == 1 && !st.Checked.IsZero() })
+	at := s.Backups.State().Checked
+	until("nothing new", func(st BackupState) bool { return st.Checked.After(at) })
+	if st := s.Backups.State(); st.News != 1 {
+		t.Errorf("there was nothing new: %+v", st)
+	}
+	o.teammate("main", map[string]string{"c.txt": "3\n"})
+	until("news that comes", func(st BackupState) bool { return st.News == 2 })
+	st := o.must(gitop.Request{Op: gitop.OpStatus}).Status
+	if st.Behind != 2 || st.Head != head || len(st.Files) != 1 || o.read("b.txt") != "1\r\n" {
+		t.Errorf("the project: %+v, b.txt %q", st, o.read("b.txt"))
+	}
+
+	// Without a connection it is as it was, with the time of the last look.
+	o.hub.Close()
+	time.Sleep(200 * time.Millisecond)
+	at = s.Backups.State().Checked
+	time.Sleep(400 * time.Millisecond)
+	if st := s.Backups.State(); !st.Checked.Equal(at) || st.News != 2 {
+		t.Errorf("without a connection: %+v", st)
+	}
+}
+
+// A look for news makes way for what the user wants, and waits while a
+// command changes the project.
+func TestNewsMakesWay(t *testing.T) {
+	o := newOnline(t)
+	o.teammate("main", map[string]string{"a.txt": "1\n"})
+	o.clone()
+	s := o.begin(nil)
+	o.signIn()
+	o.teammate("main", map[string]string{"a.txt": "2\n"})
+	s.Runner.writing.Lock()
+	done := make(chan error, 1)
+	go func() { done <- s.Backups.news(context.Background()) }()
+	select {
+	case err := <-done:
+		t.Fatalf("it did not wait: %v", err)
+	case <-time.After(2 * time.Second):
+	}
+	if s.Backups.State().News != 0 {
+		t.Error("the branches moved under a command")
+	}
+	s.Runner.writing.Unlock()
+	if err := <-done; err != nil || s.Backups.State().News != 1 {
+		t.Errorf("%v, %+v", err, s.Backups.State())
+	}
+
+	o.teammate("main", map[string]string{"a.txt": "3\n"})
+	s.Runner.writing.Lock()
+	go func() { done <- s.Backups.news(context.Background()) }()
+	time.Sleep(time.Second)
+	go func() { time.Sleep(200 * time.Millisecond); s.Runner.writing.Unlock() }()
+	if r := o.must(gitop.Request{Op: gitop.OpFetch}); len(r.Branches.Branches) == 0 {
+		t.Error("no branches")
+	}
+	if err := <-done; err != nil && !errors.Is(err, errYield) {
+		t.Error(err)
+	}
+}

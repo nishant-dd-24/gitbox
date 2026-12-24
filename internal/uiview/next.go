@@ -420,11 +420,18 @@ func facts(w Work, s Step, fresh bool) []Fact {
 		add("team", team, SignLook, count(st.Behind, "checkpoint")+who, get, w.name(app.StepGet, wordGet))
 	case w.Checked.IsZero():
 		add("team", team, SignToDo, "Not looked at since you opened Gitbox", get, w.name(app.StepGet, wordGet))
+	case w.Now.Sub(w.Checked) > stale:
+		add("team", team, SignToDo, "Not looked at since "+Clock(w.Now, w.Checked), get, w.name(app.StepGet, wordGet))
 	default:
 		add("team", team, SignOK, "Nothing new "+Clock(w.Now, w.Checked), get, w.name(app.StepGet, wordGet))
 	}
 	return out
 }
+
+// stale is how long a look at GitHub counts. While somebody is signed in
+// there is one every few minutes, so this is for those who are not, and for
+// a PC without internet.
+const stale = 15 * time.Minute
 
 // upload is the step that a fact offers for checkpoints to upload: none
 // while GitHub has newer work, which comes first.
