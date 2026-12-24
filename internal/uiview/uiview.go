@@ -15,6 +15,25 @@ import (
 type Trusted struct {
 	Path  string
 	Facts []string
+	// Managed: it is Managed Mode on Windows (D-086), which is shown the
+	// same way under its own name.
+	Managed bool
+}
+
+// Name is the mode's name on the screen.
+func (t *Trusted) Name() string {
+	if t.Managed {
+		return "Managed Mode"
+	}
+	return "Trusted Mode"
+}
+
+// GitRuns says how Git runs in this mode.
+func (t *Trusted) GitRuns() string {
+	if t.Managed {
+		return "Managed: Gitbox's own Git on " + t.Path
+	}
+	return "Trusted: Git on " + t.Path + " as you"
 }
 
 // Contract is what the chosen backend and profile promise on this host,

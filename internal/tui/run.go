@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 
 	"github.com/nishant-dd-24/gitbox/internal/activity"
+	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"github.com/nishant-dd-24/gitbox/internal/tui/theme"
 	"github.com/nishant-dd-24/gitbox/internal/uiview"
@@ -43,6 +44,12 @@ type Options struct {
 	// spaces the looks out.
 	Watch      func() (string, error)
 	WatchEvery time.Duration
+	// Editor, when set, is asked what it has not saved, and to save it.
+	Editor *app.EditorLink
+	// Backup, when set, is the automatic backup to GitHub (Managed Mode).
+	Backup *app.BackupLink
+	// Databases, when set, are the project's (Managed Mode).
+	Databases *app.DatabaseLink
 	// Blocked, when set, is why no sandbox can start here: the TUI shows
 	// only that, with how to fix it (the preflight gate, D-066).
 	Blocked []string

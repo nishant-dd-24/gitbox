@@ -171,7 +171,7 @@ func (m *Model) inspectorLines() []string {
 	case blocked:
 		b = append(b, m.prose(stDanger, "No sandbox can start here: the host check failed. Nothing runs until it passes.")...)
 	case m.o.Trusted != nil:
-		b = append(b, m.prose(stWarn, "Trusted Mode, on "+m.o.Trusted.Path+".")...)
+		b = append(b, m.prose(stWarn, m.o.Trusted.Name()+", on "+m.o.Trusted.Path+".")...)
 		for i, f := range m.o.Trusted.Facts {
 			st := stPlain
 			if i == len(m.o.Trusted.Facts)-1 {
@@ -184,7 +184,7 @@ func (m *Model) inspectorLines() []string {
 			if len(unenforced) > 0 {
 				b = append(b, m.prose(stWarn, "Not enforced on this host for that sandbox: "+strings.Join(unenforced, ", ")+".")...)
 			}
-		} else {
+		} else if !m.managed() {
 			b = append(b, m.prose(stSecond, "This repository has no GitHub repository, so nothing is uploaded or fetched.")...)
 		}
 	case c != nil:
@@ -197,7 +197,7 @@ func (m *Model) inspectorLines() []string {
 	}
 	iv := &m.insp
 	switch {
-	case iv.last == nil && !blocked:
+	case iv.last == nil && !blocked && !m.managed():
 		b = append(b, m.prose(stSecond, "No sandbox has ended yet in this session.")...)
 	case iv.last != nil && iv.last.Destroyed:
 		b = append(b, m.prose(stOk, fmt.Sprintf("The last sandbox (%s, %s) was taken apart and each step checked: %s.",
@@ -251,7 +251,7 @@ func (m *Model) inspectorDetails(c *Contract) []string {
 	}
 	mode := "Isolated: each operation in its own sandbox"
 	if m.o.Trusted != nil {
-		mode = "Trusted: Git on " + m.o.Trusted.Path + " as you"
+		mode = m.o.Trusted.GitRuns()
 	}
 	sandbox := m.o.Sandbox
 	if len(m.o.Blocked) > 0 {

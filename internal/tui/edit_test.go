@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -100,7 +101,11 @@ func TestEditKey(t *testing.T) {
 
 func exitErr(t *testing.T, code int) error {
 	t.Helper()
-	err := exec.Command("sh", "-c", "exit "+string(rune('0'+code))).Run()
+	sh, flag := "sh", "-c"
+	if runtime.GOOS == "windows" {
+		sh, flag = "cmd", "/c"
+	}
+	err := exec.Command(sh, flag, "exit "+string(rune('0'+code))).Run()
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) {
 		t.Fatalf("want an exit error, got %v", err)

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -84,6 +85,12 @@ func TestIndex256(t *testing.T) {
 }
 
 func TestDetect(t *testing.T) {
+	// Windows sets no TERM. Its own console has had 24-bit colour since
+	// Windows 10, so there an empty environment is not a poor terminal.
+	unnamed := NoColor
+	if runtime.GOOS == "windows" {
+		unnamed = TrueColor
+	}
 	for _, c := range []struct {
 		env  string
 		tty  bool
@@ -94,7 +101,9 @@ func TestDetect(t *testing.T) {
 		{"TERM=xterm", true, Colors16},
 		{"TERM=linux", true, Colors16},
 		{"TERM=dumb COLORTERM=truecolor", true, NoColor},
-		{"", true, NoColor},
+		{"", true, unnamed},
+		{"NO_COLOR=1", true, NoColor},
+		{"", false, NoColor},
 		{"TERM=xterm-256color COLORTERM=truecolor NO_COLOR=1", true, NoColor},
 		{"TERM=xterm-256color", false, NoColor},
 	} {

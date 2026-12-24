@@ -2,6 +2,7 @@ package textsafe
 
 import (
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -89,6 +90,9 @@ func FuzzLine(f *testing.F) {
 
 // ShellQuote: the shell reads back exactly the word that was quoted.
 func TestShellQuote(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("ShellQuote is for POSIX shells, which Windows does not have")
+	}
 	for _, s := range []string{"a.go", "dir/new.txt", "it's here.txt", "-dash", "$(touch x)", "`x`", "a b", "''", "*", "~user", "ü.go", "x;y|z&", ""} {
 		out, err := exec.Command("sh", "-c", "printf '%s' "+ShellQuote(s)).Output()
 		if err != nil || string(out) != s {

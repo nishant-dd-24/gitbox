@@ -148,6 +148,17 @@ func TestTrustedModeShown(t *testing.T) {
 	hn.press("t")
 	hn.has("Trusted: Git on /home/ada/src/proj as you")
 
+	// Managed Mode has its own name and speaks of no sandbox but in its
+	// facts.
+	man := newHarness(t, Options{App: &fakeWorkspace{st: status()}, LevelChosen: true, Level: config.Beginner, Sandbox: "none: Managed Mode has no sandbox",
+		Trusted: &Trusted{Path: `C:\src\proj`, Facts: tr.Facts, Managed: true}}, 120, 40)
+	man.has("MANAGED MODE")
+	man.press("3")
+	man.has(`Managed Mode, on C:\src\proj.`, "Third fact.")
+	man.lacks("sandbox", "Trusted")
+	man.press("t")
+	man.has(`Managed: Gitbox's own Git on C:\src\proj`, "none: Managed Mode has no sandbox")
+
 	// At the smallest size the top bar keeps it, a long repository name
 	// notwithstanding.
 	tr2 := *tr

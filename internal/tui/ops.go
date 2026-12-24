@@ -36,7 +36,14 @@ func (m *Model) checkpoint() tea.Cmd {
 		if p.Branch != "" {
 			where = "on branch " + p.Branch
 		}
-		r := []fline{say(stStrong, fmt.Sprintf("It will save %s, %s:", plural(len(p.Files), "file"), where))}
+		var r []fline
+		if words := p.Editor.Words(); len(words) > 0 {
+			for _, w := range words {
+				r = append(r, sayP(stWarn, w))
+			}
+			r = append(r, say(stSecond, app.EditorOnly), blank())
+		}
+		r = append(r, say(stStrong, fmt.Sprintf("It will save %s, %s:", plural(len(p.Files), "file"), where)))
 		for _, fl := range p.Files {
 			name := fl.Path
 			if fl.Kind == gitop.KindRenamed {
@@ -66,6 +73,26 @@ func (m *Model) checkpoint() tea.Cmd {
 			}}
 		}
 		return flowMsg{review: r, input: newField(p.Suggestion), run: run}
+	})
+}
+
+// saveInEditor has the user's editor save the project's files.
+func (m *Model) saveInEditor() tea.Cmd {
+	ctx, e := m.ctx, m.o.Editor
+	f := &flow{id: "editor", title: "Save in " + e.Name, busy: "Asking " + e.Name + " to save…"}
+	return m.start(f, func() flowMsg {
+		s, err := e.Save(ctx)
+		if err != nil {
+			return flowMsg{err: err}
+		}
+		if s.Clear() {
+			return flowMsg{done: []fline{say(stOk, "Everything in this project is saved in "+e.Name+".")}}
+		}
+		var r []fline
+		for _, w := range s.Words() {
+			r = append(r, sayP(stWarn, w))
+		}
+		return flowMsg{done: r}
 	})
 }
 

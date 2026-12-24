@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +41,7 @@ const (
 	overAction
 	overBranches
 	overRecovery
+	overBackup
 )
 
 // Workspace is what the TUI asks of internal/app; *app.App has it, and
@@ -98,6 +100,7 @@ type Model struct {
 
 	act  activityView
 	rec  recoveryView
+	bak  backupView
 	insp inspectorView
 
 	notice     string
@@ -248,9 +251,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case signInMsg:
 		if msg.ended {
 			m.signIn = nil
+			if m.overlay == overBackup && m.bak.failed == nil && len(m.o.Backup.State().Earlier) == 0 {
+				m.overlay = overNone
+			}
 		} else {
 			m.signIn = &msg
+			// A code that no operation on the screen waits for.
+			if m.o.Backup != nil && m.overlay == overNone && (m.flow == nil || m.flow.stage != flowWorking) {
+				m.openBackup()
+			}
 		}
+	case databasesMsg:
+		if msg.err == nil {
+			m.bak.dbs = msg.all
+		}
+	case backupDoneMsg:
+		cmd := m.gotBackupDone(msg)
+		m.takeNotes()
+		return m, cmd
 	case notesMsg:
 		m.takeNotes()
 	case watchMsg:
@@ -357,6 +375,8 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		return m.branchKey(k, key)
 	case overRecovery:
 		return m.recoveryKey(k, key)
+	case overBackup:
+		return m.backupKey(key)
 	}
 	if m.flow != nil && m.tab == tabWork {
 		return m.flowKey(k, key)
@@ -401,6 +421,19 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		return m.runAction(map[string]string{"c": "save", "u": "upload", "g": "get", "b": "switch", "x": "discard"}[key])
+	case "v":
+		if m.tab != tabWork || m.o.Editor == nil {
+			return nil
+		}
+		return m.saveInEditor()
+	case "s":
+		if m.o.Backup != nil && len(m.o.Blocked) == 0 {
+			m.openBackup()
+			if st := m.o.Backup.State(); st.Account == "" && st.CanSign {
+				return tea.Batch(m.loadDatabases(), m.backupSignIn())
+			}
+			return m.loadDatabases()
+		}
 	case "1", "2", "3":
 		return m.showTab(int(key[0] - '1'))
 	case "tab":
@@ -596,7 +629,7 @@ func (m *Model) topBar() string {
 	right := []seg{s(stPlain, lvl+" ")}
 	if m.o.Trusted != nil {
 		// On every screen: this session works on the user's own folder.
-		right = append([]seg{s(stWarn, "TRUSTED MODE"), s(stPlain, "  ")}, right...)
+		right = append([]seg{s(stWarn, strings.ToUpper(m.o.Trusted.Name())), s(stPlain, "  ")}, right...)
 	}
 	return m.pt.split(m.bar(), left, right)
 }
@@ -633,6 +666,8 @@ func (m *Model) hintBar() string {
 		}
 	case overRecovery:
 		keys = m.recoveryHints()
+	case overBackup:
+		keys = m.backupHints()
 	case overNone:
 		if m.flow != nil && m.tab == tabWork {
 			keys = m.flowHints()
@@ -675,6 +710,8 @@ func (m *Model) body() []string {
 		b = m.branchesBody()
 	case overRecovery:
 		b = m.recoveryBody()
+	case overBackup:
+		b = m.backupBody()
 	default:
 		switch {
 		case len(m.o.Blocked) > 0 && m.tab != tabInspector:
@@ -723,13 +760,20 @@ func (m *Model) levelBody() []string {
 		b = append(b, m.row(i == m.levelSel, s(stStrong, fmt.Sprintf("%d %-9s", i+1, l)), s(stSecond, "  "+app.LevelSummary[l])))
 	}
 	b = append(b, m.pt.line(m.base()))
-	b = append(b, m.prose(stSecond, "The level changes what Gitbox shows and how it explains it. It never changes what the sandbox allows, what is checked, or what needs your yes. Change it later with L.")...)
+	allowed := "what the sandbox allows, "
+	if m.managed() {
+		allowed = ""
+	}
+	b = append(b, m.prose(stSecond, "The level changes what Gitbox shows and how it explains it. It never changes "+allowed+"what is checked, or what needs your yes. Change it later with L.")...)
 	return b
 }
 
+// managed is Managed Mode on Windows, which has no sandbox.
+func (m *Model) managed() bool { return m.o.Trusted != nil && m.o.Trusted.Managed }
+
 func (m *Model) helpBody() []string {
 	b := []string{m.text(s(stStrong, "Keys")), m.pt.line(m.base())}
-	for _, k := range [][2]string{
+	keys := [][2]string{
 		{"1 2 3, tab", "switch between Workbench, Activity and Inspector"},
 		{"↑ ↓, j k", "move through a list, or scroll"},
 		{"enter", "see a file's changes; n and p for the next and previous"},
@@ -747,7 +791,19 @@ func (m *Model) helpBody() []string {
 		{"L", "change the experience level"},
 		{"?", "show these keys"},
 		{"q, ctrl+c", "quit"},
-	} {
+	}
+	if e := m.o.Editor; e != nil {
+		// 'e' opens an editor of Gitbox's own, which this mode has not.
+		for i := range keys {
+			if keys[i][0] == "e" {
+				keys[i] = [2]string{"v", "save the project's files that are open and unsaved in " + e.Name}
+			}
+		}
+	}
+	if m.o.Backup != nil {
+		keys = slices.Insert(keys, len(keys)-7, [2]string{"s", "sign in to GitHub, and the backup of your work there"})
+	}
+	for _, k := range keys {
 		// Long descriptions wrap under themselves, never cut.
 		for i, l := range wrap(k[1], max(m.pt.w-4-14, 20)) {
 			key := ""
@@ -856,6 +912,7 @@ func (m *Model) workBody() []string {
 	if st.Upstream != "" {
 		b = append(b, m.prose(stSecond, "Uploads go to "+st.Upstream+": "+app.AheadBehind(st.Ahead, st.Behind)+".")...)
 	}
+	b = append(b, m.backupLines()...)
 	if m.loading {
 		b = append(b, m.text(s(stSecond, "Reading the workspace again…")))
 	}
