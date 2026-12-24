@@ -481,6 +481,19 @@ func TestSplitPatch(t *testing.T) {
 	}
 }
 
+// One of something is not "are".
+func TestAPIEndNamesOne(t *testing.T) {
+	r := newAPIRig(t, func(o *Options) { o.Trusted = &uiview.Trusted{Managed: true} })
+	r.ws.st.Files, r.ws.st.Ahead = nil, 1
+	if _, out := r.call("POST", "/api/end", map[string]bool{"confirm": false}); !strings.Contains(text(out), "1 checkpoint on main is not uploaded.") || !strings.Contains(text(out), "It stays in the project's folder on this computer, and Gitbox makes a last recovery copy of it.") {
+		t.Errorf("a checkpoint: %s", text(out))
+	}
+	r.ws.st.Files, r.ws.st.Ahead = []gitop.File{{Path: "a.go", Kind: gitop.KindChanged, Index: ".", Worktree: "M"}}, 0
+	if _, out := r.call("POST", "/api/end", map[string]bool{"confirm": false}); !strings.Contains(text(out), "1 file has changes not in a checkpoint:") {
+		t.Errorf("a file: %s", text(out))
+	}
+}
+
 // Combining on the page is for Managed Mode; elsewhere nothing changes.
 func TestAPICombineElsewhere(t *testing.T) {
 	r := newAPIRig(t, nil)

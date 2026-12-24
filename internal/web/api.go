@@ -1304,6 +1304,13 @@ func plural(n int, word string) string {
 	return fmt.Sprintf("%d %ss", n, word)
 }
 
+func verb(n int, one, more string) string {
+	if n == 1 {
+		return one
+	}
+	return more
+}
+
 func commitLine(c gitop.Commit) Line {
 	return Line{Kind: "commit", ID: short(c.ID), Text: textsafe.Line(c.Subject, 300)}
 }
@@ -1558,7 +1565,7 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 				lines = append(lines, say("warn", "Gitbox could not read what is unsaved: "+textsafe.Line(err.Error(), 300)))
 			default:
 				if len(s.Files) > 0 {
-					lines = append(lines, say("strong", plural(len(s.Files), "file")+" have changes not in a checkpoint:"))
+					lines = append(lines, say("strong", plural(len(s.Files), "file")+verb(len(s.Files), " has", " have")+" changes not in a checkpoint:"))
 					for i, f := range s.Files {
 						if i == 20 {
 							lines = append(lines, say("second", fmt.Sprintf("And %d more.", len(s.Files)-20)))
@@ -1568,12 +1575,16 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				if s.Ahead > 0 {
-					lines = append(lines, say("strong", plural(s.Ahead, "checkpoint")+" on "+textsafe.Line(s.Branch, 200)+" are not uploaded."))
+					lines = append(lines, say("strong", plural(s.Ahead, "checkpoint")+" on "+textsafe.Line(s.Branch, 200)+verb(s.Ahead, " is", " are")+" not uploaded."))
 				}
 				if len(lines) > 0 {
+					one := len(s.Files)+s.Ahead == 1
 					stay := "They stay in the workspace on this computer; ending the interface does not touch them. Each operation's sandbox is already gone."
 					if a.managed() {
 						stay = "They stay in the project's folder on this computer, and Gitbox makes a last recovery copy of them."
+					}
+					if one {
+						stay = strings.NewReplacer("They stay", "It stays", " them.", " it.").Replace(stay)
 					}
 					lines = append(lines, say("second", stay))
 				}
