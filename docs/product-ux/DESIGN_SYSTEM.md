@@ -2,7 +2,7 @@
 
 How Gitbox should look, move, behave and speak. It keeps the character of the system that exists ("Archival Workbench", [`docs/ui/DESIGN.md`](../ui/DESIGN.md)): paper, ink, one blue, IBM Plex. It replaces what was made for experts reading telemetry.
 
-The pictures named `p1` to `p11` are **mock-ups of a proposal. Nothing in them is built.** They use Gitbox's own fonts and load exactly the token block of section 3, in both themes.
+The pictures named `p1` to `p11` are **mock-ups of a proposal. They were made before anything was built.** They use Gitbox's own fonts and load exactly the token block of section 3, in both themes.
 
 ![Proposed Work view, light: headline, one text box with the main button, what changed, and four facts at the right](img/p1-work-light.png)
 

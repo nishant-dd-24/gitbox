@@ -87,7 +87,7 @@ At the left stands the task: what is, what to do, what changed. At the right sta
 
 ![Proposed Work view, light](img/p1-work-light.png)
 
-*Proposal, nothing of it is built. More pictures and all measures are in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md). The other sketches below show the task only; the four facts stand beside it.*
+*Proposal, made before it was built. More pictures and all measures are in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md). The other sketches below show the task only; the four facts stand beside it.*
 
 ### The next step in every state
 

@@ -155,41 +155,43 @@ The views of section 3 stay as they are until the tasks of [`docs/product-ux/IMP
 - **Fail-closed rule:** Any `FAIL` disables `Continue to sign in`, renders an inline vermilion (`--state-danger`) cause + fix block, and never silently downgrades isolation.
 - Experience level selector (`Beginner` / `Advanced` / `Expert`) persisted as presentation preference only.
 
-### B. GitHub Device Auth Gate (`max-width: var(--gate-max-width)`, flush-left)
-- Explicit instruction: *"Sign in on your phone, not on this computer."*
-- 144×144px QR code + `github.com/login/device` + one-time code in `--text-xl` `--font-mono` (`--weight-semibold`, `0.12em` letter-spacing) with `Copy code` button.
-- Calm tabular countdown (`Expires in 14:42`)—no spinners or pulsing dots. Expired state dims code and offers `Request new code`.
+### B. Signing In to GitHub (its own view while a code waits)
+- Three numbered steps: scan the picture, type the code, press Authorize. The QR picture is `https://github.com/login/device`, always the same and part of the page; it stays dark on light in every theme.
+- The code in `--text-display` `--font-mono`, "Copy the code", "Get a new code", and in words how long it works. No spinner. A code that ran out goes, and the way to a new one stays.
+- Below: who can see the backup, that the password stays on the phone, and "Not now".
 
-### C. Workspace Workbench (Default View)
-- **Top Ledger Bar (`--bg-recessed`, `1px` bottom `--border-hairline`):** Repo name, 3-tab nav (`Workbench`, `Activity`, `Inspector`), compact isolation summary, experience-level switcher, external editor button (`Open Neovim`), and `End` session button.
-- **Conditional Recovery Strip (`--bg-warn-subtle`):** Appears only when un-uploaded local snapshots exist. Calm copy (*"Nothing has been lost"*), with `Review changes`, `Restore work`, `Discard snapshot`.
-- **Split-Pane Grid (`--rail-width` left rail on `--bg-base`, fluid right pane on `--bg-elevated`):**
-  - **Left Rail:** Branch/sync header + changed/untracked file list (filename primary, middle-truncated parent path secondary, single-char monospace status `M/A/D/?`) + pinned Checkpoint Composer.
-  - **Main Pane:** Unified/Split inline diff with monospace line numbers (`tabular-nums`), or clean-state summary when 0 files are modified.
-- **Single Primary Action Rule:**
-  1. Uncommitted files selected → `Save checkpoint` (`--accent-primary`).
-  2. Clean working tree, local commits ahead → `Upload N checkpoints` (`--accent-primary`).
-  3. Clean & synced → `Open <Editor>` (`--accent-primary`).
-- **360px Mobile:** Split-pane collapses into a 2-tab bar (`Files (N)` | `Diff`); Checkpoint Composer docks at the bottom of `Files`.
+### C. Work (Default View)
+- **Bar (`--topbar-height`, hairline below, aligned to `--page-width`):** project name, the three places (`Work`, `History`, `Details`), `Help`, the GitHub account, `End session`. One row from 768px, two below. The Linux modes add the isolation line and the experience level. "Skip to the next step" is the first stop of the keyboard.
+- **Task (left):** the result of the last action with its `Undo`, one headline, one sentence, one main button. With changed files, the message box is the only raised box of the page and holds that button. Its words come from `internal/uiview/next.go`.
+- **Where your work is (right, `--side-width`; below the task under 960px):** four facts (saved, backed up, uploaded, from the team), each with a sign, words, and the button that solves it.
+- **What changed (below the task):** one row for each page as Visual Studio knows it, 40 at first, opening in place: "Before" and "Now" for a student, a diff with line numbers from the advanced level up and on Linux.
+- **Single Primary Action Rule:** the state decides it, and it stands in the same place in every state. A button under the pointer never becomes another one.
+- **Recovery strip (`--bg-recessed`):** only when a session was cut off. Calm copy (*"Nothing has been lost"*). A student sees it on Work until they looked at the copy or closed it.
 
-### D. Activity & Branches View
-- **Left Rail (`280px`, `--bg-base`):** Work areas / branches with ahead/behind counts (`↑2 ↓0`), `+ New work area`, and Recovery Snapshots list.
-- **Main Pane (`--bg-elevated`):** Chronological activity ledger filterable by `All / Local / Remote / Recovery`.
-- **Reversibility honesty:** Every row labels `LOCAL · REVERSIBLE` or `REMOTE · PUBLISHED`. Published items offer `Revert via new commit`, never casual `Undo`.
-- **Destructive ops (Reset / Delete branch / Force push):** Require inline impact preview and pre-checked local recovery snapshot.
+### D. History
+- One list by day (`Today`, `Yesterday`, `23 Dec`): time, person, what happened, and at the right what can be done. Checkpoints are medium, everything else regular. Hairline under the day, none between events. "Everything" or "Only checkpoints".
+- A message over 160 characters is shortened, with "Show all".
+- **At the right:** copies on this PC; in the Linux modes also work areas or branches with ahead/behind counts.
+- **Reversibility honesty (Linux modes):** every row labels `LOCAL · REVERSIBLE` or `REMOTE · PUBLISHED`. Published items never offer a casual `Undo`.
 
-### E. Security & Environment Inspector
-- Header: `ISOLATION CONTRACT · VERIFIED AT <timestamp>` + `Re-run security check`.
-- Two-column hairline grid (`1fr 1fr`, stacking at `<768px`):
-  1. **Filesystem Mounts (Verified):** Exact mount points, `ro`/`rw`, persistent vs. `tmpfs`, and blocked host paths (`$HOME`, `~/.ssh`).
-  2. **Resource Limits (cgroup v2):** 1px hairline meters (`--border-hairline` track, `--ink-primary` fill, `--state-warn` ≥80%, `--state-danger` ≥95%) with `tabular-nums` values.
-  3. **Authentication Broker:** Host-side boundary, memory-only storage, leak check count.
-  4. **Network Policy:** Deny-all + egress proxy allowlist.
-- Full-width **Ephemeral Session Log** at bottom (zero tokens/credentials logged) + `Copy report`.
+### E. Details, and Help
+- One column of parts, hairline between them: the name of the part at the left, what it holds at the right. This project, GitHub, how much to show, how it looks (same as the system, light, dark), how Gitbox works here, for support.
+- The Linux modes add protections, limits and network, sandboxes taken apart, and `Re-run security check`; for a beginner a summary with `Inspect technical details`.
+- **For support:** what happened in this session (zero tokens or credentials logged) and `Copy a report`.
+- **Help** opens below the bar in every view, two columns of questions with two sentences each, the shortcuts, and `Copy a report`. Escape closes it.
 
-### F. Session Teardown & Wipe
-- **Beat 1 (if unsaved work):** Lists modified files and un-uploaded checkpoints; offers pre-checked local recovery snapshot and optional recovery branch upload; explicit `End session and wipe` button.
-- **Beat 2 (Deterministic Destruction Ledger):** Sequential `PENDING` → `DONE` / `SKIPPED` / `FAILED` checklist (processes terminated, broker stopped & zeroed, OAuth token revoked, tmpfs unmounted, sockets removed). Offline revocation reports `SKIPPED` in `--state-warn`, never a fake green checkmark.
+### F. The End of a Session
+- Everything on GitHub: no question. Gitbox makes a last copy and backup, signs out, and the last page says what is where.
+- Something only on this PC: one question before anything ends, with the safe way as the main button.
+- **Linux modes:** the ledger of what is taken apart, `PENDING` → `DONE` / `SKIPPED` / `FAILED`, marked done only when the page saw it. Offline revocation reports `SKIPPED` in `--state-warn`, never a fake green check mark.
+
+### G. Waiting, Empty, Refused
+- Nothing for 0.3s, then the outline of what will come in `--bg-hover`, without shimmer; a sentence after 3s; a way on after 10s.
+- Empty: one sentence on what will be here, and the button that brings it.
+- Refused: what, is it safe, what next, on `--bg-danger-subtle` with the stop sign. No coloured side bar.
+
+### H. Small Movements
+- Only tone, opacity and transform, `--duration-quick` or `--duration-view`, never a loop or a bounce. A press gives way to 98.5%, the check mark of a result grows from 80%, a new headline fades in, a view rises by 4px. With reduced motion nothing moves.
 
 ---
 

@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-How the plan becomes a product: 47 tasks in four phases, a pilot with three students, and what comes later. Nothing here is started.
+How the plan becomes a product: 47 tasks in four phases, a pilot with three students, and what comes later. Phases 1 and 2 are built.
 
 ## 1. In short
 
