@@ -966,11 +966,7 @@ const scenarios = {
     await press("Save checkpoint");
     expect(has("Not saved in Visual Studio") && has("A checkpoint holds only what is saved."), "the review says what the checkpoint lacks");
     audit("unsaved, review");
-    let saves = [];
-    for (let i = 0; i < 40 && !(saves.length === 2 && saves.every((b) => !b.disabled)); i++) {
-      if (i) await sleep(50);
-      saves = doc.body.querySelectorAll("button").filter((b) => b.textContent === "Save in Visual Studio");
-    }
+    const saves = doc.body.querySelectorAll("button").filter((b) => b.textContent === "Save in Visual Studio");
     expect(saves.length === 2, "one button beside the files and one in the review: " + saves.length);
     saves[1].click();
     for (let i = 0; i < 40 && has("Not saved in Visual Studio"); i++) await sleep(50);

@@ -658,7 +658,10 @@
       await loadStatus();
       if (then) then();
     });
-    b.disabled = !!S.busy || S.ending;
+    // Not while busy: a review is drawn before the page hears that reading
+    // it is over, and nothing would switch the button on again. Pressed too
+    // early, Gitbox says what is still running.
+    b.disabled = S.ending;
     return b;
   }
 
