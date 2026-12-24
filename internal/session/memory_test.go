@@ -1,3 +1,5 @@
+//go:build !windows
+
 package session
 
 import (
@@ -5,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nishant-dd-24/gitbox/internal/auth"
 
 	"github.com/nishant-dd-24/gitbox/internal/cgroup"
 )
@@ -45,11 +49,11 @@ func TestMemoryNotice(t *testing.T) {
 // F-23: scopes beyond repo are named before the sign-in.
 func TestWiderScopes(t *testing.T) {
 	for _, s := range [][]string{nil, {"repo"}, {"public_repo"}} {
-		if got := widerScopes(s); got != "" {
+		if got := auth.WiderScopes(s); got != "" {
 			t.Errorf("%v: %q", s, got)
 		}
 	}
-	if got := widerScopes([]string{"repo", "delete_repo", "admin:org"}); !strings.Contains(got, "delete_repo, admin:org") {
+	if got := auth.WiderScopes([]string{"repo", "delete_repo", "admin:org"}); !strings.Contains(got, "delete_repo, admin:org") {
 		t.Errorf("%q", got)
 	}
 }

@@ -62,7 +62,7 @@ func (f *Flow) get(ctx context.Context, path string, token *Secret) (int, http.H
 			return 0, nil, nil, err
 		}
 		// The URL holds no secret and the header is not part of the error.
-		return 0, nil, nil, fmt.Errorf("cannot reach GitHub's API: %w", err)
+		return 0, nil, nil, unreachable{"cannot reach GitHub's API", err}
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*maxBody+1))

@@ -129,7 +129,7 @@ func (f *Flow) postRevoke(ctx context.Context, s *Secret) (int, error) {
 			return 0, err
 		}
 		// The URL holds no secret, and the body is not part of the error.
-		return 0, fmt.Errorf("cannot reach GitHub's API: %w", err)
+		return 0, unreachable{"cannot reach GitHub's API", err}
 	}
 	return status, nil
 }

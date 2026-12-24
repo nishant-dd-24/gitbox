@@ -52,6 +52,9 @@ type Broker struct {
 	// Refused, if set, is told about every push the policy refuses
 	// (D-039), so the user's interface can explain it.
 	Refused func(*PushRefused)
+	// Lost, if set, is told why GitHub could not be reached, or why its
+	// answer broke off.
+	Lost func(error)
 	// OnFailure, if set, is called once if the broker stops serving other
 	// than by Close, or a request's handler panics (PLAN 9.2).
 	OnFailure func(error)
@@ -96,6 +99,30 @@ func (b *Broker) Check() error {
 	return nil
 }
 
+// Prepare readies the broker for ServeHTTP without a server of its own
+// (the courier on Windows, WINDOWS.md §6.1).
+func (b *Broker) Prepare() error {
+	if err := b.Check(); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.prepare()
+	return nil
+}
+
+func (b *Broker) prepare() {
+	b.sem = make(chan struct{}, maxConns)
+	rate, burst := b.Rate, b.Burst
+	if rate <= 0 {
+		rate = defaultRate
+	}
+	if burst < 1 {
+		burst = defaultBurst
+	}
+	b.rate = ratelimit.New(rate, burst)
+}
+
 // Serve answers requests on l until Close.
 func (b *Broker) Serve(l net.Listener) error {
 	if err := b.Check(); err != nil {
@@ -108,15 +135,7 @@ func (b *Broker) Serve(l net.Listener) error {
 		l.Close()
 		return nil
 	}
-	b.sem = make(chan struct{}, maxConns)
-	rate, burst := b.Rate, b.Burst
-	if rate <= 0 {
-		rate = defaultRate
-	}
-	if burst < 1 {
-		burst = defaultBurst
-	}
-	b.rate = ratelimit.New(rate, burst)
+	b.prepare()
 	b.srv = &http.Server{
 		Handler:           b,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -311,6 +330,9 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			b.refuse(w, r, http.StatusRequestEntityTooLarge, "request too large")
 			return
 		}
+		if b.Lost != nil {
+			b.Lost(err)
+		}
 		b.refuse(w, r, http.StatusBadGateway, "cannot reach GitHub")
 		return
 	}
@@ -352,6 +374,9 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n, err := io.Copy(flushWriter{w}, src)
 	if err != nil {
 		b.Log.Infof("git broker: %s %s: stream ended after %d bytes: %v", r.Method, rt.service, n, err)
+		if b.Lost != nil {
+			b.Lost(err)
+		}
 		return
 	}
 	b.Log.Debugf("git broker: %s %s -> %d (%d bytes)", r.Method, rt.service, resp.StatusCode, n)

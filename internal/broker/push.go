@@ -108,6 +108,13 @@ func (b *Broker) AddGrant(g Grant) error {
 	return nil
 }
 
+// ClearGrants takes back the grants that no push has used.
+func (b *Broker) ClearGrants() {
+	b.push.mu.Lock()
+	defer b.push.mu.Unlock()
+	b.push.grants = nil
+}
+
 // recordAdvert replaces the advertised refs with those in a receive-pack
 // advertisement.
 func (p *policy) recordAdvert(body []byte) error {

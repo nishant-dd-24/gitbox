@@ -1,3 +1,5 @@
+//go:build !windows
+
 package session
 
 import (
@@ -6,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"strings"
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/auth"
@@ -58,120 +59,23 @@ func signIn(ctx context.Context, cfg *config.Config, given *auth.Flow, shown fun
 		fmt.Fprintln(out, "gitbox: GitHub sign-in is not configured (auth.client_id, DECISIONS D-011); this session can fetch public repositories only.")
 		return nil, nil, nil
 	}
-	unbound := ""
-	if flow.RepositoryID == 0 {
-		rid, err := flow.LookupRepository(ctx, id.Owner, id.Repo)
-		switch {
-		case err == nil:
-			flow.RepositoryID = rid
-			log.Infof("GitHub repository %s has number %d; the credential will be asked for that repository only", id, rid)
-		case errors.Is(err, auth.ErrNotVisible), errors.Is(err, auth.ErrRateLimited):
-			unbound = err.Error()
-			log.Infof("credential not limited to %s: %v", id, err)
-		default:
-			return nil, nil, fmt.Errorf("GitHub sign-in: looking up %s: %w", id, err)
+	flow.Log = log
+	tok, g, err := flow.SignIn(ctx, id.Owner, id.Repo, func(code *auth.Code) {
+		if code != nil {
+			if w := auth.WiderScopes(flow.Scopes); w != "" {
+				fmt.Fprintln(out, "gitbox: "+w)
+			}
+			fmt.Fprint(out, code.Describe())
 		}
-	}
-	code, err := flow.Start(ctx)
+		if shown != nil {
+			shown(code)
+		}
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("GitHub sign-in: %w", err)
 	}
-	if w := widerScopes(flow.Scopes); w != "" {
-		fmt.Fprintln(out, "gitbox: "+w)
-	}
-	fmt.Fprint(out, code.Describe())
-	if shown != nil {
-		shown(code)
-		defer shown(nil)
-	}
-	tok, err := flow.Wait(ctx, code)
-	if err != nil {
-		return nil, nil, fmt.Errorf("GitHub sign-in: %w", err)
-	}
-	if !tok.Secret.Locked() {
-		log.Infof("the GitHub credential could not be locked in memory (RLIMIT_MEMLOCK); it is still excluded from core dumps")
-	}
-	fmt.Fprintln(out, "gitbox: signed in to GitHub. "+textsafe.Line(describeCredential(ctx, &flow, tok, id, unbound, log), textsafe.MaxText))
+	fmt.Fprintln(out, "gitbox: signed in to GitHub. "+textsafe.Line(g.Describe(id.String()), textsafe.MaxText))
 	return tok, &flow, nil
-}
-
-// widerScopes says what the sign-in asks for when the configuration asks
-// for anything but what Gitbox needs, which is repo. A GitHub App has its
-// own permissions and GitHub ignores scopes for it.
-func widerScopes(scopes []string) string {
-	var extra []string
-	for _, s := range scopes {
-		if s != "repo" && s != "public_repo" {
-			extra = append(extra, s)
-		}
-	}
-	if len(extra) == 0 {
-		return ""
-	}
-	return textsafe.Line("auth.scopes in your configuration asks GitHub for more than Gitbox needs: "+strings.Join(extra, ", ")+
-		". With an OAuth app, signing in grants all of it; Gitbox itself needs only repo.", textsafe.MaxText)
-}
-
-// describeCredential says what the credential reaches and until when,
-// from what GitHub reports rather than from what was asked for.
-func describeCredential(ctx context.Context, flow *auth.Flow, tok *auth.Token, id workspace.ID, unbound string, log *logx.Logger) string {
-	until := "It does not expire on its own."
-	if !tok.Expires.IsZero() {
-		until = fmt.Sprintf("It stops working at %s (in %s).", tok.Expires.Format(expiryClock), roundHours(time.Until(tok.Expires)))
-	}
-	switch tok.Kind {
-	case auth.KindOAuth:
-		log.Infof("credential: OAuth app, scopes %v", tok.Scopes)
-		return "It comes from an OAuth app and reaches every repository your account can reach, not only " + id.String() + ". " + until +
-			" A GitHub App limits it to this repository (DECISIONS D-040)."
-	case auth.KindApp:
-	default:
-		log.Infof("credential: unrecognised kind")
-		return until
-	}
-	reach, err := flow.Reach(ctx, tok, id.Owner+"/"+id.Repo, flow.RepositoryID)
-	if err != nil {
-		log.Infof("credential: GitHub App, reach not confirmed: %v", err)
-		return "Gitbox could not confirm which repositories it reaches (" + err.Error() + "). " + until
-	}
-	log.Infof("credential: GitHub App, reaches %d repositories, includes %s: %v, only it: %v", reach.Repositories, id, reach.Includes, reach.Only)
-	switch {
-	case reach.Only:
-		return "It reaches " + id.String() + " only. " + until
-	case !reach.Includes:
-		return "The app is not installed on " + id.String() + ", so GitHub will refuse pushes and private fetches; install it on this repository or its organisation, then start again. " + until
-	}
-	why := "GitHub did not limit it to this repository"
-	if unbound != "" {
-		why = unbound
-	}
-	return fmt.Sprintf("It reaches %d repositories where the app is installed, not only %s: %s. %s", reach.Repositories, id, why, until)
-}
-
-func roundHours(d time.Duration) string {
-	if d < 90*time.Minute {
-		return fmt.Sprintf("%d minutes", int(d.Round(time.Minute)/time.Minute))
-	}
-	return fmt.Sprintf("%d hours", int(d.Round(time.Hour)/time.Hour))
-}
-
-// revokeAdvice says where the user can withdraw the app's access when
-// GitHub has not confirmed a revocation (D-012, D-073 b).
-func revokeAdvice(k auth.Kind) string {
-	if k != auth.KindApp && k != auth.KindOAuth {
-		return ""
-	}
-	return "; to withdraw the app's access, use " + settingsURL(k)
-}
-
-// settingsURL is the GitHub settings page where the user removes a
-// credential of kind k.
-func settingsURL(k auth.Kind) string {
-	switch k {
-	case auth.KindApp:
-		return "https://github.com/settings/apps/authorizations"
-	}
-	return "https://github.com/settings/applications"
 }
 
 // revokeLimit bounds the whole revocation, the request and the checks
@@ -197,37 +101,12 @@ func revokeToken(f *auth.Flow, tok *auth.Token, out io.Writer, log *logx.Logger)
 	return nil
 }
 
-// revocationReport is the user's line for a revocation result, and the
-// reason the cleanup step is not done ("" when it is).
 func revocationReport(r auth.Revocation, err error, tok *auth.Token) (line, reason string) {
-	const notice = "GitHub emails you each time it revokes one"
-	why := "no reason given"
+	why := ""
 	if err != nil {
 		why = err.Error()
 	}
-	switch r {
-	case auth.RevokeConfirmed:
-		return "remote revocation of the GitHub credential: confirmed; GitHub no longer accepts it (" + notice + ").", ""
-	case auth.RevokeRequested:
-		return "remote revocation of the GitHub credential: requested (GitHub accepted it; " + notice + "), not confirmed yet: " + why + ". " + unrevokedAdvice(tok, "If GitHub does not carry it out, "), "requested, not confirmed yet"
-	}
-	return "remote revocation of the GitHub credential: not done (" + why + "). " + unrevokedAdvice(tok, ""), "not done: " + why
-}
-
-// unrevokedAdvice says how long a credential that GitHub did not
-// confirm revoked keeps working, and where the user can withdraw it.
-func unrevokedAdvice(tok *auth.Token, lead string) string {
-	switch {
-	case tok.Kind == auth.KindOAuth && tok.Expires.IsZero():
-		return lead + "this OAuth App credential does not expire; withdraw it at " + settingsURL(tok.Kind) + "."
-	case !tok.Expires.IsZero():
-		what := "it"
-		if tok.Kind == auth.KindApp {
-			what = "this GitHub App credential"
-		}
-		return lead + what + " stops working at " + tok.Expires.Format(expiryClock) + revokeAdvice(tok.Kind) + "."
-	}
-	return lead + "it stops working when it expires" + revokeAdvice(tok.Kind) + "."
+	return r.Report(why, tok.Kind, tok.Expires)
 }
 
 // wipeToken zeroes the credential and confirms it.
@@ -287,9 +166,9 @@ func CrashAdvice(st runtimedir.Stale, now time.Time) string {
 	head := fmt.Sprintf("session %s ended without finishing (%s) while it held %s. Its copy ended with the process, but nothing withdrew it from GitHub", st.ID, textsafe.Line(st.Reason, 0), what)
 	switch {
 	case c.Expires.IsZero():
-		return head + ", and GitHub reported no expiry, so GitHub keeps accepting it until you remove it at " + settingsURL(kind) + "."
+		return head + ", and GitHub reported no expiry, so GitHub keeps accepting it until you remove it at " + auth.SettingsURL(kind) + "."
 	case !c.Expires.After(now):
 		return head + fmt.Sprintf("; it expired at %s, so GitHub no longer accepts it.", c.Expires.Local().Format(expiryClock))
 	}
-	return head + fmt.Sprintf(", so GitHub accepts it until %s (in %s); to stop it sooner, remove it at %s.", c.Expires.Local().Format(expiryClock), roundHours(c.Expires.Sub(now)), settingsURL(kind))
+	return head + fmt.Sprintf(", so GitHub accepts it until %s (in %s); to stop it sooner, remove it at %s.", c.Expires.Local().Format(expiryClock), auth.RoundHours(c.Expires.Sub(now)), auth.SettingsURL(kind))
 }

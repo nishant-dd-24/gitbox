@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"syscall"
 )
 
 // ErrWiped is returned when a wiped secret is used.
@@ -17,7 +16,7 @@ const maxSecret = 1024
 
 // Secret holds a credential in its own anonymous memory mapping, outside
 // the Go heap: locked against swapping where the kernel allows it,
-// excluded from core dumps, zeroed and unmapped by Wipe. It never formats
+// excluded from core dumps (on Windows, from error reports), zeroed and unmapped by Wipe. It never formats
 // as its value. Transient copies made while sending a request (header
 // strings inside net/http) are outside its control; DESIGN §10 lists them
 // as a residual risk.
@@ -25,7 +24,7 @@ type Secret struct {
 	mu     sync.Mutex
 	mem    []byte // whole mapping
 	n      int    // used length
-	locked bool   // mlock succeeded
+	locked bool   // the kernel agreed not to swap it
 }
 
 // NewSecret copies b into a fresh mapping. The caller should zero b.
@@ -33,15 +32,11 @@ func NewSecret(b []byte) (*Secret, error) {
 	if len(b) == 0 || len(b) > maxSecret {
 		return nil, fmt.Errorf("credential length %d out of range", len(b))
 	}
-	page := syscall.Getpagesize()
-	mem, err := syscall.Mmap(-1, 0, page, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_PRIVATE|syscall.MAP_ANON)
+	mem, locked, err := secretMemory()
 	if err != nil {
 		return nil, fmt.Errorf("credential memory: %w", err)
 	}
-	s := &Secret{mem: mem, n: len(b)}
-	// MADV_DONTDUMP keeps it out of core dumps even if dumping is enabled.
-	_ = syscall.Madvise(mem, 16 /* MADV_DONTDUMP */)
-	s.locked = syscall.Mlock(mem) == nil
+	s := &Secret{mem: mem, n: len(b), locked: locked}
 	copy(mem, b)
 	return s, nil
 }
@@ -71,10 +66,7 @@ func (s *Secret) Wipe() error {
 			return errors.New("credential memory was not zeroed")
 		}
 	}
-	if s.locked {
-		_ = syscall.Munlock(s.mem)
-	}
-	err := syscall.Munmap(s.mem)
+	err := freeSecretMemory(s.mem, s.locked)
 	s.mem, s.n = nil, 0
 	return err
 }

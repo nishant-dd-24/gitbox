@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/logx"
 	"github.com/nishant-dd-24/gitbox/internal/version"
 )
 
@@ -40,6 +41,21 @@ var (
 	ErrNoClient = errors.New("GitHub sign-in is not configured: set auth.client_id in config.json (DECISIONS D-011)")
 )
 
+// ErrUnreachable: no connection to GitHub came about.
+var ErrUnreachable = errors.New("cannot reach GitHub")
+
+type unreachable struct {
+	what string
+	err  error
+}
+
+func (u unreachable) Error() string        { return u.what + ": " + u.err.Error() }
+func (u unreachable) Unwrap() error        { return u.err }
+func (u unreachable) Is(target error) bool { return target == ErrUnreachable }
+
+// RequestTimeout bounds one request to GitHub's sign-in and API addresses.
+const RequestTimeout = 30 * time.Second
+
 // Flow runs one device authorization.
 type Flow struct {
 	ClientID string
@@ -53,6 +69,8 @@ type Flow struct {
 	// Sleep waits between polls; tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
 	Now   func() time.Time
+	// Log hears what was asked for and what came of it; may be nil.
+	Log *logx.Logger
 }
 
 // Code is what the user needs to authorise the device.
@@ -148,6 +166,9 @@ func (f *Flow) now() time.Time {
 	return time.Now()
 }
 
+// Pause waits as long as d, unless ctx ends first.
+func (f *Flow) Pause(ctx context.Context, d time.Duration) error { return f.sleep(ctx, d) }
+
 func (f *Flow) sleep(ctx context.Context, d time.Duration) error {
 	if f.Sleep != nil {
 		return f.Sleep(ctx, d)
@@ -177,7 +198,7 @@ func (f *Flow) post(ctx context.Context, endpoint string, form url.Values) (int,
 			return 0, nil, context.Cause(ctx)
 		}
 		// The URL holds no secret; the error is safe to show.
-		return 0, nil, fmt.Errorf("cannot reach GitHub: %w", err)
+		return 0, nil, unreachable{"cannot reach GitHub", err}
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))

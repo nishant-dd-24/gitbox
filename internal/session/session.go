@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package session runs one Gitbox session end to end: workspace, runtime
 // directory, sandbox start, verification, the user's command, and cleanup
 // (SRS §8). Every resource it creates is released on every exit path, and
@@ -6,8 +8,6 @@ package session
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
@@ -41,13 +41,7 @@ import (
 )
 
 // NewID returns a random 16-hex-digit session id.
-func NewID() (string, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b[:]), nil
-}
+func NewID() (string, error) { return runtimedir.NewSessionID() }
 
 // Params describe a session.
 type Params struct {
@@ -151,7 +145,7 @@ type GitOp struct {
 
 // ErrNoWorkspace is returned by a Git operation on a repository that has
 // no workspace yet.
-var ErrNoWorkspace = errors.New("this repository has no workspace yet")
+var ErrNoWorkspace = workspace.ErrNone
 
 // Upload is a recovery upload. The sandbox gets Dir, staged by
 // recovery.Upload.Stage, read-only as /workspace in place of the user's
