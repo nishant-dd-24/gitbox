@@ -138,13 +138,18 @@
   }
   const lab = (op) => (S.state.labels[op] || { label: op }).label;
   const beginner = () => S.state.level === "beginner";
+  // A student who may never have used Git: the API writes its sentences
+  // without Git's words then, and this page its own.
+  const plain = () => !!(S.state && S.state.plain);
+  const say = (git, student) => (plain() ? student : git);
 
   function problem(p) {
     return el("div", { class: "problem", role: "alert" },
       el("p", { class: "what", text: p.what || "Gitbox could not do that." }),
       p.safe ? el("p", { text: p.safe }) : null,
       p.next ? el("p", { text: p.next }) : null,
-      p.details ? el("pre", { class: "details", text: p.details }) : null);
+      !p.details ? null : plain() ? el("details", {}, el("summary", { text: "Details for somebody who helps you" }), el("pre", { class: "details", text: p.details }))
+        : el("pre", { class: "details", text: p.details }));
   }
 
   // Lines the API wrote for a review or a result (D-069).
@@ -154,7 +159,7 @@
         case "item":
           return el("p", { class: "item" }, el("span", { class: "state", text: l.state }), l.text);
         case "commit":
-          return el("p", { class: "commit" }, el("span", { class: "id", text: l.id }), l.text);
+          return el("p", { class: "commit" }, l.id ? el("span", { class: "id", text: l.id }) : null, l.text);
         case "path":
           return el("p", { class: "path", text: l.text });
         case "strong": case "ok": case "warn": case "danger": case "second":
@@ -586,13 +591,13 @@
     const s = newestSnapshot();
     let text = "Nothing has been lost. ";
     if (r.snapshots.length) {
-      text += "Gitbox kept " + plural(r.snapshots.length, "recovery snapshot") + " of your files on this computer";
+      text += "Gitbox kept " + plural(r.snapshots.length, say("recovery snapshot", "copy")).replace("copys", "copies") + " of your files on this computer";
       const which = s && s.why === "kept from an interrupted session" ? "the one from an interrupted session" : "the newest usable one";
       text += s && when(s.when) ? "; " + which + " is from " + when(s.when) + "." : ".";
     }
     update(box,
       el("p", {}, text, r.interrupted.map((l) => el("span", { class: "second", text: " " + l }))),
-      s ? el("div", { class: "actions" },
+      s && plain() ? el("div", { class: "actions" }, button("Look at the copy", () => showSnapshot(s.id, "restore"))) : s ? el("div", { class: "actions" },
         button("Review changes", () => showSnapshot(s.id)),
         button("Restore work", () => showSnapshot(s.id, "restore")),
         beginner() ? null : button("Discard snapshot", () => showSnapshot(s.id, "discard"))) : null);
@@ -612,10 +617,10 @@
     syncPaneTabs();
     const out = el("div", { role: "status" });
     const sec = el("section", { class: "review", "aria-labelledby": "snap-h" },
-      el("h2", { id: "snap-h", text: "Recovery snapshot " + s.id }),
-      el("p", { class: "second", text: when(s.when) + " · " + s.why }),
+      el("h2", { id: "snap-h", text: say("Recovery snapshot " + s.id, "Copy from " + when(s.when)) }),
+      el("p", { class: "second", text: say(when(s.when) + " · " + s.why, s.why) }),
       el("p", { text: s.summary }),
-      s.usable ? null : problem({ what: "This snapshot cannot be used.", details: s.problem }));
+      s.usable ? null : problem({ what: say("This snapshot cannot be used.", "This copy cannot be used."), details: s.problem }));
     const details = el("div", {}, el("p", { class: "second", text: "Reading what it holds." }));
     sec.append(details);
     const restore = s.usable ? button("Restore into a new folder", async () => {
@@ -628,7 +633,7 @@
       }
       restore.disabled = false;
     }, intent === "restore" ? "primary" : "") : null;
-    sec.append(el("p", { class: "second small", text: "Restoring writes the snapshot's files into a new folder; nothing in the workspace is overwritten." }),
+    sec.append(el("p", { class: "second small", text: say("Restoring writes the snapshot's files into a new folder; nothing in the workspace is overwritten.", "Restoring puts these files into a new folder. Nothing in your project is written over.") }),
       el("div", { class: "actions" }, restore, button("Back to changes", backToChanges)), out);
     if (!beginner()) {
       const typed = el("input", { type: "text", id: "snap-typed", autocomplete: "off", spellcheck: "false", class: "mono" });
@@ -671,9 +676,9 @@
     S.paneMode = S.review ? "review" : "diff";
     const tabs = el("div", { class: "panes-tabs", role: "group", "aria-label": "Show" },
       el("button", { type: "button", "data-pane": "files", id: "tab-files", onclick: () => { S.pane = "files"; syncPaneTabs(); } }, "Files"),
-      el("button", { type: "button", "data-pane": "diff", onclick: () => { S.pane = "diff"; syncPaneTabs(); } }, "Diff"));
+      el("button", { type: "button", "data-pane": "diff", onclick: () => { S.pane = "diff"; syncPaneTabs(); } }, say("Diff", "Changes")));
     const rail = el("aside", { class: "rail", "aria-label": "Changed files" },
-      el("div", { class: "rail-head", id: "rail-head" }, el("p", { class: "second", text: "Reading the workspace." })),
+      el("div", { class: "rail-head", id: "rail-head" }, el("p", { class: "second", text: say("Reading the workspace.", "Reading the project.") })),
       el("div", { class: "composer", id: "composer" }),
       el("div", { class: "files", id: "files" }));
     const pane = el("section", { class: "pane", id: "pane", "aria-label": "Changes" });
@@ -765,8 +770,10 @@
     const head = byId("rail-head");
     if (!head) return;
     update(head,
-      el("p", { class: "branch", text: st.branch || "Not on a branch" }),
-      el("p", { class: "second small", text: st.sync }),
+      plain() ? el("p", { class: "state-line", text: st.sync }) : [
+        el("p", { class: "branch", text: st.branch || "Not on a branch" }),
+        el("p", { class: "second small", text: st.sync })],
+      plain() && st.branch && !["main", "master"].includes(st.branch) ? el("p", { class: "second small", text: "Work area: " + st.branch }) : null,
       st.middle ? el("p", { class: "warn small", text: st.middle }) : null,
       editorNote(),
       backupNote(), databaseNote());
@@ -802,7 +809,7 @@
           onclick: () => { S.shown = f.path; S.pane = "diff"; syncPaneTabs(); markShown(); backToChanges(); } },
           el("span", { class: "name", text: name }),
           dir ? el("span", { class: "dir", text: middle(dir, 44) }) : null),
-        el("span", { class: "st st-" + code, title: f.state, "aria-hidden": "true", text: f.code }));
+        el("span", { class: "st st-" + code, title: f.state, "aria-hidden": "true", text: f.code === "?" ? say("?", "N") : f.code }));
     }));
     update(box,
       st.combining ? null : el("div", { class: "all", "data-key": "all" }, all, el("label", { for: "pick-all", id: "pick-count" })),
@@ -939,19 +946,21 @@
     if (yes) yes.disabled = !!rv.running;
     back.disabled = !!rv.running;
     const managed = managedMode();
-    const said = rv.running ? el("p", { class: "second", text: managed ? "Running. Git finishes what it has begun, even if this page is closed." : S.state.trusted ? "Running. Git runs as you; an upload or fetch gets a sandbox of its own." : "Running. Each operation gets its own sandbox, taken apart when it ends." })
+    const said = rv.running ? el("p", { class: "second", text: managed ? "Running. " + say("Git", "Gitbox") + " finishes what it has begun, even if this page is closed." : S.state.trusted ? "Running. Git runs as you; an upload or fetch gets a sandbox of its own." : "Running. Each operation gets its own sandbox, taken apart when it ends." })
       : no ? [problem(no), rv.waiting ? el("p", { class: "second", text: "Once you are signed in, Gitbox goes on with this by itself." }) : null] : null;
+    const answer = el("div", { role: "status", id: "rv-said" }, said);
+    const acts = el("div", { class: "actions", "data-key": "rv-acts" }, yes, no && no.status !== 400 && (over || no.do === "connect") ? nextStep(no, () => startOp(rv.op, rv)) : null, back);
     const sec = el("section", { class: "review" + (rv.danger ? " danger-review" : ""), "aria-labelledby": "rv-h", "data-key": rv.id },
       el("h2", { id: "rv-h", tabindex: "-1", text: rv.title }),
       rv.note ? el("p", { class: "warn", "data-key": "note", text: rv.note }) : null,
+      no ? [answer, acts] : null, // why not, and the way on, before the long list
       rv.explain ? el("p", { class: "second", text: rv.explain }) : null,
       lines(rv.lines),
       rv.editor ? el("div", { class: "actions" }, editorButton(() => startOp(rv.op, rv))) : null,
       msg ? el("div", {}, el("label", { for: "review-msg", text: beginner() ? "Checkpoint message" : "Commit message" }), msg) : null,
       rv.network ? el("p", { class: "second small", text: "This reaches GitHub. If Gitbox has no sign-in for it yet, a code to type on your phone appears at the top of this page." }) : null,
       rv.command ? el("p", {}, el("span", { class: "second small", text: "Git command: " }), el("code", { class: "command", text: rv.command })) : null,
-      el("div", { role: "status", id: "rv-said" }, said),
-      el("div", { class: "actions", "data-key": "rv-acts" }, yes, no && no.status !== 400 && (over || no.do === "connect") ? nextStep(no, () => startOp(rv.op, rv)) : null, back));
+      no ? null : [answer, acts]);
     update(pane, sec);
   }
 
@@ -983,6 +992,7 @@
       rv.waiting = e.do === "connect" && !!e.stands;
       if (S.paneMode === "review") drawReview();
       if (e.status === 400 && byId("review-msg")) byId("review-msg").focus();
+      else if (S.paneMode === "review" && byId("pane")) focusHeading(byId("pane")); // the button that was pressed is gone
       if (!e.stands) loadStatus();
       return;
     }
@@ -1195,6 +1205,11 @@
   const isRecovery = (op) => op.startsWith("recover") || op === "kept" || op === "forget-kept";
 
   function reach(e) {
+    if (plain()) {
+      if (e.remote) return { text: "On GitHub", cls: "word" };
+      if (e.reversible === "no") return { text: "Cannot be undone", cls: "word danger" };
+      return e.undo ? { text: "Can be undone", cls: "word ok" } : null; // else there is no way to it here
+    }
     if (e.remote) return { text: "REMOTE · PUBLISHED", cls: "warn" };
     if (e.reversible === "yes") return { text: "LOCAL · REVERSIBLE", cls: "ok" };
     if (e.reversible === "partly") return { text: "LOCAL · PARTLY REVERSIBLE", cls: "warn" };
@@ -1202,7 +1217,7 @@
   }
 
   async function drawActivity() {
-    const rail = el("aside", { class: "rail", "aria-label": beginner() ? "Work areas and recovery snapshots" : "Branches and recovery snapshots" });
+    const rail = el("aside", { class: "rail", "aria-label": plain() ? "Copies on this PC" : beginner() ? "Work areas and recovery snapshots" : "Branches and recovery snapshots" });
     const pane = el("section", { class: "pane", id: "pane", "aria-labelledby": "act-h" });
     setMain(el("div", { class: "split", id: "split" }, el("h1", { class: "visually-hidden", text: "Activity" }), rail, pane));
     const [b, a, h] = await Promise.allSettled([api("branches"), api("activity?limit=200"), api("history?limit=50")]);
@@ -1222,7 +1237,7 @@
       if (!managedMode()) areas.append(el("p", { class: "second small", text: "Starting, switching and deleting " + (beginner() ? "work areas" : "branches") + " is in the terminal interface ('gitbox ui') for now." }));
     }
     const snaps = el("section", { class: "rail-section", "aria-labelledby": "snaps-h" },
-      el("h2", { id: "snaps-h", class: "small", text: "Recovery snapshots" }));
+      el("h2", { id: "snaps-h", class: "small", text: say("Recovery snapshots", "Copies on this PC") }));
     const rec = S.recovery;
     if (!rec || !rec.snapshots.length) snaps.append(el("p", { class: "second small", text: "None kept." }));
     else {
@@ -1230,7 +1245,9 @@
         el("button", { type: "button", class: "link", onclick: () => showSnapshot(s.id) }, when(s.when) || s.id),
         el("span", { class: "second xs", text: s.why + (s.usable ? "" : " · cannot be used") })))));
     }
-    rail.append(areas, snaps);
+    // A student cannot do anything with work areas here yet (L-01).
+    if (!plain()) rail.append(areas);
+    rail.append(snaps);
     drawLedgerEntries(pane, a, h);
   }
 
@@ -1245,17 +1262,17 @@
         const r = reach(e);
         list.append(el("li", {},
           el("div", { class: "row-head" },
-            el("span", { class: "tag " + r.cls, text: r.text }),
+            r ? el("span", { class: "tag " + r.cls, text: r.text }) : null,
             el("span", { class: "when", text: when(e.time) }),
             e.branch ? el("span", { class: "mono small", text: e.branch }) : null,
             e.stopped ? el("span", { class: "warn small", text: "Stopped part-way" }) : null),
           el("p", { text: e.summary }),
           e.files.length ? el("p", { class: "mono xs second", text: e.files.join("  ") + (e.moreFiles ? "  and " + e.moreFiles + " more" : "") }) : null,
-          e.undo ? el("p", { class: "small second", text: (e.remote ? "Published, so undoing means a new checkpoint that reverses it: " : "To undo: ") + e.undo }) : null));
+          e.undo ? el("p", { class: "small second", text: (plain() ? "" : e.remote ? "Published, so undoing means a new checkpoint that reverses it: " : "To undo: ") + e.undo }) : null));
       }
     };
     const filters = el("div", { class: "filters", role: "group", "aria-label": "Show" },
-      [["all", "All"], ["local", "Local"], ["remote", "Remote"], ["recovery", "Recovery"]].map(([id, name]) => {
+      [["all", "All"], ["local", say("Local", "On this PC")], ["remote", say("Remote", "On GitHub")], ["recovery", say("Recovery", "Copies")]].map(([id, name]) => {
         const f = el("button", { type: "button", "aria-pressed": String(S.filter === id) }, name);
         f.addEventListener("click", () => {
           S.filter = id;
@@ -1266,11 +1283,11 @@
       }));
     refill();
     const hist = el("section", { "aria-labelledby": "hist-h", class: "lines" },
-      el("h2", { id: "hist-h", text: beginner() ? "Checkpoints on this work area" : "Commits on this branch" }));
+      el("h2", { id: "hist-h", text: plain() ? "Checkpoints" : beginner() ? "Checkpoints on this work area" : "Commits on this branch" }));
     if (h.status === "rejected") hist.append(problem(h.reason));
     else {
       hist.append(el("ul", { class: "rows" }, h.value.commits.map((c) => el("li", {},
-        el("div", { class: "row-head" }, el("span", { class: "mono small", text: c.short }), el("span", { class: "when", text: when(c.when) }), el("span", { class: "second small", text: c.author })),
+        el("div", { class: "row-head" }, c.short ? el("span", { class: "mono small", text: c.short }) : null, el("span", { class: "when", text: when(c.when) }), el("span", { class: "second small", text: c.author })),
         el("p", { text: c.subject })))));
       if (h.value.more && !managedMode()) hist.append(el("p", { class: "second small", text: "Older ones: 'gitbox git log' in the terminal." }));
     }
@@ -1384,7 +1401,7 @@
     });
     const pane = el("div", { class: "pane" },
       el("header", { class: "actions" },
-        el("h1", { class: "mono", text: managed ? "THIS SESSION" : "ISOLATION CONTRACT · VERIFIED AT " + (c ? when(c.checked) || "an unrecorded time" : "never") }), rerun),
+        el("h1", { class: managed ? null : "mono", text: managed ? "This session" : "ISOLATION CONTRACT · VERIFIED AT " + (c ? when(c.checked) || "an unrecorded time" : "never") }), rerun),
       mode, own, body,
       el("section", { "aria-labelledby": "log-h", class: "lines" },
         el("h2", { id: "log-h", text: "Session log" }),
@@ -1439,8 +1456,7 @@
     fill(gate, el("h1", { text: r.title }), lines(r.lines),
       unsaved ? el("div", { class: "actions" }, editorButton(askEnd, "primary")) : null,
       S.editorProblem ? problem(S.editorProblem) : null,
-      r.connect ? el("p", { class: "second", text: "Signed in, Gitbox backs everything up, signs you out again and ends." }) : null,
-      el("p", { class: "second", text: endingMeans() }),
+      el("p", { class: "second", text: (r.connect ? "Signed in, Gitbox backs everything up, signs you out again and ends. " : "") + endingMeans() }),
       el("div", { class: "actions" }, safe, button("End anyway", confirmEnd, safe || unsaved ? "" : "primary"), button("Keep working", keepWorking)),
       removeOffer());
     focusHeading(gate);

@@ -267,6 +267,65 @@ const checks = {
     await stops(p, "the sign-in page");
   },
 
+  // The views that have no address: a refusal, the end, and the level.
+  async steps(p) {
+    const look = async (where) => {
+      for (const theme of ["light", "dark"]) {
+        await p.theme(theme);
+        for (const s of await p.eval(edges)) fail("UX-34", where + ", " + theme + ": " + s);
+        for (const [w, h] of sizes) {
+          await p.size(w, h);
+          await p.still();
+          const more = await p.eval(wide);
+          if (more > 0) fail("", where + ", " + w + "x" + h + ": the page is " + more + " pixels wider than the window");
+          await p.shot("steps-" + where + "-" + theme + "-" + w);
+        }
+      }
+      for (const s of await p.eval(textSizes)) fail("UX-21", where + ": " + s);
+      await p.theme("light");
+      await p.size(1280, 800);
+      await p.still();
+    };
+    await p.size(1280, 800);
+    await p.go();
+    await p.press("Save checkpoint");
+    await p.until(() => !!document.getElementById("review-msg"), 5000);
+    await p.still();
+    await look("review");
+    await p.press("Save checkpoint", "#pane");
+    if (!(await p.until(() => /does not know your name/.test(document.getElementById("pane").innerText), 5000))) fail("UX-12", "a save without a name is not refused");
+    await look("refused");
+    const b = await p.eval(box, "#pane button.primary");
+    if (!b || b.top < 0 || b.bottom > b.h) fail("UX-12", "the button that leads on is not on the first screen: " + JSON.stringify(b));
+    await p.press("End session", "header");
+    await p.until(() => /End anyway/.test(document.body.innerText), 5000);
+    await look("leaving");
+    await p.go("/#activity");
+    await look("activity");
+  },
+
+  // The pages after a break.
+  async breaks(p) {
+    for (const to of ["/login", "/login?opened", "/login?code"]) {
+      await p.size(1280, 800);
+      await p.go(to);
+      const name = to.replace(/\W+/g, "-").slice(1);
+      for (const s of await p.eval(textSizes)) fail("UX-21", to + ": " + s);
+      for (const theme of ["light", "dark"]) {
+        await p.theme(theme);
+        for (const s of await p.eval(edges)) fail("UX-34", to + ", " + theme + ": " + s);
+        for (const w of [360, 1280]) {
+          await p.size(w, 740);
+          await p.still();
+          if ((await p.eval(wide)) > 0) fail("", to + ", " + w + ": wider than the window");
+          await p.shot("break-" + name + "-" + theme + "-" + w);
+        }
+      }
+      await stops(p, "break " + name, 1);
+      await p.media({});
+    }
+  },
+
   // UX-24: with the keyboard one sees where one is, also in a contrast
   // theme of Windows, which draws no shadow.
   async focus(p) {
@@ -317,7 +376,7 @@ const checks = {
   },
 };
 
-async function stops(p, where) {
+async function stops(p, where, least = 2) {
   for (const scheme of ["light", "dark"]) {
     await p.media({ "forced-colors": "active", "prefers-color-scheme": scheme });
     await p.eval(() => { if (document.activeElement) document.activeElement.blur(); });
@@ -331,7 +390,7 @@ async function stops(p, where) {
       n++;
       if (!s.seen) fail("UX-24", where + ", high contrast, " + scheme + ": nothing shows that the keyboard is on " + s.name);
     }
-    if (n < 2) fail("UX-24", where + ": Tab reached " + n + " places");
+    if (n < least) fail("UX-24", where + ": Tab reached " + n + " places");
     seen.push(where + ", " + scheme + ": " + n + " stops");
     await p.shot(where.replace(/\W+/g, "-") + "-contrast-" + scheme);
   }
@@ -342,7 +401,7 @@ async function stops(p, where) {
 let code = 0;
 try {
   await Promise.all(scenes.map(async (s) => {
-    const p = await open(s, { signedIn: s.check !== "login" });
+    const p = await open(s, { signedIn: s.check !== "login" && s.check !== "breaks" });
     try {
       await checks[s.check](p);
     } catch (e) {

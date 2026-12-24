@@ -6,7 +6,7 @@ h1 { font-size: var(--text-xl); font-weight: var(--weight-semibold); margin: 0 0
 p { max-width: var(--measure-prose); line-height: 1.5; color: var(--ink-secondary); margin: 0 0 var(--space-6); }
 form { display: grid; gap: var(--space-2); max-width: 20rem; }
 label { font-weight: var(--weight-medium); }
-input { font-family: var(--font-mono); font-size: var(--text-xl); font-weight: var(--weight-semibold); letter-spacing: 0.12em; text-transform: uppercase;
+input { font-family: var(--font-mono); font-size: var(--text-xl); font-weight: var(--weight-semibold); letter-spacing: 0.12em; text-transform: uppercase; box-sizing: border-box; width: 100%; min-width: 0;
   padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--border-strong); border-radius: var(--radius-control);
   background: var(--bg-elevated); color: var(--ink-primary); }
 button { justify-self: start; box-sizing: border-box; min-height: var(--control-height-main); font: inherit; font-size: var(--text-ui); font-weight: var(--weight-semibold); padding: 0 var(--space-4);

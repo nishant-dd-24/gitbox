@@ -117,10 +117,26 @@ func TestPageInABrowser(t *testing.T) {
 				return app.BackupState{Repo: "wad-lab/CampusEvents", Editor: "Visual Studio", CanSign: true, Account: "asha-k", Time: time.Date(2026, 12, 24, 13, 23, 0, 0, time.Local)}
 			}, SignOut: func(context.Context) error { return nil }}
 			o.Editor = ws.editor()
+			if name == "steps" { // nobody is signed in to GitHub
+				ws.saveErr = noName
+				o.Backup.State = func() app.BackupState {
+					return app.BackupState{Repo: "wad-lab/CampusEvents", Editor: "Visual Studio", CanSign: true}
+				}
+				o.Before = func(context.Context) Ending {
+					return Ending{Title: "Your work is only on this PC", Connect: true, Words: []string{
+						`NOT on GitHub: 8 files with changes in no checkpoint and 2 checkpoints. It is only on this PC, in C:\Users\student\source\repos\CampusEvents.`,
+						"There is no backup, because nobody was signed in to GitHub."}}
+				}
+				o.Removal = &app.RemovalLink{}
+			}
 		})
 		dir := t.TempDir()
 		os.Chmod(dir, 0o700)
-		srv, err := Listen(Config{RuntimeDir: dir, API: r.api})
+		conf := Config{RuntimeDir: dir, API: r.api}
+		if name == "break" {
+			conf.Reopen = func(string) error { return nil }
+		}
+		srv, err := Listen(conf)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,6 +164,8 @@ func TestPageInABrowser(t *testing.T) {
 	add("keyboard", "focus", 8, false)
 	add("typing", "typing", 8, false)
 	add("closed", "closed", 8, false)
+	add("steps", "steps", 8, false)
+	add("break", "breaks", 0, false)
 
 	script, _ := filepath.Abs("testdata/browsercheck.mjs")
 	js, _ := json.Marshal(scenes)

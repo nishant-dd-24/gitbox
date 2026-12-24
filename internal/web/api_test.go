@@ -70,7 +70,7 @@ func (f *fakeWS) Resolve(ctx context.Context, paths []string, take string) (*git
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if take == gitop.TakeEdited {
-		return nil, &app.Problem{Kind: app.ProblemConflict, What: "A file still holds the conflict markers.", Safe: "Nothing was settled.", Next: "Edit it."}
+		return nil, &app.Problem{Kind: app.ProblemConflict, What: "A file still holds the conflict markers (<<<<<<<, ======= and >>>>>>>).", Safe: "Nothing was settled.", Next: "Edit it."}
 	}
 	f.took = append(f.took, paths[0]+":"+take)
 	for i := range f.st.Files {

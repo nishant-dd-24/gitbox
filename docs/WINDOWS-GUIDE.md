@@ -15,12 +15,14 @@ guide is [USER-GUIDE.md](USER-GUIDE.md).
    Type the number of yours. If it is not in the list, type its name on
    GitHub (`OWNER/REPO`) or paste its address, and Gitbox downloads it into
    `source\repos` in your user folder.
-2. Gitbox shows a code, in its black window or on the page that opens. On
-   your **phone**, open github.com/login/device,
-   sign in and type that code. Do not sign in to GitHub in the PC's browser:
-   that sign-in would stay there after you leave.
-3. Your project is now a page in the browser. Leave the black window open;
-   closing it ends the session.
+2. When GitHub is needed, Gitbox shows a code, in its black window or on the
+   page. On your **phone**, open github.com/login/device, sign in and type
+   that code. Do not sign in to GitHub in the PC's browser: that sign-in
+   would stay there after you leave.
+3. Your project opens as a page in the browser. Leave the black window open;
+   closing it ends the session. If no page opens, the black window says where
+   it is and shows a **page code** of nine letters and numbers to type there.
+   That is not the code for GitHub.
 4. In Visual Studio, open the solution from the folder that Gitbox names,
    and work as you always do.
 
@@ -32,26 +34,37 @@ one appears in the folder.
 
 **Copies come by themselves.** Every few minutes, and before anything that
 changes your files, Gitbox makes a copy on the PC. While you are signed in
-it also goes to GitHub, on a branch of its own. Both have what you typed
+it also goes to GitHub, kept apart from your team's version. Both have what you typed
 but have not saved in Visual Studio yet. So a crash, a power cut or a
 forgotten upload costs you a few minutes at most.
 
-> **Who can see it.** Everyone who can see the repository on GitHub can see
-> the backup too, half-finished work included. Gitbox deletes it when all
+> **Who can see it.** Everyone who can see the project on GitHub can see the
+> backup too, half-finished work included. Gitbox deletes it when all
 > your work is uploaded. It leaves out files that look like passwords or
 > keys, and very large ones, and says which.
 
 On the page, the changed files are on the left:
 
-- **Save checkpoint** records the chosen files with a short message, as a
-  commit on this PC.
+- **Save checkpoint** records the chosen files with a short message. The
+  checkpoint is on this PC until you upload it.
 - **Upload** sends your checkpoints to GitHub, where your team and your
   teacher see them.
 - **Get latest** brings in what others uploaded.
 - **Undo changes** puts files back as they were at the last checkpoint.
 
 Each one first shows what it will do and waits for your yes. If something
-is not saved in Visual Studio, Gitbox offers to have it saved first.
+is not saved in Visual Studio, Gitbox offers to have it saved first. If it
+needs GitHub and you are not signed in, it asks for the sign-in and then goes
+on by itself.
+
+**Changes** shows what is different in a file since the last checkpoint.
+**Activity** lists what Gitbox did, your checkpoints and the copies on this
+PC. **Inspector** has the technical details, for somebody who helps you, and
+the choice of how much Gitbox shows.
+
+**The page took a break.** When nobody has used the PC for 15 minutes, in any
+program, the page closes. Your files are as you left them. Choose **Open it
+again**.
 
 **When a teammate uploaded too.** GitHub then refuses your upload until you
 have their work. Choose **Get latest**; if both of you have new
@@ -78,14 +91,18 @@ data matters. On another PC, **Make School.mdf from it** is the way back.
 
 ## When you leave
 
-Choose **End session**. Gitbox makes a last backup, signs you out of GitHub
-and says whether GitHub has everything and what is still not saved in
-Visual Studio. Read those lines before you go. The last one says that you are
-signed out and that GitHub no longer accepts the sign-in from this PC. If
-GitHub could not confirm that, it says how to end the sign-in from your phone.
+Choose **End session**. If everything is on GitHub, one click ends it. If
+something would stay on this PC only, Gitbox says what, before it ends, and
+offers **Sign in to GitHub and back up**, **End anyway** and **Keep working**.
+
+At the end it signs you out of GitHub and says whether GitHub has everything
+and what is still not saved in Visual Studio. Read those lines before you
+go. The last one says that you are signed out and that GitHub no longer
+accepts the sign-in from this PC. If GitHub could not confirm that, it says
+how to end the sign-in from your phone.
 
 Before you end the session, **See what would be removed** on the same page
-offers to take the project off the PC as well. It is possible only when GitHub
+offers to take the project off the PC as well. The Inspector has it too. It is possible only when GitHub
 has all your work. Files that GitHub does not have, such as a database without
 a copy, are listed first.
 
@@ -115,8 +132,8 @@ If Windows shut down, or Visual Studio was closed, before you had saved a
 file, the page names it when you open the project on that PC again. **Bring
 it back** puts what you had typed into the file.
 
-Other copies on the same PC are under **Restore work**. Gitbox puts them into a
-new folder, where you can compare and take what you need, and leaves the
+Other copies on the same PC are in **Activity**, under **Copies on this PC**.
+Gitbox puts the one you choose into a new folder, where you can compare and take what you need, and leaves the
 project alone. They stay for 30 days.
 
 ## When something goes wrong
@@ -162,7 +179,7 @@ opens in the terminal instead of the browser.
 - **It does not hide your project from the next person** until you remove
   it. Projects, their history and copies are ordinary files in the shared
   account.
-- **It does not run Git hooks**, and refuses repositories that need
+- **It does not run Git hooks**, and refuses projects that need
   submodules or Git LFS.
 - **It does not take over a project you already have** in a folder with its
   own `.git`. Download it afresh through Gitbox.

@@ -307,9 +307,9 @@ func (a *API) backupOut() *backupJSON {
 	}
 	s := a.o.Backup.State()
 	out := &backupJSON{Words: []string{}, Safe: s.Safe(), SignIn: s.CanSign && s.Account == "", SignOut: s.Account != "",
-		Explain: textsafe.Line(app.ExplainBackup(s.Repo, s.Editor), 1000), Earlier: []earlierJSON{}, Stopped: s.AfterStop()}
+		Explain: textsafe.Line(a.words(app.ExplainBackup(s.Repo, s.Editor)), 1000), Earlier: []earlierJSON{}, Stopped: s.AfterStop()}
 	for _, w := range s.Words() {
-		out.Words = append(out.Words, textsafe.Line(w, 1000))
+		out.Words = append(out.Words, textsafe.Line(a.words(w), 1000))
 	}
 	for _, e := range s.Earlier {
 		out.Earlier = append(out.Earlier, earlierJSON{textsafe.Line(e.ID, 80), textsafe.Line(e.Words(s.Editor), 1000), e.Local})
@@ -479,8 +479,8 @@ func (a *API) failed(w http.ResponseWriter, err error, stands bool) {
 	var p *app.Problem
 	if errors.As(err, &p) {
 		writeJSON(w, http.StatusConflict, map[string]any{"problem": problemJSON{
-			What: textsafe.Line(p.What, 400), Safe: textsafe.Line(p.Safe, 400),
-			Next: textsafe.Line(p.Next, 400), Details: textsafe.Text(p.Details, 2000, ""), Kind: p.Kind,
+			What: textsafe.Line(a.words(p.What), 400), Safe: textsafe.Line(a.words(p.Safe), 400),
+			Next: textsafe.Line(a.words(p.Next), 400), Details: textsafe.Text(p.Details, 2000, ""), Kind: p.Kind,
 			Do: p.Lead(a.o.Backup != nil && a.o.Backup.State().CanSign), Stands: stands,
 		}})
 		return
@@ -602,6 +602,9 @@ func (a *API) labels(level string, explain bool) map[string]opLabel {
 		if id == "combine" && l.Explain != "" { // here it is always GitHub's work
 			l.Explain = "Combining puts GitHub's new checkpoints and yours together on this computer. Where both changed the same lines, you choose which to keep."
 		}
+		if a.managed() && level == config.Beginner {
+			l.Explain = app.Student(l.Explain)
+		}
 		out[id] = l
 	}
 	return out
@@ -696,6 +699,7 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		"repo":        textsafe.Line(name, 200),
 		"version":     textsafe.Line(a.o.Version, 80),
 		"level":       level,
+		"plain":       a.plain(),
 		"levelChosen": chosen || a.managed(), // a student is asked nothing before the work (UX-18)
 		"levels":      levels,
 		"explain":     a.o.Explain,
@@ -907,6 +911,9 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	files := make([]fileJSON, 0, len(s.Files))
 	for _, f := range s.Files {
 		fj := fileJSON{Path: textsafe.Line(f.Path, 0), Orig: textsafe.Line(f.Orig, 0), Code: fileCode(f), State: app.FileState(f)}
+		if a.plain() {
+			fj.State = plainState(fj.State)
+		}
 		if c := editCommand(a.o.EditCommand); c != "" && fj.Code != "D" && fj.Path == f.Path {
 			fj.Edit = c + " -- " + textsafe.ShellQuote(f.Path)
 		}
@@ -924,7 +931,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"branch": textsafe.Line(s.Branch, 200), "head": s.Head, "upstream": textsafe.Line(s.Upstream, 200),
-		"ahead": s.Ahead, "behind": s.Behind, "sync": app.Sync(s), "fresh": fresh(s),
+		"ahead": s.Ahead, "behind": s.Behind, "sync": a.words(app.Sync(s)), "fresh": fresh(s),
 		"files": files, "middle": middle, "combining": a.combining(r.Context(), s),
 	})
 }
@@ -1030,6 +1037,37 @@ func splitPatch(patch string) (out []diffLine, more int) {
 	return out, more
 }
 
+// plainPatch is a patch without what Git writes for itself: each file has its
+// name once, and each place its line.
+func plainPatch(lines []diffLine, files []gitop.DiffFile) []diffLine {
+	out, n := []diffLine{}, 0
+	for _, l := range lines {
+		switch l.Kind {
+		case "file":
+			if !strings.HasPrefix(l.Text, "diff --git") {
+				continue
+			}
+			if l.Text = ""; n < len(files) {
+				l.Text = textsafe.Line(files[n].Path, 0)
+			}
+			n++
+		case "hunk":
+			m := hunkHead.FindStringSubmatch(l.Text)
+			if m == nil {
+				continue
+			}
+			l.Text = "Line " + m[3]
+			if m[3] == "0" { // nothing is left of it here
+				l.Text = "Line " + m[1]
+			}
+		case "meta":
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
 func (a *API) diff(w http.ResponseWriter, r *http.Request) {
 	var paths []string
 	if p := r.URL.Query().Get("path"); p != "" {
@@ -1054,6 +1092,9 @@ func (a *API) diff(w http.ResponseWriter, r *http.Request) {
 	files := []fileOut{}
 	for _, f := range d.Files {
 		files = append(files, fileOut{textsafe.Line(f.Path, 0), f.Added, f.Deleted, f.Binary, f.Large})
+	}
+	if a.plain() {
+		lines = plainPatch(lines, d.Files)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"files": files, "lines": lines, "more": more, "truncated": d.Truncated})
 }
@@ -1093,7 +1134,11 @@ func (a *API) history(w http.ResponseWriter, r *http.Request) {
 	}
 	cs := []commitJSON{}
 	for _, c := range l.Commits {
-		cs = append(cs, commitOut(c))
+		o := commitOut(c)
+		if a.plain() {
+			o.Short, o.Subject = "", plainSubject(o.Subject)
+		}
+		cs = append(cs, o)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"commits": cs, "more": l.More})
 }
@@ -1126,6 +1171,16 @@ func (a *API) branches(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"branches": out, "default": textsafe.Line(b.Default, 200)})
 }
 
+// plainUndo is how to undo an operation with what the page has. For others
+// the history says what can be undone, and here nothing: the commands that do
+// it are not for a student.
+var plainUndo = map[string]string{
+	"discard":    "Gitbox made a copy first. Choose the one of that time beside this list, and restore it into a new folder.",
+	"abort":      "Gitbox made a copy first. Choose the one of that time beside this list, and restore it into a new folder.",
+	"bring-back": "Gitbox made a copy first. Choose the one of that time beside this list, and restore it into a new folder.",
+	"upload":     "Others may already have it. To take a change back, change the files again, save a checkpoint and upload that.",
+}
+
 func (a *API) activity(w http.ResponseWriter, r *http.Request) {
 	if a.o.Activity == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"entries": []any{}, "unreadable": 0})
@@ -1155,14 +1210,19 @@ func (a *API) activity(w http.ResponseWriter, r *http.Request) {
 		for _, f := range e.Files {
 			files = append(files, textsafe.Line(f, 300))
 		}
-		out = append(out, entryJSON{e.Time, e.Op, textsafe.Line(e.Summary, 400), textsafe.Line(e.Branch, 200), files, e.MoreFiles,
-			e.Where, e.Where == activity.GitHub, e.Reversible, textsafe.Line(e.Undo, 400), e.Stopped})
+		sum, branch, undo := e.Summary, e.Branch, e.Undo
+		if a.plain() {
+			sum, branch, undo = app.Student(sum), "", plainUndo[e.Op]
+		}
+		out = append(out, entryJSON{e.Time, e.Op, textsafe.Line(sum, 400), textsafe.Line(branch, 200), files, e.MoreFiles,
+			e.Where, e.Where == activity.GitHub, e.Reversible, textsafe.Line(undo, 400), e.Stopped})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"entries": out, "unreadable": bad})
 }
 
 // begin claims the one operation slot; false means it answered busy.
 func (a *API) begin(w http.ResponseWriter, what string) bool {
+	what = a.words(what)
 	if !a.op.TryLock() {
 		a.mu.Lock()
 		busy := a.busy
@@ -1263,7 +1323,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 			a.fail(w, err)
 			return
 		}
-		rv.Lines, rv.Yes = saveReview(p), lab.Label
+		rv.Lines, rv.Yes = saveReview(p, a.plain()), lab.Label
 		rv.Editor = a.o.Editor != nil && len(p.Editor.Unsaved) > 0
 		sug := textsafe.Line(p.Suggestion, 500)
 		rv.Input = &sug
@@ -1272,7 +1332,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, err
 			}
-			return []Line{say("ok", "Saved checkpoint "+short(saved.ID)+"."),
+			return []Line{say("ok", "Saved checkpoint"+a.called(saved.ID)+"."),
 				say("plain", a.o.Backup.NotUploaded())}, nil
 		}
 	case "upload":
@@ -1291,6 +1351,9 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 			mv, err := a.o.App.Upload(ctx, p)
 			if err != nil {
 				return nil, err
+			}
+			if a.plain() {
+				return []Line{say("ok", "Uploaded "+plural(len(p.Commits), "checkpoint")+". The others can get "+verb(len(p.Commits), "it", "them")+" from GitHub now.")}, nil
 			}
 			return []Line{say("ok", "Uploaded "+textsafe.Line(mv.Branch, 200)+"; GitHub now has it at "+short(mv.New)+".")}, nil
 		}
@@ -1333,7 +1396,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 				return nil, err
 			}
 			return []Line{say("ok", fmt.Sprintf("Undid the changes to %s.", plural(len(p.Files), "file"))),
-				say("second", "A recovery snapshot of them is kept; the recovery strip can bring them back.")}, nil
+				say("second", "A recovery snapshot of them is kept; to get something back, open Activity, choose the newest one under Recovery snapshots, and restore it into a new folder.")}, nil
 		}
 	case "combine":
 		p, err := a.planCombine(ctx)
@@ -1341,7 +1404,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 			a.fail(w, err)
 			return
 		}
-		rv.Lines, rv.Yes = combineReview(p), lab.Label
+		rv.Lines, rv.Yes = combineReview(p, a.plain()), lab.Label
 		if lab.Explain != "" {
 			rv.Explain = "Both you and GitHub have new checkpoints on " + textsafe.Line(p.Into, 200) + ". Combining puts them together on this computer; nothing is uploaded yet."
 		}
@@ -1350,6 +1413,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 		rv.Lines, rv.Yes, rv.Danger = abortReview(), "Go back to before", true
 		run = a.abort
 	}
+	rv.Lines, rv.Explain = a.lines(rv.Lines), a.words(rv.Explain)
 	rv.ID = secret(16)
 	a.mu.Lock()
 	now := a.o.Now()
@@ -1388,10 +1452,13 @@ func fileName(f gitop.File) string {
 	return textsafe.Line(f.Path, 0)
 }
 
-func saveReview(p *app.CheckpointPlan) []Line {
-	where := "not on a branch"
+func saveReview(p *app.CheckpointPlan, plain bool) []Line {
+	where := ", not on a branch"
 	if p.Branch != "" {
-		where = "on branch " + textsafe.Line(p.Branch, 200)
+		where = ", on branch " + textsafe.Line(p.Branch, 200)
+	}
+	if plain {
+		where = ""
 	}
 	var r []Line
 	if words := editorWords(p.Editor); len(words) > 0 {
@@ -1400,7 +1467,7 @@ func saveReview(p *app.CheckpointPlan) []Line {
 		}
 		r = append(r, say("second", app.EditorOnly))
 	}
-	r = append(r, say("strong", fmt.Sprintf("It will save %s, %s:", plural(len(p.Files), "file"), where)))
+	r = append(r, say("strong", fmt.Sprintf("It will save %s%s:", plural(len(p.Files), "file"), where)))
 	for _, f := range p.Files {
 		r = append(r, Line{Kind: "item", State: app.FileState(f), Text: fileName(f)})
 	}
@@ -1504,7 +1571,7 @@ func (a *API) run(w http.ResponseWriter, r *http.Request) {
 		a.failed(w, err, stands)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
+	writeJSON(w, http.StatusOK, map[string]any{"lines": a.lines(lines)})
 }
 
 // The recovery strip and its actions (view C), through the same
@@ -1530,11 +1597,11 @@ func (a *API) recovery(w http.ResponseWriter, r *http.Request) {
 	}
 	snaps := []snapshotJSON{}
 	for _, s := range st.Snapshots {
-		snaps = append(snaps, snapshotJSON{textsafe.Line(s.ID, 80), s.When, textsafe.Line(s.Why, 200), textsafe.Line(s.Summary, 400), s.Usable, textsafe.Line(s.Problem, 400)})
+		snaps = append(snaps, snapshotJSON{textsafe.Line(s.ID, 80), s.When, textsafe.Line(a.words(s.Why), 200), textsafe.Line(a.words(s.Summary), 400), s.Usable, textsafe.Line(a.words(s.Problem), 400)})
 	}
 	inter := []string{}
 	for _, l := range st.Interrupted {
-		inter = append(inter, textsafe.Line(l, 400))
+		inter = append(inter, textsafe.Line(a.words(l), 400))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"snapshots": snaps, "interrupted": inter, "outstanding": st.Outstanding()})
 }
@@ -1551,7 +1618,7 @@ func (a *API) recoveryDetails(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []string{}
 	for _, l := range lines {
-		out = append(out, textsafe.Line(l, 400))
+		out = append(out, textsafe.Line(a.words(l), 400))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"lines": out})
 }
@@ -1575,11 +1642,11 @@ func (a *API) recoveryRestore(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lines": []Line{
+	writeJSON(w, http.StatusOK, map[string]any{"lines": a.lines([]Line{
 		say("ok", "Restored the snapshot into a new folder:"),
 		{Kind: "path", Text: textsafe.Line(dest, 0)},
 		say("second", "The workspace was not touched. Copy what you need from the folder."),
-	}})
+	})})
 }
 
 func (a *API) recoveryDiscard(w http.ResponseWriter, r *http.Request) {
@@ -1595,7 +1662,7 @@ func (a *API) recoveryDiscard(w http.ResponseWriter, r *http.Request) {
 	}
 	// The same confirmation as the terminal: the snapshot's id, typed.
 	if in.ID == "" || strings.TrimSpace(in.Typed) != in.ID {
-		refuse(w, http.StatusBadRequest, "The snapshot was kept: the id typed does not match.", "Type the snapshot's id exactly to discard it.")
+		refuse(w, http.StatusBadRequest, a.words("The snapshot was kept: the id typed does not match."), a.words("Type the snapshot's id exactly to discard it."))
 		return
 	}
 	if !a.begin(w, "discarding a recovery snapshot") {
@@ -1606,7 +1673,7 @@ func (a *API) recoveryDiscard(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lines": []Line{say("ok", "Discarded snapshot "+textsafe.Line(in.ID, 80)+". It cannot be brought back.")}})
+	writeJSON(w, http.StatusOK, map[string]any{"lines": a.lines([]Line{say("ok", "Discarded snapshot "+textsafe.Line(in.ID, 80)+". It cannot be brought back.")})})
 }
 
 func (a *API) diagnose(w http.ResponseWriter, r *http.Request) {
@@ -1671,10 +1738,13 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 		}
 		if !e.Safe {
 			if s, err := a.o.App.Status(a.opContext()); err == nil {
-				lines = append(lines, unsavedFiles(s)...)
+				if files := unsavedFiles(s); len(files) > 0 {
+					files[0] = say("second", "In no checkpoint yet:") // how many was said above
+					lines = append(lines, files...)
+				}
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"lines": lines, "title": textsafe.Line(e.Title, 200), "ask": !e.quiet(),
+		writeJSON(w, http.StatusOK, map[string]any{"lines": a.lines(lines), "title": textsafe.Line(e.Title, 200), "ask": !e.quiet(),
 			"connect": e.Connect, "again": e.Again})
 		return
 	}
@@ -1721,7 +1791,7 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 			}
 			lines = append(lines, say("ok", all))
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
+		writeJSON(w, http.StatusOK, map[string]any{"lines": a.lines(lines)})
 		return
 	}
 	a.mu.Lock()
@@ -1760,7 +1830,7 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 			last = append(last, say(kind, textsafe.Line(l, 1000)))
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ending": true, "steps": steps, "last": last})
+	writeJSON(w, http.StatusOK, map[string]any{"ending": true, "steps": steps, "last": a.lines(last)})
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
 	}
@@ -1872,7 +1942,75 @@ func (a *API) remove(w http.ResponseWriter, r *http.Request) {
 			lines = append(lines, say("path", textsafe.Line(it, 500)))
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lines": lines, "risky": rm.Risky()})
+	writeJSON(w, http.StatusOK, map[string]any{"lines": a.lines(lines), "risky": rm.Risky()})
+}
+
+// plain is whether the page is read by a student who may never have used
+// Git: the beginner level in Managed Mode.
+func (a *API) plain() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.managed() && a.level == config.Beginner
+}
+
+// words is one of Gitbox's own sentences as this reader gets it.
+func (a *API) words(s string) string {
+	if a.plain() {
+		return app.Student(s)
+	}
+	return s
+}
+
+// lines is words for lines; names of files and checkpoints stay.
+func (a *API) lines(ls []Line) []Line {
+	if !a.plain() {
+		return ls
+	}
+	out := make([]Line, len(ls))
+	for i, l := range ls {
+		switch l.Kind {
+		case "item":
+			l.State = plainState(l.State)
+		case "commit":
+			l.ID, l.Text = "", plainSubject(l.Text)
+		case "path":
+		default:
+			l.Text = app.Student(l.Text)
+		}
+		out[i] = l
+	}
+	return out
+}
+
+// plainState is app.FileState without the index, which a student has no use
+// for: a checkpoint takes the files as they are.
+func plainState(s string) string {
+	s, _, _ = strings.Cut(s, ",")
+	switch s {
+	case "modified", "type changed":
+		return "changed"
+	case "added":
+		return "new"
+	case "conflict":
+		return "two versions"
+	}
+	return s
+}
+
+// plainSubject is a checkpoint's message, but for the ones that Git writes.
+func plainSubject(s string) string {
+	if strings.HasPrefix(s, "Merge remote-tracking branch ") || strings.HasPrefix(s, "Merge branch ") {
+		return "Combined two versions"
+	}
+	return s
+}
+
+// called is a checkpoint's id after a word, which only those get who can use it.
+func (a *API) called(id string) string {
+	if a.plain() {
+		return ""
+	}
+	return " " + short(id)
 }
 
 // managed is Managed Mode on Windows, which has no sandbox.

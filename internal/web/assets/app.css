@@ -101,7 +101,7 @@ legend { font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 .uri { font-family: var(--font-mono); overflow-wrap: anywhere; }
 
 /* Recovery strip (spec C). */
-.strip { background: var(--bg-warn-subtle); border-bottom: var(--border-width) solid var(--border-hairline); padding: var(--space-2) var(--space-4);
+.strip { background: var(--bg-base); border-bottom: var(--border-width) solid var(--border-hairline); padding: var(--space-2) var(--space-4);
   display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; }
 .strip p { flex: 1 1 20rem; }
 .strip-text { flex: 1 1 20rem; max-width: var(--measure-prose); display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
@@ -184,7 +184,10 @@ li.file.shown { background: var(--accent-subtle); }
 .rows { display: grid; border-top: var(--border-width) solid var(--border-hairline); }
 .rows > li { padding: var(--space-2) 0; border-bottom: var(--border-width) solid var(--border-hairline); display: grid; gap: var(--space-1); }
 .row-head { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); align-items: baseline; }
+.state-line { font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
 .tag { font-family: var(--font-mono); font-size: var(--text-sm); font-weight: var(--weight-semibold); letter-spacing: 0.04em; }
+.tag.word { font-family: var(--font-sans); font-weight: var(--weight-medium); letter-spacing: normal; }
+#rv-said { display: grid; gap: var(--space-2); }
 .when { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
 .filters { display: flex; gap: var(--space-1); }
 .filters button[aria-pressed="true"] { background: var(--accent-subtle); border-color: var(--accent-primary); color: var(--accent-primary); }

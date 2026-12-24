@@ -357,6 +357,15 @@ const has = (s) => shown().includes(s);
 function audit(step) {
   // A student does not know what a terminal is (UX-23).
   if (doc.getElementById("isolation").textContent.startsWith("Managed Mode") && /terminal/i.test(shown())) failures.push(scenario + ": " + step + ": the page speaks of a terminal");
+  // Nor what Git calls things (F-07; the list is that of words_test.go). The
+  // Inspector may, and so may what is behind "Details", and names of files.
+  if (doc.getElementById("isolation").textContent.startsWith("Managed Mode") && doc.getElementById("level").value === "beginner" && hash !== "#inspector") {
+    const skip = (n) => n.tagName === "DETAILS" || n.tagName === "TEXTAREA" || n.id === "isolation" || n.id === "ledger" || /\b(name|dir|mono|path|commit|t)\b/.test(n.className || "") || (n.hidden === true);
+    const read = (n) => n.childNodes.map((c) => (c.nodeType === 3 ? c.data : skip(c) ? "" : read(c))).join(" ");
+    const said = read(doc.body).replace(/"Create Git Repository"/g, "");
+    const w = said.match(/.{0,60}\b(git|origin\/\S*|HEAD|staged|tracked|untracked|diff|hunks?|revert(ed)?|reset|amend(ed)?|commit(s|ted)?|snapshots?|sandbox(es)?|repositor(y|ies)|workspaces?|merg(e|es|ed|ing)|conflicts?|branch(es)?|fetch(ed)?|push(ed)?|pull|rebase|abort|recovery strip)\b.{0,60}/i);
+    if (w) failures.push(scenario + ": " + step + ": Git's words on a student's page: \"" + w[0].trim() + "\"");
+  }
   const text = shown();
   seen.push(step + ": " + text.slice(0, 2000));
   const bad = text.match(/\bundefined\b|\bNaN\b|\[object [A-Za-z]+\]|\bnull\b|Invalid Date/);
@@ -923,7 +932,7 @@ const scenarios = {
     expect(has("changes that are not saved, in Site.css") && has("Nothing was removed.") && buttonNamed("Keep the project"), "why the project stays");
     audit("remove, refused");
     await press("Check again");
-    expect(has("on the branch gitbox/recovery/00/auto-7") && has("would be lost. Copy what you need first:") && has("App_Data/Shop.mdf (3.0 MB)") && has("3 recovery copies"), "what would go");
+    expect(has("under the name gitbox/recovery/00/auto-7") && has("would be lost. Copy what you need first:") && has("App_Data/Shop.mdf (3.0 MB)") && has("3 recovery copies"), "what would go");
     expect(buttonNamed("Remove it and lose these files") && !buttonNamed("Remove from this PC"), "the button says what it does");
     audit("remove, risky");
     await press("Keep the project");
@@ -952,7 +961,7 @@ const scenarios = {
     expect(has("Both you and GitHub have new checkpoints on main."), "the refusal");
     audit("combine, refused");
     await inPane("Combine with GitHub");
-    expect(has("Combine your work with GitHub's") && has("Brings 1 checkpoint from GitHub into main:") && has("Teammate's page") && has("1 changed file not in a checkpoint will stay as they are."), "the review");
+    expect(has("Combine your work with GitHub's") && has("Brings 1 checkpoint from GitHub into your project:") && has("Teammate's page") && has("1 changed file not in a checkpoint will stay as they are."), "the review");
     audit("combine, review");
     await inPane("Combine with GitHub");
     expect(has("4 files to settle") && has("Yours") && has('<Content Include="Contact.aspx" />') && has("open the file in Visual Studio"), "both versions of the first file");
@@ -962,7 +971,7 @@ const scenarios = {
     expect(has("Keeping one version keeps that whole file"), "what keeping one version means");
     audit("combine, settle");
     await press("Use the file as I edited it");
-    expect(has("A file still holds the conflict markers.") && !buttonNamed("Keep both").disabled, "a refusal, and another try");
+    expect(has("A file still has the marks between the two versions") && !buttonNamed("Keep both").disabled, "a refusal, and another try");
     audit("combine, markers left");
     await press("Go back to before combining");
     expect(has("What you chose for each file goes too."), "what going back does");
@@ -970,7 +979,7 @@ const scenarios = {
     expect(has("4 files to settle"), "back at the files");
     await press("Go back to before combining");
     await press("Go back to before");
-    expect(has("Back at 01234567, as before combining."), "gone back");
+    expect(has("Everything is as it was before combining."), "gone back");
     audit("combine, gone back");
     await press("Back to changes");
     // Once GitHub's checkpoint is known, combining is the thing to do.
@@ -986,11 +995,11 @@ const scenarios = {
     await press("Keep your version");
     expect(has("You deleted this file, and GitHub's version has changes in it.") && buttonNamed("Leave it deleted"), "a deleted file");
     await press("Keep GitHub's version");
-    expect(has("Every file is settled") && has("Finishing saves GitHub's work and yours together as a checkpoint on main."), "all settled");
+    expect(has("Every file is settled") && has("Finishing saves GitHub's work and yours together as a checkpoint."), "all settled");
     expect(primary() === "Finish combining|Finish combining", "finishing is next: " + primary());
     audit("combine, settled");
     await press("Finish combining");
-    expect(has("Combined: main has GitHub's work and yours now.") && has("only until you upload it") && buttonNamed("Upload 2 checkpoints"), "done, and what is next");
+    expect(has("Combined: the project here has GitHub's work and yours now.") && has("only until you upload it") && buttonNamed("Upload 2 checkpoints"), "done, and what is next");
     audit("combine, done");
   },
 
@@ -1127,7 +1136,7 @@ const scenarios = {
     rev.value = "Registration page, with a photo"; rev.dispatch("input");
     inPane("Save checkpoint").click();
     await settle();
-    expect(has("Git does not know your name") && has("Gitbox goes on with this by itself") && !inPane("Save checkpoint"), "the refusal: " + shown().slice(0, 600));
+    expect(has("Gitbox does not know your name yet") && has("Gitbox goes on with this by itself") && !inPane("Save checkpoint"), "the refusal: " + shown().slice(0, 600));
     expect(inPane("Sign in to GitHub") && inPane("Sign in to GitHub").className === "primary", "no button that leads on");
     expect(doc.getElementById("review-msg").value === "Registration page, with a photo", "the refusal took the message away");
     audit("refused for want of a name");
@@ -1135,9 +1144,9 @@ const scenarios = {
     await go("#workbench");
     expect(doc.getElementById("msg").value === "Registration page, with a photo" && doc.getElementById("review-msg").value === "Registration page, with a photo" && inPane("Sign in to GitHub"), "the refusal or the message is gone after another view");
     inPane("Sign in to GitHub").click();
-    for (let i = 0; i < 60 && !has("Saved checkpoint 01234567."); i++) await sleep(50);
+    for (let i = 0; i < 60 && !has("Saved checkpoint."); i++) await sleep(50);
     await settle();
-    expect(has("Save a checkpoint: done") && has("Saved checkpoint 01234567."), "it did not go on after the sign-in: " + shown().slice(0, 600));
+    expect(has("Save a checkpoint: done") && has("Saved checkpoint."), "it did not go on after the sign-in: " + shown().slice(0, 600));
     for (let i = 0; i < 40 && (await draft()) !== ""; i++) await sleep(50);
     expect((await draft()) === "" && doc.getElementById("msg").value === "", "the message is still there after it was used");
     audit("saved after the sign-in");

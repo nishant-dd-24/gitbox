@@ -41,7 +41,7 @@ func (a *API) combining(ctx context.Context, s *gitop.Status) *combiningJSON {
 	}
 	branch := textsafe.Line(s.Branch, 200)
 	if len(c.Conflicts) == 0 {
-		c.Words = []string{"Finishing saves " + from + " and yours together as a checkpoint on " + branch + "."}
+		c.Words = []string{a.words("Finishing saves " + from + " and yours together as a checkpoint" + map[bool]string{false: " on " + branch}[a.plain()] + ".")}
 		return c
 	}
 	edit := "in your editor"
@@ -70,12 +70,16 @@ func (a *API) planCombine(ctx context.Context) (*app.CombinePlan, error) {
 	return a.o.App.PlanCombine(ctx, s.Upstream)
 }
 
-func combineReview(p *app.CombinePlan) []Line {
+func combineReview(p *app.CombinePlan, plain bool) []Line {
+	into := textsafe.Line(p.Into, 200)
+	if plain {
+		into = "your project"
+	}
 	n := plural(len(p.Commits), "checkpoint")
 	if p.More {
 		n = "more than " + n
 	}
-	r := []Line{say("strong", "Brings "+n+" from GitHub into "+textsafe.Line(p.Into, 200)+":")}
+	r := []Line{say("strong", "Brings "+n+" from GitHub into "+into+":")}
 	for _, c := range p.Commits {
 		r = append(r, commitLine(c))
 	}
@@ -102,7 +106,11 @@ func (a *API) combine(ctx context.Context, p *app.CombinePlan) ([]Line, error) {
 }
 
 func (a *API) combined(branch string) []Line {
-	return []Line{say("ok", "Combined: "+textsafe.Line(branch, 200)+" has GitHub's work and yours now."),
+	what := textsafe.Line(branch, 200)
+	if a.plain() {
+		what = "the project here"
+	}
+	return []Line{say("ok", "Combined: "+what+" has GitHub's work and yours now."),
 		say("plain", a.o.Backup.NotUploaded())}
 }
 
@@ -116,7 +124,7 @@ func (a *API) abort(ctx context.Context, _ string) ([]Line, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []Line{say("ok", "Back at "+short(s.ID)+", as before combining.")}, nil
+	return []Line{say("ok", map[bool]string{false: "Back at " + short(s.ID) + ", as before combining.", true: "Everything is as it was before combining."}[a.plain()])}, nil
 }
 
 // choice is one way to settle a file.
@@ -219,5 +227,9 @@ func (a *API) finishCombine(w http.ResponseWriter, _ *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lines": append(a.combined(s.Branch), say("second", fmt.Sprintf("It is checkpoint %s.", short(s.ID))))})
+	out := a.combined(s.Branch)
+	if !a.plain() {
+		out = append(out, say("second", fmt.Sprintf("It is checkpoint %s.", short(s.ID))))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lines": a.lines(out)})
 }
