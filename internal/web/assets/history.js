@@ -127,6 +127,8 @@ function eventsOf(h, done, branches, recovery) {
       if (i === 0 && c.parents === 1) e.undo = c.id;
       ahead = c.parents === 1 ? ahead - 1 : 0;
     }
+    // Without a copy on GitHub all of it is here only.
+    if (i === 0 && now && now.head && c.id.startsWith(now.head) && c.parents === 1 && !branches.some((b) => b.remote)) e.undo = c.id;
     const n = left.findIndex((x) => x.op === "save" && seconds(x.time) - c.when >= 0 && seconds(x.time) - c.when < 60);
     if (n >= 0) e.entry = left.splice(n, 1)[0];
     return e;

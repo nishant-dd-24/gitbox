@@ -94,12 +94,12 @@ h1:focus-visible, h2:focus-visible { outline: var(--focus-width) solid var(--acc
 .bar .who:empty { display: none; }
 .bar button.quiet { margin: 0; color: var(--ink-secondary); }
 .bar button.quiet:hover:not(:disabled), .bar button.quiet[aria-expanded="true"] { background: var(--bg-hover); color: var(--ink-primary); }
-.bar .isolation { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--ink-secondary); margin-left: var(--space-2); }
+.bar .isolation { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--ink-secondary); }
 /* Trusted Mode works on the user's own folder: the bar marks it on every view. */
 .bar .isolation.trusted { color: var(--ink-primary); font-weight: var(--weight-semibold);
   border: var(--border-width) solid var(--border-strong); border-radius: var(--radius-control); padding: 0 var(--space-2); }
 .bar .busy { font-size: var(--text-sm); }
-.bar .busy:empty { margin-left: calc(-1 * var(--space-2)); }
+.bar .mode { min-height: 0; padding-top: 0; }
 .bar label { font-size: var(--text-sm); color: var(--ink-secondary); display: flex; gap: var(--space-1); align-items: center; }
 /* The first stop of the keyboard, seen only while it is there. */
 .skip { position: absolute; z-index: 1; top: var(--space-2); left: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-elevated); box-shadow: var(--shadow-float); font-size: var(--text-ui); font-weight: var(--weight-medium); }
@@ -340,8 +340,6 @@ details > summary { cursor: pointer; color: var(--accent-primary); }
 
 /* Narrower screens: stacked grids, then the 2-tab bar (spec C, 360 wide). */
 @media (max-width: 59.99rem) {
-  .bar .isolation, .bar .busy, .bar label { order: 2; margin-left: 0; }
-  .bar .isolation:not(.trusted) { flex: 1 0 40%; }
   .work { grid-template: "task" "where" "changes" / minmax(0, 1fr); gap: var(--space-8); }
   .where { padding: 0; }
   .work:has(> .events) { grid-template: "task" "changes" "where" / minmax(0, 1fr); }
@@ -355,15 +353,13 @@ details > summary { cursor: pointer; color: var(--accent-primary); }
 }
 @media (max-width: 47.99rem) {
   /* Two rows: the project and the way out, then the places and Help. */
-  .bar .in { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .bar .in:not(.mode) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .bar .repo { margin: 0; }
-  .bar .gap, .bar .who { display: none; }
+  .bar .in:not(.mode) .gap, .bar .who { display: none; }
   .bar #end, .bar #help { grid-column: 2; justify-self: end; }
   .bar #end { grid-row: 1; }
   .bar nav { grid-row: 2; margin-left: calc(-1 * var(--space-3)); }
   .bar #help { grid-row: 2; margin-right: calc(-1 * var(--space-2)); }
-  .bar .isolation, .bar .busy, .bar label { grid-column: 1 / -1; justify-self: start; }
-  .bar .busy:empty { display: none; }
   .help dl, .help-foot { grid-template-columns: minmax(0, 1fr); }
   .page .part { grid-template-columns: minmax(0, 1fr); }
 }

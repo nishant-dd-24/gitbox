@@ -11,7 +11,7 @@ import { drawLedger, route } from "./main.js";
 export async function askEnd() {
   if (S.ending) return;
   S.view = "end";
-  S.endWaits = false;
+  S.endWaits = S.help = false;
   byId("strip").hidden = true;
   if (!byId("ledger").hidden) drawLedger();
   const gate = el("div", { class: "gate" }, el("h1", { text: "End this session" }), el("p", { class: "second", role: "status", text: !managedMode() ? "Reading what is not saved." : S.state.backup && S.state.backup.signOut ? "Backing up your work to GitHub, and looking at what is only on this PC." : "Looking at what is only on this PC." }));
@@ -141,8 +141,7 @@ export function drawEnding(steps, mine, last, safe) {
   if (S.closed) hideClosed();
   clearTimeout(S.tick);
   if (S.events) S.events.close();
-  byId("ledger").hidden = true;
-  byId("strip").hidden = true;
+  byId("ledger").hidden = byId("strip").hidden = byId("help-box").hidden = true;
   const marks = [];
   const list = steps ? el("ol", { class: "checklist" }, steps.map((s) => {
     const m = el("span", { class: "mark second", text: s.state });

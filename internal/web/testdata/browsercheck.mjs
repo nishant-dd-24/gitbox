@@ -286,7 +286,7 @@ const checks = {
           if (bars) fail("", p.name + ", " + v + ", " + w + "x" + h + ": two scroll bars");
           // UX-39: one row from 768 pixels, two below.
           const rows = await p.eval(() => new Set([...document.querySelectorAll(".bar .repo, .bar a, .bar button")].filter((e) => e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 20); })).size);
-          if (rows !== (w < 768 ? 2 : 1) && !(p.name === "linux" && w < 1280)) fail("UX-39", p.name + ", " + v + ", " + w + ": the bar has " + rows + " rows");
+          if (rows !== (w < 768 ? 2 : 1)) fail("UX-39", p.name + ", " + v + ", " + w + ": the bar has " + rows + " rows");
           await p.shot(p.name + "-" + v.slice(1) + "-" + theme + "-" + w);
         }
       }

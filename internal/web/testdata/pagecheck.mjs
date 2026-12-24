@@ -818,7 +818,7 @@ const scenarios = {
   async blocked() {
     expect(doc.getElementById("ledger").hidden, "the ledger shows behind a blocked preflight");
     expect(has("PREFLIGHT") && has("FAIL") && has("bwrap is missing."), "the blocked preflight");
-    expect(!buttonNamed("Continue to the workbench"), "a blocked preflight offers to continue");
+    expect(!buttonNamed("Continue to the project"), "a blocked preflight offers to continue");
     audit("blocked");
     doc.body.querySelectorAll("input").find((i) => i.getAttribute("value") === "advanced").click();
     await press("Keep this level");
@@ -832,7 +832,7 @@ const scenarios = {
     expect(has("PREFLIGHT") && has("PASS") && has("NOT ENFORCED"), "the preflight checklist");
     audit("choose");
     doc.body.querySelectorAll("input").find((i) => i.getAttribute("value") === "advanced").click();
-    await press("Continue to the workbench");
+    await press("Continue to the project");
     expect(buttonNamed("Commit") && doc.getElementById("isolation").textContent === "bwrap · strict profile · 1/2 protections", "advanced after choosing: " + doc.getElementById("isolation").textContent);
     audit("chosen");
   },
@@ -893,10 +893,10 @@ const scenarios = {
     const speaks = () => /sandbox/i.test(shown());
     // Nothing is asked before the work (UX-18).
     expect(!has("PREFLIGHT") && !has("How much should Gitbox show?") && buttonNamed("Save checkpoint") && doc.body.querySelectorAll("button.row").length === 3, "the first page is not the work: " + shown().slice(0, 400));
-    expect(doc.getElementById("level-label").hidden, "the level is still in the bar");
+    expect(doc.getElementById("mode").hidden, "the level is still in the bar");
     for (const v of ["#work", "#history", "#details"]) {
       await go(v);
-      expect(doc.getElementById("isolation").hidden, v + ": the bar names the mode");
+      expect(doc.getElementById("mode").hidden, v + ": the bar names the mode");
       expect(!speaks(), "a sandbox in " + v);
       audit("managed, " + v);
     }

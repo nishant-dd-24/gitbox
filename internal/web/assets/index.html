@@ -23,13 +23,17 @@
         <li><a href="#details" id="nav-details">Details</a></li>
       </ul>
     </nav>
-    <span class="isolation" id="isolation"></span>
-    <span class="busy" id="busy" role="status" aria-live="polite"></span>
     <span class="gap"></span>
-    <label for="level" id="level-label">Experience <select id="level"></select></label>
     <button type="button" class="quiet" id="help" aria-expanded="false" aria-controls="help-box">Help</button>
     <span class="who" id="who"></span>
     <button type="button" id="end">End session</button>
+  </div>
+  <!-- Linux: what isolates the work, what runs, and how much is shown. -->
+  <div class="in mode" id="mode">
+    <span class="isolation" id="isolation"></span>
+    <span class="busy" id="busy" role="status" aria-live="polite"></span>
+    <span class="gap"></span>
+    <label for="level">Experience <select id="level"></select></label>
   </div>
 </header>
 <section id="help-box" class="help" aria-labelledby="help" hidden></section>

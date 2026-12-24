@@ -55,7 +55,7 @@ export function drawLedger() {
     else a.removeAttribute("aria-current");
   }
   byId("isolation").textContent = isolation();
-  byId("isolation").hidden = !isolation();
+  byId("mode").hidden = managedMode(); // Details has the level; the buttons say what runs
   byId("isolation").classList.toggle("trusted", !!st.trusted);
   const sel = byId("level");
   if (!sel.options.length) {
@@ -63,7 +63,6 @@ export function drawLedger() {
     sel.addEventListener("change", () => chooseLevel(sel.value));
   }
   sel.value = st.level;
-  byId("level-label").hidden = managedMode(); // Details has it
   byId("end").onclick = askEnd;
   byId("help").onclick = () => showHelp(!S.help);
   byId("who").textContent = st.backup ? middle(st.backup.account, 24) : "";
@@ -74,8 +73,6 @@ export function drawLedger() {
 export function drawBusy() {
   const b = byId("busy");
   fill(b);
-  // On Work the button that was pressed says it.
-  if (S.busy && managedMode() && S.view === "work") return;
   if (S.busy) {
     b.append(el("span", { text: "Running: " + S.busy + "." }));
     if (S.lastNote) b.append(" ", el("span", { class: "second", text: S.lastNote }));

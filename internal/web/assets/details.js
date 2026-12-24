@@ -19,12 +19,8 @@ export function drawPreflight() {
   const blocked = st.blocked.length > 0;
   const managed = !!(st.trusted && st.trusted.managed);
   let choice = st.level;
-  const levels = el("fieldset", {},
-    el("legend", { text: "How much should Gitbox show?" }),
-    st.levels.map((l) => el("label", { class: "choice" },
-      el("input", { type: "radio", name: "level", value: l.id, checked: l.id === st.level, onchange: () => { choice = l.id; } }),
-      el("span", { class: "strong", text: l.name }),
-      el("span", { class: "second", text: l.summary }))),
+  const levels = el("div", { class: "lines" }, el("h2", { text: "How much should Gitbox show?" }),
+    choices("levels", "How much should Gitbox show?", st.levels, st.level, (l) => { choice = l; }),
     el("p", { class: "second small", text: "This changes the words and how much is shown, " + (managed ? "nothing else." : "never what the sandbox allows.") + " The Experience menu at the top changes it later." }));
   const rows = st.contract
     ? el("ul", { class: "checklist" }, st.contract.rows.map((r) => el("li", {},
@@ -32,7 +28,7 @@ export function drawPreflight() {
       el("span", { text: r.what }))))
     : null;
   const out = el("div", { class: "lines", role: "status" });
-  const cont = button(blocked ? "Keep this level" : "Continue to the workbench", async () => {
+  const cont = button(blocked ? "Keep this level" : "Continue to the project", async () => {
     cont.disabled = true;
     try {
       await api("level", { level: choice });
@@ -64,7 +60,7 @@ export function drawPreflight() {
   }) : null;
   const gate = el("div", { class: "gate" },
     el("header", {},
-      el("h1", { class: "mono", text: managed ? st.repo : "gitbox " + st.version + " · PREFLIGHT" }),
+      el("h1", { class: "mono", text: managed ? st.repo : st.version + " · PREFLIGHT" }),
       el("p", { text: blocked ? "No sandbox can start for " + st.repo + " on this computer as it is set up now. Gitbox does not fall back to running Git without one." : managed ? "Gitbox is ready. The project is in " + st.trusted.path + "." : "A sandbox can start for " + st.repo + " on this computer." })),
     st.sandbox && !managed ? el("p", {}, el("span", { class: "second", text: "Sandbox: " }), st.sandbox) : null,
     rows,

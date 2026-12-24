@@ -138,7 +138,10 @@ export function drawTask() {
   S.mainWas = main;
   const task = S.review ? reviewTask(S.review) : S.undoing ? undoTask() : S.dropping ? dropTask() : stateTask(n);
   update(box, told(), ...task, S.review || S.undoing || S.dropping ? null : hint(n.hint));
-  if (!S.review && !S.undoing && !S.dropping) document.title = n.title || "Gitbox";
+  if (!S.review && !S.undoing && !S.dropping) {
+    const name = S.state.repo.split("/").pop();
+    document.title = !n.title || n.title === name ? name : n.title.endsWith(", " + name) ? n.title : n.title + ", " + name;
+  }
   const said = [S.told && S.told.said, byId("headline").textContent].filter(Boolean).join(". ") + ".";
   if (S.said && S.said !== said) byId("live").textContent = said;
   S.said = said;
