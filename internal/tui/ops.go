@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -69,7 +70,7 @@ func (m *Model) checkpoint() tea.Cmd {
 			}
 			return flowMsg{done: []fline{
 				say(stOk, "Saved checkpoint "+short(saved.ID)+"."),
-				sayP(stPlain, "It is on this computer only until you upload it (u)."),
+				sayP(stPlain, strings.TrimSuffix(m.o.Backup.NotUploaded(), ".")+" (u)."),
 			}}
 		}
 		return flowMsg{review: r, input: newField(p.Suggestion), run: run}
@@ -120,7 +121,7 @@ func (m *Model) upload() tea.Cmd {
 			r = append(r, l)
 		}
 		if p.Unsaved > 0 {
-			r = append(r, blank(), sayP(stSecond, plural(p.Unsaved, "changed file")+" not in a checkpoint will stay on this computer."))
+			r = append(r, blank(), sayP(stSecond, m.o.Backup.LeftOut(plural(p.Unsaved, "changed file"))))
 		}
 		run := func() flowMsg {
 			mv, err := a.Upload(ctx, p)
@@ -205,9 +206,13 @@ func (m *Model) newBranch(name string) tea.Cmd {
 		if err != nil {
 			return flowMsg{err: err}
 		}
+		upload := "The branch is on this computer until you upload it."
+		if m.o.Backup != nil {
+			upload = "Upload the branch when it is ready for others."
+		}
 		return flowMsg{done: []fline{
 			say(stOk, "Now on the new branch "+mv.Branch+" at "+short(mv.New)+"."),
-			sayP(stSecond, "Changes you had not saved came with you. The branch is on this computer until you upload it."),
+			sayP(stSecond, "Changes you had not saved came with you. "+upload),
 		}}
 	})
 }
@@ -409,7 +414,7 @@ func (m *Model) branchesBody() []string {
 	if m.naming != nil {
 		id = "new-branch"
 	}
-	if ex := app.Explain(id, m.o.Explain); ex != "" {
+	if ex := m.o.Backup.Explain(id, m.o.Explain); ex != "" {
 		b = append(b, m.prose(stSecond, ex)...)
 		b = append(b, m.pt.line(m.base()))
 	}

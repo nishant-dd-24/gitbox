@@ -98,12 +98,12 @@ func (a *API) combine(ctx context.Context, p *app.CombinePlan) ([]Line, error) {
 	if len(c.Conflicts) > 0 {
 		return []Line{}, nil
 	}
-	return combined(c.Branch), nil
+	return a.combined(c.Branch), nil
 }
 
-func combined(branch string) []Line {
+func (a *API) combined(branch string) []Line {
 	return []Line{say("ok", "Combined: "+textsafe.Line(branch, 200)+" has GitHub's work and yours now."),
-		say("plain", "It is on this computer only until you upload it.")}
+		say("plain", a.o.Backup.NotUploaded())}
 }
 
 func abortReview() []Line {
@@ -219,5 +219,5 @@ func (a *API) finishCombine(w http.ResponseWriter, _ *http.Request) {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"lines": append(combined(s.Branch), say("second", fmt.Sprintf("It is checkpoint %s.", short(s.ID))))})
+	writeJSON(w, http.StatusOK, map[string]any{"lines": append(a.combined(s.Branch), say("second", fmt.Sprintf("It is checkpoint %s.", short(s.ID))))})
 }

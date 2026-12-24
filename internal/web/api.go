@@ -559,7 +559,7 @@ func (a *API) labels(level string, explain bool) map[string]opLabel {
 	out := map[string]opLabel{}
 	for id, plain := range plainLabels {
 		o, _ := app.Lookup(id)
-		l := opLabel{Label: plain, Explain: app.Explain(id, explain), Warns: o.Warns}
+		l := opLabel{Label: plain, Explain: a.o.Backup.Explain(id, explain), Warns: o.Warns}
 		if level != config.Beginner {
 			l.Label = gitLabels[id]
 		}
@@ -1207,7 +1207,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 				return nil, err
 			}
 			return []Line{say("ok", "Saved checkpoint "+short(saved.ID)+"."),
-				say("plain", "It is on this computer only until you upload it.")}, nil
+				say("plain", a.o.Backup.NotUploaded())}, nil
 		}
 	case "upload":
 		p, err := a.o.App.PlanUpload(ctx, false)
@@ -1219,7 +1219,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 			refuse(w, http.StatusConflict, p.Branch+" has no checkpoints that GitHub does not have, as last checked.", "Save a checkpoint first.")
 			return
 		}
-		rv.Lines, rv.Network = uploadReview(p), true
+		rv.Lines, rv.Network = uploadReview(p, a.o.Backup), true
 		rv.Yes = fmt.Sprintf("%s %s", lab.Label, plural(len(p.Commits), "checkpoint"))
 		run = func(ctx context.Context, _ string) ([]Line, error) {
 			mv, err := a.o.App.Upload(ctx, p)
@@ -1352,7 +1352,7 @@ func saveReview(p *app.CheckpointPlan) []Line {
 	return r
 }
 
-func uploadReview(p *app.SyncPlan) []Line {
+func uploadReview(p *app.SyncPlan, backup *app.BackupLink) []Line {
 	n := plural(len(p.Commits), "checkpoint")
 	branch := textsafe.Line(p.Branch, 200)
 	var r []Line
@@ -1368,7 +1368,7 @@ func uploadReview(p *app.SyncPlan) []Line {
 		r = append(r, say("second", "And older ones."))
 	}
 	if p.Unsaved > 0 {
-		r = append(r, say("second", plural(p.Unsaved, "changed file")+" not in a checkpoint will stay on this computer."))
+		r = append(r, say("second", backup.LeftOut(plural(p.Unsaved, "changed file"))))
 	}
 	r = append(r, say("second", "It is never forced: if GitHub has work this computer does not, nothing is uploaded."))
 	return r

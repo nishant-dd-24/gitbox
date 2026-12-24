@@ -223,7 +223,7 @@ func (m *Model) flowBody() []string {
 		return append(b, m.flines(f.done)...)
 	}
 	if o, ok := app.Lookup(f.id); ok {
-		if ex := app.Explain(o.ID, m.o.Explain); ex != "" {
+		if ex := m.o.Backup.Explain(o.ID, m.o.Explain); ex != "" {
 			st := stSecond
 			if o.Warns {
 				st = theme.Fg(theme.StateWarn)

@@ -52,3 +52,29 @@ func TestBackupWords(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// What is not uploaded is on GitHub all the same once there is a backup:
+// no explanation says otherwise.
+func TestWordsWithABackup(t *testing.T) {
+	var none *BackupLink
+	b := &BackupLink{}
+	for _, o := range catalog {
+		if got := none.Explain(o.ID, true); got != Explain(o.ID, true) {
+			t.Errorf("%s, no backup: %q", o.ID, got)
+		}
+		if got := b.Explain(o.ID, false); got != Explain(o.ID, false) {
+			t.Errorf("%s, no explanations: %q", o.ID, got)
+		}
+		if got := b.Explain(o.ID, true); strings.Contains(got, "computer until") || strings.Contains(got, "stay on this") {
+			t.Errorf("%s: %q", o.ID, got)
+		}
+	}
+	for _, s := range []string{b.Explain("save", true), b.NotUploaded(), b.LeftOut("2 changed files")} {
+		if s == "" || strings.Contains(s, "computer") {
+			t.Errorf("%q", s)
+		}
+	}
+	if !strings.Contains(none.NotUploaded(), "on this computer only") || !strings.Contains(none.LeftOut("1 changed file"), "will stay on this computer") {
+		t.Errorf("%q %q", none.NotUploaded(), none.LeftOut("1 changed file"))
+	}
+}

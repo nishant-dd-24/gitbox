@@ -983,7 +983,8 @@
       fill(pane, el("section", { "aria-labelledby": "clean-h", class: "lines" },
         el("h2", { id: "clean-h", text: "No changes since the last checkpoint" }),
         el("p", { text: st.sync }),
-        st.ahead > 0 ? el("p", { class: "second", text: plural(st.ahead, "checkpoint") + " on " + st.branch + (st.ahead === 1 ? " is on this computer only until you upload it." : " are on this computer only until you upload them.") }) : null,
+        st.ahead > 0 ? el("p", { class: "second", text: S.state.backup ? (st.ahead === 1 ? "Upload it when it is ready for others." : "Upload them when they are ready for others.")
+          : plural(st.ahead, "checkpoint") + " on " + st.branch + (st.ahead === 1 ? " is on this computer only until you upload it." : " are on this computer only until you upload them.") }) : null,
         editHint(S.state.edit, "Open the editor: run this in a terminal. It edits the workspace in a sandbox of its own.")));
       return;
     }

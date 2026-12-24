@@ -28,6 +28,41 @@ type BackupLink struct {
 	Delete    func(ctx context.Context, id string) error
 }
 
+// With a backup, whoever can see the project on GitHub can see work that is
+// not uploaded. Nothing may say then that it is only on this PC, so these
+// have other words where there is a backup (b is not nil).
+
+// Explain is the function Explain.
+func (b *BackupLink) Explain(id string, explanations bool) string {
+	s := Explain(id, explanations)
+	if b != nil && s != "" {
+		switch id {
+		case "save":
+			return "A checkpoint saves the chosen files as they are now, so you can always come back to this version. " + b.NotUploaded()
+		case "upload":
+			return "Uploading sends your saved checkpoints on this branch to GitHub, for others to work with. Changes in no checkpoint are not part of that."
+		}
+	}
+	return s
+}
+
+// NotUploaded is said of a new checkpoint.
+func (b *BackupLink) NotUploaded() string {
+	if b != nil {
+		return "Upload it when it is ready for others."
+	}
+	return "It is on this computer only until you upload it."
+}
+
+// LeftOut is said of files, such as "2 changed files", that are in no
+// checkpoint and so in no upload.
+func (b *BackupLink) LeftOut(files string) string {
+	if b != nil {
+		return files + " not in a checkpoint will not be part of it."
+	}
+	return files + " not in a checkpoint will stay on this computer."
+}
+
 // Brought says that the backup is back, for every interface alike.
 func Brought(m *gitop.Moved) string {
 	return "The work is back, on " + m.Branch + ". What was in no checkpoint is among your changes."

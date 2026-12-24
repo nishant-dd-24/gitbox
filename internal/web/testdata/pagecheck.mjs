@@ -834,6 +834,7 @@ const scenarios = {
     await press("Sign in to GitHub");
     for (let i = 0; i < 40 && !has("Backed up to GitHub"); i++) await sleep(50);
     expect(has("Backed up to GitHub at 09:05, with what is not saved in Visual Studio (Site.css).") && !buttonNamed("Sign in to GitHub"), "where the backup stands");
+    expect(has("Upload it when it is ready for others.") && !/on this computer (only )?until/.test(shown()), "work in the backup is said to be on this computer only");
     expect(has("It was made on another PC, or in another folder, on main.") && has("1 older backup after this one."), "the earlier backup");
     audit("backup, earlier");
     await press("Bring it back");

@@ -841,7 +841,7 @@ func (m *Model) paletteBody() []string {
 func (m *Model) actionBody() []string {
 	o := m.action
 	b := []string{m.text(s(stStrong, o.Name)), m.pt.line(m.base())}
-	if ex := app.Explain(o.ID, m.o.Explain); ex != "" {
+	if ex := m.o.Backup.Explain(o.ID, m.o.Explain); ex != "" {
 		st := stPlain
 		if o.Warns {
 			st = theme.Fg(theme.StateWarn)

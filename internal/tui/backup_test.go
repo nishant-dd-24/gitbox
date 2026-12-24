@@ -40,7 +40,7 @@ func TestBackupScreen(t *testing.T) {
 	dbs := &app.DatabaseLink{List: func(context.Context) ([]app.Database, error) { return []app.Database{db}, nil },
 		Copy: func(_ context.Context, p string) error { dbCalls = append(dbCalls, "copy "+p); return nil },
 		Make: func(_ context.Context, p string) error { dbCalls = append(dbCalls, "make "+p); return nil }}
-	hn := newHarness(t, Options{App: &fakeWorkspace{st: status()}, Backup: link, Databases: dbs, Level: config.Beginner, LevelChosen: true, Explain: true}, 100, 40)
+	hn := newHarness(t, Options{App: &fakeWorkspace{st: status(), cpPlan: cpPlan()}, Backup: link, Databases: dbs, Level: config.Beginner, LevelChosen: true, Explain: true}, 100, 40)
 	hn.has("Nobody is signed in to GitHub, so nothing is backed up", "s signs in.", "Changed files (2)")
 
 	// The code comes by itself, and can wait.
@@ -52,6 +52,10 @@ func TestBackupScreen(t *testing.T) {
 		t.Errorf("put off %d times", later)
 	}
 	hn.has("Changed files (2)")
+	hn.press("c")
+	hn.has("A checkpoint saves the chosen files", "Upload it when it is ready")
+	hn.lacks("on this computer")
+	hn.press("esc")
 	hn.press("s")
 	if signs != 1 {
 		t.Errorf("%d sign-ins", signs)
