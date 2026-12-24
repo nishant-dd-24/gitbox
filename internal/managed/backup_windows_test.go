@@ -168,6 +168,52 @@ func TestBackup(t *testing.T) {
 	}
 }
 
+// A checkpoint that is in a backup is still not uploaded: the next looks
+// find nothing to do, and nobody hears that GitHub has everything.
+func TestBackupStays(t *testing.T) {
+	o := newOnline(t)
+	o.teammate("main", map[string]string{"a.txt": "1\n"})
+	o.clone()
+	s := o.begin(nil)
+	o.signIn()
+	o.round(s)
+	o.write("a.txt", "2\r\n")
+	o.save("Second", "a.txt")
+	if st := o.round(s); st.All || st.Branch == "" {
+		t.Fatalf("a checkpoint: %+v", st)
+	}
+	ref := courier.BackupRef(s.ID, 4711)
+	at := o.at(o.there, "rev-parse", ref)
+	look := func(what string) BackupState {
+		t.Helper()
+		if err := s.CopyNow(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if s.Backups.Waiting() {
+			t.Errorf("%s: something is to do again", what)
+		}
+		if o.at(o.there, "rev-parse", ref) != at {
+			t.Errorf("%s: another backup", what)
+		}
+		return s.Backups.State()
+	}
+	if st := look("nothing new"); st.All || len(st.Left) != 0 {
+		t.Errorf("nothing new: %+v", st)
+	}
+	// What stays here is said, though the backup is as before.
+	o.write(".env", "PASSWORD=only-a-test\r\n")
+	if st := look("a secret"); st.All || len(st.Left) != 1 || !strings.HasPrefix(st.Left[0], ".env: ") {
+		t.Errorf("a secret: %+v", st)
+	}
+	os.Remove(filepath.Join(o.p.Folder, ".env"))
+	if st := look("without it"); len(st.Left) != 0 {
+		t.Errorf("without it: %+v", st)
+	}
+	if err := s.Finish(t.Context()); err != nil || s.Backups.Waiting() || s.Backups.State().All {
+		t.Errorf("the end: %v, %+v", err, s.Backups.State())
+	}
+}
+
 // A checkpoint that holds a secret stays on this PC, and the files that
 // changed since go without it.
 func TestBackupKeepsSecretsHere(t *testing.T) {

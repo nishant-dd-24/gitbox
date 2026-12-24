@@ -119,6 +119,7 @@ type contents struct {
 	parents []string // checkpoints that are not on GitHub, but for those below others
 	says    gitop.Backup
 	same    bool // the files are as in base, and nothing was left out of it
+	ahead   bool // GitHub's branches lack a checkpoint, also if the backup has it
 }
 
 // prepare makes a commit of the project as it is, if there is something
@@ -147,11 +148,15 @@ func (b *Backups) prepare(ctx context.Context, who auth.Account) error {
 			return err
 		}
 	}
-	all := c.same && len(c.parents) == 0 && len(c.says.Others) == 0
+	all, left := c.same && !c.ahead, leftOut(&c.says)
 	b.mu.Lock()
-	b.all, b.dirty, b.left = all, b.dirty || all != b.all, leftOut(&c.says)
+	b.all, b.dirty, b.left = all, b.dirty || all != b.all, left
+	told := all || slices.Equal(b.state.Left, left)
 	b.mu.Unlock()
 	if all || last != "" && lastTree == c.tree && len(c.parents) == 0 {
+		if !told { // what stays here is another, though the backup is as before
+			b.update(func(s *BackupState) { s.Left = left })
+		}
 		return nil
 	}
 	parents := c.parents
@@ -251,7 +256,7 @@ func (b *Backups) gather(ctx context.Context, last string) (*contents, error) {
 			}
 		}
 	}
-	c.base, c.says.Head = base, base
+	c.base, c.says.Head, c.ahead = base, base, len(only.has) > 0
 	if len(fit) > 0 {
 		left := only
 		if last != "" {
