@@ -20,6 +20,9 @@ type uiRecovery struct {
 	store func() (*recovery.Store, error)
 	// interrupted are its sessions that ended without finishing.
 	interrupted func() ([]recovery.Interrupted, error)
+	// session, when set, is the one that works in the folder where an
+	// interrupted session left off: only the copy it began with is news.
+	session string
 }
 
 // whyWords says why a snapshot was taken.
@@ -43,7 +46,11 @@ func (u *uiRecovery) State() (*tui.RecoveryState, error) {
 			return nil, err
 		}
 		for i := len(all) - 1; i >= 0; i-- { // newest first
-			out.Snapshots = append(out.Snapshots, uiSnapshot(all[i]))
+			s := uiSnapshot(all[i])
+			if m := all[i].Manifest; u.session != "" && s.Why == tui.WhyInterrupted && m.Session != u.session {
+				s.Why = "taken after a session was cut off"
+			}
+			out.Snapshots = append(out.Snapshots, s)
 		}
 	}
 	interrupted, err := u.interrupted()

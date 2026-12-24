@@ -659,7 +659,7 @@ func placeOfProject(p *managed.Project, env Env) place {
 func (s *managedSession) recovery(env Env) *uiRecovery {
 	return &uiRecovery{place: placeOfProject(s.Project, env), env: env,
 		store:       func() (*recovery.Store, error) { return s.Copies.Store, nil },
-		interrupted: s.Project.Interrupted}
+		interrupted: s.Project.Interrupted, session: s.Copies.Session}
 }
 
 // runManagedRecover is `gitbox recover` for the projects on this PC. It

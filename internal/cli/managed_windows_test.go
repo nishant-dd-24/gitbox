@@ -455,6 +455,46 @@ func TestManagedAfterACrash(t *testing.T) {
 	}
 }
 
+// The page tells the student of a crash once: the session after it goes on
+// in the same folder.
+func TestManagedPageAfterACrash(t *testing.T) {
+	p := newPC(t)
+	pr := p.project("octo/StudentWeb", "StudentWeb")
+	write(t, filepath.Join(pr.Folder, "Default.aspx"), "one")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(self, "__main", "ui", "octo/StudentWeb", "--web", "--no-open")
+	out := &syncOut{}
+	c.Stdout, c.Stderr = out, out
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "the other Gitbox runs", func() bool { return strings.Contains(out.String(), "Press Ctrl-C") })
+	write(t, filepath.Join(pr.Folder, "Default.aspx"), "two")
+	c.Process.Kill()
+	c.Wait()
+	for i, want := range []int{1, 0} {
+		out, _, stop := p.open()
+		var r struct {
+			Outstanding int
+			Snapshots   []struct{ Why string }
+		}
+		browse(t, out.String()).read("/api/recovery", &r)
+		stop()
+		old := 0
+		for _, s := range r.Snapshots {
+			if s.Why == "taken after a session was cut off" {
+				old++
+			}
+		}
+		if r.Outstanding != want || old != 1-want {
+			t.Errorf("session %d after the crash: %+v", i+1, r)
+		}
+	}
+}
+
 // tellWindow sends a message to the hidden window of process pid, as
 // Windows does, and waits until it is dealt with.
 func tellWindow(pid int, message, wParam uintptr) bool {
