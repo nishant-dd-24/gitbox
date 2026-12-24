@@ -10,9 +10,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 	"github.com/nishant-dd-24/gitbox/internal/gitobj"
 )
 
@@ -229,10 +229,10 @@ type uploadPlanFE struct {
 // blobs/<git id>, readable only by this user. The sandbox gets dir,
 // read-only, as its /workspace.
 func (u *Upload) Stage(s *Store, dir string) error {
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	if err := fsafe.Mkdir(dir); err != nil {
 		return err
 	}
-	if err := os.Mkdir(filepath.Join(dir, "blobs"), 0o700); err != nil {
+	if err := fsafe.Mkdir(filepath.Join(dir, "blobs")); err != nil {
 		return err
 	}
 	p := uploadPlan{Version: 1, Ref: u.Ref, Base: u.Base, Tree: string(u.Tree), Commit: string(u.Commit), Message: u.Message, Time: u.When.Unix()}
@@ -264,7 +264,7 @@ func (u *Upload) Stage(s *Store, dir string) error {
 }
 
 func writeNew(name string, data []byte) error {
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	f, err := fsafe.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}

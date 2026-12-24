@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
 
 const sess = "0123456789abcdef"
@@ -16,7 +19,7 @@ const sess = "0123456789abcdef"
 func newStore(t *testing.T) *Store {
 	t.Helper()
 	state := filepath.Join(t.TempDir(), "state")
-	if err := os.Mkdir(state, 0o700); err != nil {
+	if err := fsafe.Mkdir(state); err != nil {
 		t.Fatal(err)
 	}
 	s, err := Open(state, "hello")
@@ -81,10 +84,10 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 	// Permissions: private.
 	filepath.Walk(s.Dir(), func(p string, fi os.FileInfo, err error) error {
-		if err == nil && fi.Mode().Perm()&0o077 != 0 {
-			t.Errorf("%s has mode %o", p, fi.Mode().Perm())
+		if err == nil {
+			fsafetest.CheckPrivate(t, p)
 		}
-		return nil
+		return err
 	})
 }
 
@@ -204,9 +207,10 @@ func TestCommitNeedsBlobs(t *testing.T) {
 
 func TestOpenRefusesSharedDir(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state")
-	os.Mkdir(state, 0o700)
-	os.Mkdir(filepath.Join(state, "recovery"), 0o755)
-	os.Chmod(filepath.Join(state, "recovery"), 0o755)
+	if err := fsafe.MkdirAll(filepath.Join(state, "recovery")); err != nil {
+		t.Fatal(err)
+	}
+	fsafetest.Allow(t, filepath.Join(state, "recovery"), fsafe.Read)
 	if _, err := Open(state, "hello"); err == nil {
 		t.Fatal("a recovery directory others can read was accepted")
 	}

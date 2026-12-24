@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"syscall"
+	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
 
 const (
@@ -148,8 +152,10 @@ func TestReadJournalRejectsDamage(t *testing.T) {
 
 func TestJournalDirMustBePrivate(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state")
-	os.MkdirAll(JournalDir(state), 0o700)
-	os.Chmod(JournalDir(state), 0o755)
+	if err := fsafe.MkdirAll(JournalDir(state)); err != nil {
+		t.Fatal(err)
+	}
+	fsafetest.Allow(t, JournalDir(state), fsafe.Read)
 	if _, err := OpenJournal(state, sessA); err == nil {
 		t.Fatal("journal created in a directory others can read")
 	}
@@ -158,4 +164,21 @@ func TestJournalDirMustBePrivate(t *testing.T) {
 	}
 }
 
-func lockEx(f *os.File) error { return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) }
+func lockEx(f *os.File) error { return fsafe.TryLock(f) }
+
+// A session that could not finish says why, and the next start reads it.
+func TestJournalEndWith(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	j, err := OpenJournal(state, "0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.Append(Record{Type: JournalStart, Repo: "octo/x"})
+	if err := j.EndWith("the disk is full" + strings.Repeat("ü", 1000)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ScanJournals(state)
+	if err != nil || len(got) != 1 || !got[0].Dirty || !strings.HasPrefix(got[0].Problem, "the disk is full") || len(got[0].Problem) > 1000 || !utf8.ValidString(got[0].Problem) {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

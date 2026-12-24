@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
 
 func TestParseList(t *testing.T) {
@@ -71,7 +73,7 @@ func TestListWalk(t *testing.T) {
 	write(".git") // a .git file naming a repository elsewhere
 	write("vendor/m/.git/config")
 	write("vendor/m/c.go")
-	os.Symlink("/etc/passwd", filepath.Join(ws, "link"))
+	fsafetest.Link(t, t.TempDir(), filepath.Join(ws, "link")) // listed, never walked into
 	os.Mkdir(filepath.Join(ws, "empty"), 0o700)
 	l, err := listWorkspace(ws)
 	if err != nil {

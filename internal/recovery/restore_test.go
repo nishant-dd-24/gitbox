@@ -3,8 +3,11 @@ package recovery
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
 
 func TestRestore(t *testing.T) {
@@ -14,8 +17,11 @@ func TestRestore(t *testing.T) {
 	m := &Manifest{Repo: "octo/hello", Session: sess, Reason: ReasonSessionEnd, Consistency: Complete, Files: []Entry{
 		{Path: "bin/run.sh", Type: "file", Mode: 0o755, Size: n, Blob: h},
 		{Path: "docs/deep/notes.txt", Type: "file", Mode: 0o600, Size: n2, Blob: h2},
-		{Path: "outside", Type: "symlink", Link: "/etc/passwd"},
 	}}
+	windows := runtime.GOOS == "windows"
+	if !windows { // there a snapshot holds no links, and files have no mode
+		m.Files = append(m.Files, Entry{Path: "outside", Type: "symlink", Link: "/etc/passwd"})
+	}
 	if err := s.Commit(m); err != nil {
 		t.Fatal(err)
 	}
@@ -26,10 +32,11 @@ func TestRestore(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(dest, "docs/deep/notes.txt")); err != nil || string(b) != "notes" {
 		t.Fatalf("%q %v", b, err)
 	}
-	if fi, err := os.Stat(filepath.Join(dest, "bin/run.sh")); err != nil || fi.Mode().Perm()&0o100 == 0 {
+	if fi, err := os.Stat(filepath.Join(dest, "bin/run.sh")); err != nil || !windows && fi.Mode().Perm()&0o100 == 0 {
 		t.Fatalf("mode not kept: %v %v", fi, err)
 	}
-	if l, err := os.Readlink(filepath.Join(dest, "outside")); err != nil || l != "/etc/passwd" {
+	fsafetest.CheckPrivate(t, dest)
+	if l, err := os.Readlink(filepath.Join(dest, "outside")); !windows && (err != nil || l != "/etc/passwd") {
 		t.Fatalf("link %q %v", l, err)
 	}
 	// Never into an existing directory, empty or not.

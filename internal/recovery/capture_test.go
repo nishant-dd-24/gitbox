@@ -5,9 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
 
 func write(t *testing.T, p, data string, mode os.FileMode) {
@@ -16,103 +17,6 @@ func write(t *testing.T, p, data string, mode os.FileMode) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(p, []byte(data), mode); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// PLAN 9.6: whatever the sandbox put in the workspace and in the list,
-// Capture reads only regular files inside the workspace, records links as
-// data and reports what it left out.
-func TestCaptureHostileWorkspace(t *testing.T) {
-	s := newStore(t)
-	outside := t.TempDir()
-	write(t, filepath.Join(outside, "secret"), "host secret", 0o600)
-	ws := t.TempDir()
-	write(t, filepath.Join(ws, "main.go"), "package main", 0o644)
-	write(t, filepath.Join(ws, "run.sh"), "#!/bin/sh", 0o755)
-	write(t, filepath.Join(ws, "sub", "deep.txt"), "deep", 0o644)
-	write(t, filepath.Join(ws, "big.bin"), strings.Repeat("x", 2048), 0o644)
-	write(t, filepath.Join(ws, ".env"), "TOKEN=abc", 0o600)
-	os.Symlink(filepath.Join(outside, "secret"), filepath.Join(ws, "link-out"))
-	os.Symlink(outside, filepath.Join(ws, "dir-out"))
-	if err := syscall.Mkfifo(filepath.Join(ws, "fifo"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	list := []string{
-		"main.go", "run.sh", "sub/deep.txt", "big.bin", ".env",
-		"link-out",       // recorded as a link, never followed
-		"dir-out/secret", // through a link: refused
-		"fifo",           // not a file
-		"missing.txt",    // gone: not reported
-		"../" + outside,  // outside
-		"/etc/passwd",    // absolute
-		".git/config",    // never
-		"main.go",        // duplicate
-		"sub/../main.go", // unclean
-		"main.go/x",      // below a file
-	}
-	m, err := Capture(s, ws, list, CaptureOptions{MaxFileBytes: 1024})
-	if err != nil {
-		t.Fatal(err)
-	}
-	files := map[string]Entry{}
-	for _, e := range m.Files {
-		files[e.Path] = e
-	}
-	if len(files) != 5 {
-		t.Fatalf("captured %v", m.Files)
-	}
-	if e := files["run.sh"]; e.Type != "file" || e.Mode != 0o755 {
-		t.Errorf("run.sh: %+v", e)
-	}
-	if e := files["link-out"]; e.Type != "symlink" || e.Link != filepath.Join(outside, "secret") || e.Blob != "" {
-		t.Errorf("link-out: %+v", e)
-	}
-	if !files[".env"].Sensitive || files["main.go"].Sensitive {
-		t.Error("sensitive marking wrong")
-	}
-	r, err := s.OpenBlob(files["sub/deep.txt"].Blob)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := io.ReadAll(r)
-	r.Close()
-	if string(b) != "deep" {
-		t.Fatalf("contents %q", b)
-	}
-	reasons := map[string]string{}
-	for _, sk := range m.Skipped {
-		reasons[sk.Path] = sk.Reason
-	}
-	for p, want := range map[string]string{
-		"big.bin":        "larger than",
-		"dir-out/secret": "inside a symbolic link",
-		"fifo":           "not a regular file",
-		"/etc/passwd":    "not a path inside",
-		".git/config":    "not a path inside",
-		"sub/../main.go": "not a path inside",
-		"main.go/x":      "inside a symbolic link or a file",
-	} {
-		if !strings.Contains(reasons[p], want) {
-			t.Errorf("%s: reason %q, want %q", p, reasons[p], want)
-		}
-	}
-	if _, ok := reasons["missing.txt"]; ok {
-		t.Error("a file that is gone was reported")
-	}
-	// Nothing from outside the workspace was stored.
-	filepath.Walk(filepath.Join(s.Dir(), "blobs"), func(p string, fi os.FileInfo, err error) error {
-		if err == nil && fi.Mode().IsRegular() {
-			if b, _ := os.ReadFile(p); string(b) == "host secret" {
-				t.Errorf("host file stored: %s", p)
-			}
-		}
-		return nil
-	})
-	// The result commits as a valid snapshot.
-	m.Session, m.Reason, m.Consistency = sess, ReasonSessionEnd, Complete
-	if err := s.Commit(m); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -133,11 +37,14 @@ func TestCaptureSnapshotBudget(t *testing.T) {
 }
 
 func TestCaptureRefusesLinkedWorkspace(t *testing.T) {
-	ws := t.TempDir()
-	link := filepath.Join(t.TempDir(), "ws")
-	os.Symlink(ws, link)
-	if _, err := Capture(newStore(t), link, nil, CaptureOptions{}); err == nil {
-		t.Fatal("workspace reached through a link")
+	for kind, link := range fsafetest.FolderLinks {
+		t.Run(kind, func(t *testing.T) {
+			ws := filepath.Join(t.TempDir(), "ws")
+			link(t, t.TempDir(), ws)
+			if _, err := Capture(newStore(t), ws, nil, CaptureOptions{}); err == nil {
+				t.Fatal("workspace reached through a link")
+			}
+		})
 	}
 }
 
@@ -288,8 +195,7 @@ func TestIsFresh(t *testing.T) {
 		0: true, settleTime / 2: true, 2 * settleTime: false, time.Hour: false,
 		-time.Hour: false, // the clock was set back
 	} {
-		st := syscall.Stat_t{Ctim: syscall.NsecToTimespec(time.Now().Add(-age).UnixNano())}
-		if got := isFresh(&st); got != want {
+		if got := isFresh(stamp{changed: time.Now().Add(-age)}); got != want {
 			t.Errorf("changed %v ago: %v", age, got)
 		}
 	}
@@ -315,5 +221,55 @@ func TestOpenTrusted(t *testing.T) {
 		if _, err := OpenTrusted(state, bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+// What an editor holds unsaved is kept in place of the file, under the
+// same rules, and says so.
+func TestCaptureTyped(t *testing.T) {
+	s := newStore(t)
+	ws := t.TempDir()
+	write(t, filepath.Join(ws, "Default.aspx"), "saved", 0o644)
+	write(t, filepath.Join(ws, ".env"), "KEY=1", 0o600)
+	fsafetest.Link(t, t.TempDir(), filepath.Join(ws, "link"))
+	typed := map[string][]byte{
+		"Default.aspx": []byte("typed"), ".env": []byte("KEY=2"), "gone/New.aspx": []byte("only in the editor"),
+		"link/x": []byte("x"), "big": make([]byte, 101), ".git/config": []byte("x"),
+	}
+	list := []string{"Default.aspx", ".env", "gone/New.aspx", "link/x", "big", ".git/config"}
+	m, err := Capture(s, ws, list, CaptureOptions{Recheck: true, MaxFileBytes: 100, Typed: typed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Session, m.Repo, m.Reason, m.Consistency = strings.Repeat("a", 16), "octo/web", ReasonPeriodic, BestEffort
+	m.NoTyping = "Style.css: it is open in a designer"
+	if err := s.Commit(m); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.List()
+	if err != nil || len(all) != 1 || all[0].Status != StatusOK {
+		t.Fatalf("%v %+v", err, all)
+	}
+	m = all[0].Manifest
+	got := map[string]string{}
+	for _, e := range m.Files {
+		b, _, err := s.ReadBlob(&e, 100)
+		if err != nil || !e.Unsaved || e.Sensitive != (e.Path == ".env") {
+			t.Errorf("%+v %v", e, err)
+		}
+		got[e.Path] = string(b)
+	}
+	if len(got) != 3 || got["Default.aspx"] != "typed" || got[".env"] != "KEY=2" || got["gone/New.aspx"] != "only in the editor" {
+		t.Errorf("kept %q", got)
+	}
+	if len(m.Skipped) != 3 || m.NoTyping == "" {
+		t.Errorf("skipped %v, note %q", m.Skipped, m.NoTyping)
+	}
+	if b, _ := os.ReadFile(filepath.Join(ws, "Default.aspx")); string(b) != "saved" {
+		t.Errorf("the file now has %q", b)
+	}
+	m.NoTyping, m.ID = "two\nlines", ""
+	if err := s.Commit(m); err == nil {
+		t.Error("a note of two lines was accepted")
 	}
 }

@@ -3,7 +3,8 @@
 // crashes and power loss (SRS 6.4, 6.5; addendum 6; D-021, D-045, D-046).
 //
 // Layout under <state>/recovery/<repo>/, every directory 0700 and every
-// file 0600:
+// file 0600 (on Windows: open only to the user, the system and
+// administrators):
 //
 //	blobs/sha256/ab/<64 hex>          file contents, stored once
 //	<session>/<snapshot>/manifest.json  one snapshot
@@ -32,8 +33,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 )
 
 // ManifestVersion is the manifest format this build writes and reads.
@@ -45,6 +47,8 @@ const (
 	maxManifestBytes = 32 << 20
 	maxEntries       = 200000
 	maxPathBytes     = 4096
+	// MaxNote bounds Manifest.NoTyping.
+	MaxNote = 2000
 )
 
 // Reasons a snapshot was taken.
@@ -80,6 +84,9 @@ type Entry struct {
 	// Sensitive files are kept locally but never uploaded without review
 	// (addendum 6.2).
 	Sensitive bool `json:"sensitive,omitempty"`
+	// Unsaved: the contents are not the file's but what an editor held
+	// and had not saved (WINDOWS.md §10, S2).
+	Unsaved bool `json:"unsaved,omitempty"`
 }
 
 // Skipped records a file that was deliberately not captured.
@@ -107,6 +114,8 @@ type Manifest struct {
 	// (D-075, TR-REC-005): each was copied up to three times and the
 	// last copy is kept.
 	Changing []string `json:"changed_while_copying,omitempty"`
+	// NoTyping says why what an editor held unsaved may be missing.
+	NoTyping string `json:"unsaved_typing_missing,omitempty"`
 }
 
 var (
@@ -174,22 +183,21 @@ func OpenTrusted(stateDir, key string) (*Store, error) {
 func (s *Store) Dir() string { return s.dir }
 
 func ensurePrivateDir(p string) error {
-	if err := os.Mkdir(p, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := fsafe.Mkdir(p); err != nil && !errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("recovery: %w", err)
 	}
-	fi, err := os.Lstat(p)
+	fi, err := fsafe.Lstat(p)
 	if err != nil {
 		return fmt.Errorf("recovery: %w", err)
 	}
 	if !fi.IsDir() {
 		return fmt.Errorf("recovery: %s is not a directory", p)
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok || int(st.Uid) != os.Getuid() {
+	if !fi.Mine {
 		return fmt.Errorf("recovery: %s is not owned by you", p)
 	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("recovery: %s can be reached by other users (mode %o)", p, fi.Mode().Perm())
+	if fi.Others != 0 {
+		return fmt.Errorf("recovery: %s can be reached by other users (%s)", p, fi.Note())
 	}
 	return nil
 }
@@ -234,11 +242,11 @@ func (s *Store) PutBlob(r io.Reader, limit int64) (string, int64, error) {
 	if fi, err := os.Lstat(final); err == nil && fi.Mode().IsRegular() && fi.Size() == n {
 		return sum, n, nil // already stored (verified on every read)
 	}
-	if err := os.Rename(tmp, final); err != nil {
+	if err := fsafe.Replace(tmp, final); err != nil {
 		return "", 0, err
 	}
 	tmp = ""
-	if err := syncDir(filepath.Dir(final)); err != nil {
+	if err := fsafe.SyncDir(filepath.Dir(final)); err != nil {
 		return "", 0, err
 	}
 	return sum, n, nil
@@ -250,7 +258,7 @@ func (s *Store) OpenBlob(h string) (io.ReadCloser, error) {
 	if !hashRe.MatchString(h) {
 		return nil, fmt.Errorf("%w: bad blob name", ErrCorrupt)
 	}
-	f, err := os.OpenFile(s.blobPath(h), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	f, err := fsafe.OpenFile(s.blobPath(h), os.O_RDONLY, 0)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%w: blob %s is missing", ErrCorrupt, h[:12])
@@ -336,29 +344,29 @@ func (s *Store) Commit(m *Manifest) error {
 		return err
 	}
 	tmp := filepath.Join(sdir, m.ID+".tmp")
-	if err := os.Mkdir(tmp, 0o700); err != nil {
+	if err := fsafe.Mkdir(tmp); err != nil {
 		return fmt.Errorf("recovery: %w", err)
 	}
 	if err := writeFileSync(filepath.Join(tmp, "manifest.json"), b); err != nil {
 		os.RemoveAll(tmp)
 		return err
 	}
-	if err := syncDir(tmp); err != nil {
+	if err := fsafe.SyncDir(tmp); err != nil {
 		os.RemoveAll(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, filepath.Join(sdir, m.ID)); err != nil {
+	if err := fsafe.RenameDir(tmp, filepath.Join(sdir, m.ID)); err != nil {
 		os.RemoveAll(tmp)
 		return fmt.Errorf("recovery: %w", err)
 	}
-	if err := syncDir(sdir); err != nil {
+	if err := fsafe.SyncDir(sdir); err != nil {
 		return err
 	}
-	return syncDir(s.dir)
+	return fsafe.SyncDir(s.dir)
 }
 
 func writeFileSync(p string, b []byte) error {
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	f, err := fsafe.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
@@ -371,15 +379,6 @@ func writeFileSync(p string, b []byte) error {
 		return err
 	}
 	return f.Close()
-}
-
-func syncDir(p string) error {
-	d, err := os.Open(p)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
 
 // validate checks a manifest's structure. It reads nothing from disk.
@@ -412,17 +411,17 @@ func (m *Manifest) validate() error {
 		if err := ValidPath(e.Path); err != nil {
 			return bad("%v", err)
 		}
-		if seen[e.Path] {
+		if seen[foldPath(e.Path)] {
 			return bad("%q listed twice", e.Path)
 		}
-		seen[e.Path] = true
+		seen[foldPath(e.Path)] = true
 		switch e.Type {
 		case "file":
 			if !hashRe.MatchString(e.Blob) || e.Size < 0 || e.Link != "" || e.Mode&^0o777 != 0 {
 				return bad("bad file entry %q", e.Path)
 			}
 		case "symlink":
-			if e.Blob != "" || e.Link == "" || len(e.Link) > maxPathBytes || strings.ContainsRune(e.Link, 0) {
+			if e.Blob != "" || e.Link == "" || e.Unsaved || len(e.Link) > maxPathBytes || strings.ContainsRune(e.Link, 0) {
 				return bad("bad link entry %q", e.Path)
 			}
 		default:
@@ -438,11 +437,14 @@ func (m *Manifest) validate() error {
 			}
 		}
 	}
+	if len(m.NoTyping) > MaxNote || strings.ContainsFunc(m.NoTyping, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return bad("bad note about unsaved typing")
+	}
 	if len(m.Changing) > len(m.Files) {
 		return bad("too many changed files")
 	}
 	for _, p := range m.Changing {
-		if !seen[p] {
+		if !seen[foldPath(p)] {
 			return bad("%q changed while copying but is not in the snapshot", p)
 		}
 	}
@@ -452,8 +454,12 @@ func (m *Manifest) validate() error {
 	return nil
 }
 
+// errName is a name that this system reads as something else.
+var errName = errors.New("not a name this system can keep")
+
 // ValidPath accepts a relative, clean, slash-separated path that stays
-// inside the workspace and does not reach into .git.
+// inside the workspace and does not reach into .git. On Windows every
+// name in it must also be one that Windows can keep.
 func ValidPath(p string) error {
 	switch {
 	case p == "" || len(p) > maxPathBytes:
@@ -464,8 +470,11 @@ func ValidPath(p string) error {
 		return fmt.Errorf("path %q leaves the workspace", p)
 	}
 	for _, c := range strings.Split(p, "/") {
-		if c == ".git" {
+		if isDotGit(c) {
 			return fmt.Errorf("path %q is inside .git", p)
+		}
+		if err := checkName(c); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -477,7 +486,7 @@ func (s *Store) Load(session, id string) (*Manifest, error) {
 	if !sessionRe.MatchString(session) || !snapshotRe.MatchString(id) {
 		return nil, fmt.Errorf("%w: bad snapshot name", ErrCorrupt)
 	}
-	f, err := os.OpenFile(filepath.Join(s.dir, session, id, "manifest.json"), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	f, err := fsafe.OpenFile(filepath.Join(s.dir, session, id, "manifest.json"), os.O_RDONLY, 0)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%w: no manifest", ErrCorrupt)
@@ -629,7 +638,7 @@ func (s *Store) Discard(session, id string) error {
 			return err
 		}
 	}
-	if err := syncDir(sdir); err != nil {
+	if err := fsafe.SyncDir(sdir); err != nil {
 		return err
 	}
 	// The session directory goes when its last snapshot does.

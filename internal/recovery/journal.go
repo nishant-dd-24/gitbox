@@ -12,8 +12,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 )
 
 // The session journal (D-045; PLAN 9.10) lets the next start tell a
@@ -55,6 +56,7 @@ type Record struct {
 	Mode     string    `json:"mode,omitempty"`     // start: isolated or trusted (D-071); empty before modes, which was isolated
 	Snapshot string    `json:"snapshot,omitempty"` // snapshot-written
 	Outcome  string    `json:"outcome,omitempty"`  // end
+	Problem  string    `json:"problem,omitempty"`  // end: what went wrong, for EndDirty
 }
 
 // Journal is a live session's journal.
@@ -79,16 +81,16 @@ func OpenJournal(stateDir, session string) (*Journal, error) {
 		}
 	}
 	p := filepath.Join(dir, session+".journal")
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	f, err := fsafe.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("journal: %w", err)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := fsafe.TryLock(f); err != nil {
 		f.Close()
 		os.Remove(p)
 		return nil, fmt.Errorf("journal: lock: %w", err)
 	}
-	if err := syncDir(dir); err != nil {
+	if err := fsafe.SyncDir(dir); err != nil {
 		f.Close()
 		os.Remove(p)
 		return nil, err
@@ -116,8 +118,19 @@ func (j *Journal) Append(r Record) error {
 
 // End records how the session ended and releases the journal. A clean
 // end removes the journal: nothing is left to reconcile.
-func (j *Journal) End(outcome string) error {
-	err := j.Append(Record{Type: JournalEnd, Outcome: outcome})
+func (j *Journal) End(outcome string) error { return j.end(outcome, "") }
+
+// EndWith is End for a session that could not finish, and says why.
+func (j *Journal) EndWith(problem string) error {
+	const enough = 1000
+	if len(problem) > enough {
+		problem = strings.ToValidUTF8(problem[:enough], "")
+	}
+	return j.end(EndDirty, problem)
+}
+
+func (j *Journal) end(outcome, problem string) error {
+	err := j.Append(Record{Type: JournalEnd, Outcome: outcome, Problem: problem})
 	if err == nil && outcome == EndClean {
 		if rerr := os.Remove(j.path); rerr != nil {
 			err = fmt.Errorf("journal: %w", rerr)
@@ -190,6 +203,8 @@ type Interrupted struct {
 	Snapshots []string // snapshot ids it recorded, oldest first
 	// Dirty: the session recorded an end with incomplete cleanup.
 	Dirty bool
+	// Problem is why, when it said so (EndWith).
+	Problem string
 	// Torn: the journal ended in a damaged record (a crash mid-write).
 	Torn bool
 	path string
@@ -234,7 +249,7 @@ func ScanJournals(stateDir string) ([]Interrupted, error) {
 }
 
 func inspectJournal(p, session string) (*Interrupted, bool, error) {
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
+	f, err := fsafe.OpenFile(p, os.O_RDONLY|fsafe.NonBlock, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, false, nil // ended meanwhile
@@ -242,18 +257,18 @@ func inspectJournal(p, session string) (*Interrupted, bool, error) {
 		return nil, false, fmt.Errorf("journal %s: %w", session, err)
 	}
 	defer f.Close()
-	fi, err := f.Stat()
+	fi, err := fsafe.Fstat(f)
 	if err != nil || !fi.Mode().IsRegular() {
 		return nil, false, fmt.Errorf("journal %s is not a regular file", session)
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+	if !fi.Mine {
 		return nil, false, fmt.Errorf("journal %s is not owned by you", session)
 	}
 	// A shared lock is refused while the session holds its exclusive
 	// one: the supervisor is alive. The lock is released on any exit,
 	// including SIGKILL, so a free lock means the supervisor is gone.
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) {
+	if err := fsafe.TryRLock(f); err != nil {
+		if errors.Is(err, fsafe.ErrLocked) {
 			return nil, true, nil
 		}
 		return nil, false, fmt.Errorf("journal %s: lock: %w", session, err)
@@ -276,7 +291,7 @@ func inspectJournal(p, session string) (*Interrupted, bool, error) {
 				os.Remove(p)
 				return nil, false, nil
 			}
-			i.Dirty = true
+			i.Dirty, i.Problem = true, r.Problem
 		}
 	}
 	if i.Started.IsZero() {
@@ -288,7 +303,7 @@ func inspectJournal(p, session string) (*Interrupted, bool, error) {
 // Resolve removes an interrupted session's journal once the next start
 // has dealt with it. It refuses if the session has come back to life.
 func (i Interrupted) Resolve() error {
-	f, err := os.OpenFile(i.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
+	f, err := fsafe.OpenFile(i.path, os.O_RDONLY|fsafe.NonBlock, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -296,11 +311,11 @@ func (i Interrupted) Resolve() error {
 		return fmt.Errorf("journal %s: %w", i.Session, err)
 	}
 	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := fsafe.TryLock(f); err != nil {
 		return fmt.Errorf("journal %s: in use: %w", i.Session, err)
 	}
 	if err := os.Remove(i.path); err != nil {
 		return fmt.Errorf("journal %s: %w", i.Session, err)
 	}
-	return syncDir(filepath.Dir(i.path))
+	return fsafe.SyncDir(filepath.Dir(i.path))
 }

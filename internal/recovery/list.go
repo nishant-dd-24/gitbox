@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nishant-dd-24/gitbox/internal/fdguard"
+	"github.com/nishant-dd-24/gitbox/internal/gitop"
 )
 
 // The file list of a snapshot is made inside a sandbox that sees the
@@ -54,7 +55,21 @@ type Listing struct {
 // It takes no arguments.
 func ListMain(args []string) int {
 	dir := "/workspace"
+	list := listWorkspace
 	switch {
+	case len(args) == 3 && args[0] == "--managed":
+		// Managed Mode (D-086): the metadata is Gitbox's, elsewhere.
+		for _, p := range args[1:] {
+			if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+				fmt.Fprintln(os.Stderr, "gitbox __snaplist: --managed takes two clean absolute paths")
+				return 125
+			}
+		}
+		gitDir := args[1]
+		dir = args[2]
+		list = func(dir string) (*Listing, error) {
+			return listGit(dir, gitop.ManagedArgs(), gitop.ManagedEnv(gitDir, dir)...)
+		}
 	case len(args) == 2 && args[0] == "--native":
 		// Trusted Mode (D-075): the list of the native repository, made
 		// by the user's own Git like any local step (D-072), with no
@@ -69,10 +84,10 @@ func ListMain(args []string) int {
 		}
 		dir = args[1]
 	case len(args) != 0:
-		fmt.Fprintln(os.Stderr, "gitbox __snaplist: the only arguments are --native and a path")
+		fmt.Fprintln(os.Stderr, "gitbox __snaplist: the only arguments are --native and a path, or --managed and two paths")
 		return 125
 	}
-	l, err := listWorkspace(dir)
+	l, err := list(dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gitbox __snaplist:", err)
 		return 125
@@ -104,7 +119,7 @@ func listWorkspace(dir string) (*Listing, error) {
 	fi, err := os.Lstat(filepath.Join(dir, ".git"))
 	switch {
 	case err == nil && fi.IsDir():
-		return listGit(dir)
+		return listGit(dir, nil)
 	case err == nil || errors.Is(err, fs.ErrNotExist):
 		// No repository, or a .git file naming one elsewhere, which
 		// is not in the workspace and not trusted: list the files.
@@ -118,14 +133,15 @@ func listWorkspace(dir string) (*Listing, error) {
 // it lists files (fsmonitor is a command; the untracked cache writes).
 var gitArgs = []string{"-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "safe.directory=*"}
 
-func listGit(dir string) (*Listing, error) {
+// listGit lists with more arguments and environment for git than usual.
+func listGit(dir string, more []string, env ...string) (*Listing, error) {
 	git, err := exec.LookPath("git")
 	if err != nil {
 		return nil, errors.New("git is not installed in the sandbox")
 	}
 	run := func(args ...string) ([]byte, error) {
-		c := exec.Command(git, append(append(append([]string(nil), gitArgs...), "-C", dir), args...)...)
-		c.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+		c := exec.Command(git, append(append(append(append([]string(nil), gitArgs...), more...), "-C", dir), args...)...)
+		c.Env = append(append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"), env...)
 		var out, errb bytes.Buffer
 		c.Stdout, c.Stderr = &limited{&out, MaxListBytes}, &limited{&errb, 4096}
 		if err := c.Run(); err != nil {

@@ -10,7 +10,6 @@ import (
 	"path"
 	"sort"
 	"strings"
-	"syscall"
 )
 
 // Change kinds, as `gitbox recover diff` shows them.
@@ -37,17 +36,17 @@ type Change struct {
 func CompareSnapshots(a, b *Manifest) []Change {
 	in := map[string]*Entry{}
 	for i := range b.Files {
-		in[b.Files[i].Path] = &b.Files[i]
+		in[foldPath(b.Files[i].Path)] = &b.Files[i]
 	}
 	var out []Change
 	seen := map[string]bool{}
 	for i := range a.Files {
 		ea := &a.Files[i]
-		seen[ea.Path] = true
-		out = append(out, classify(ea, in[ea.Path], ""))
+		seen[foldPath(ea.Path)] = true
+		out = append(out, classify(ea, in[foldPath(ea.Path)], ""))
 	}
 	for i := range b.Files {
-		if eb := &b.Files[i]; !seen[eb.Path] {
+		if eb := &b.Files[i]; !seen[foldPath(eb.Path)] {
 			out = append(out, Change{Path: eb.Path, Kind: Added, B: eb})
 		}
 	}
@@ -63,7 +62,7 @@ func classify(a, b *Entry, why string) Change {
 		c.Path = b.Path
 	}
 	switch {
-	case b == nil && why != "" && why != "gone":
+	case b == nil && why != "" && why != whyGone:
 		c.Kind, c.Detail = Unknown, why
 	case b == nil:
 		c.Kind = Missing
@@ -88,11 +87,11 @@ func classify(a, b *Entry, why string) Change {
 // it: one directory at a time, never through a symbolic link, and only
 // regular files and links. Nothing is stored.
 func CompareWorkspace(m *Manifest, workspace string) ([]Change, error) {
-	root, err := syscall.Open(workspace, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	root, err := openFolder(workspace)
 	if err != nil {
 		return nil, fmt.Errorf("workspace %s: %w", workspace, err)
 	}
-	defer syscall.Close(root)
+	defer root.close()
 	out := make([]Change, 0, len(m.Files))
 	for i := range m.Files {
 		e := &m.Files[i]
@@ -106,7 +105,7 @@ func CompareWorkspace(m *Manifest, workspace string) ([]Change, error) {
 // statWorkspace describes p in the workspace as an Entry whose Blob is
 // the SHA-256 of its contents (computed, not stored), or says why it
 // cannot ("gone" when it does not exist).
-func statWorkspace(root int, p string) (*Entry, string) {
+func statWorkspace(root folder, p string) (*Entry, string) {
 	f, link, why := openWorkspace(root, p)
 	if why != "" {
 		return nil, why
@@ -129,34 +128,29 @@ func statWorkspace(root int, p string) (*Entry, string) {
 
 // openWorkspace opens p for reading if it is a regular file, or returns
 // its Entry if it is a link.
-func openWorkspace(root int, p string) (*os.File, *Entry, string) {
+func openWorkspace(root folder, p string) (*os.File, *Entry, string) {
 	if err := ValidPath(p); err != nil {
 		return nil, nil, "not a valid path"
 	}
 	dir, name := path.Split(p)
-	dfd, why := openDir(root, strings.TrimSuffix(dir, "/"))
+	d, why := openDir(root, strings.TrimSuffix(dir, "/"))
 	if why != "" {
 		return nil, nil, why
 	}
-	if dfd != root {
-		defer syscall.Close(dfd)
+	if d != root {
+		defer d.close()
 	}
-	fd, err := syscall.Openat(dfd, name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC|syscall.O_NOCTTY, 0)
-	switch {
-	case errors.Is(err, syscall.ELOOP):
-		e, why, _ := readLink(dfd, p, name)
+	f, why := d.open(name, p)
+	if why == whyIsLink {
+		e, why := d.readLink(name, p)
 		return nil, e, why
-	case errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOTDIR):
-		return nil, nil, "gone"
-	case errors.Is(err, syscall.ENXIO):
-		return nil, nil, "not a regular file"
-	case err != nil:
-		return nil, nil, "cannot be opened: " + errnoText(err)
 	}
-	f := os.NewFile(uintptr(fd), p)
+	if why != "" {
+		return nil, nil, why
+	}
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
 		f.Close()
-		return nil, nil, "not a regular file"
+		return nil, nil, whyNotRegular
 	}
 	return f, nil, ""
 }
@@ -164,11 +158,11 @@ func openWorkspace(root int, p string) (*os.File, *Entry, string) {
 // ReadWorkspaceFile reads at most limit bytes of the regular file p in
 // workspace, the same safe way. ok is false if it is longer than limit.
 func ReadWorkspaceFile(workspace, p string, limit int64) (data []byte, ok bool, err error) {
-	root, err := syscall.Open(workspace, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	root, err := openFolder(workspace)
 	if err != nil {
 		return nil, false, fmt.Errorf("workspace %s: %w", workspace, err)
 	}
-	defer syscall.Close(root)
+	defer root.close()
 	f, link, why := openWorkspace(root, p)
 	if why != "" || link != nil {
 		if link != nil {

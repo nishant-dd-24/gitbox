@@ -10,7 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 )
 
 // Restore writes the files of a verified snapshot into dest, a directory
@@ -37,7 +38,7 @@ func (s *Store) Restore(m *Manifest, dest string) error {
 		return err
 	}
 	tmp := dest + ".restoring-" + hex.EncodeToString(rnd[:])
-	if err := os.Mkdir(tmp, 0o700); err != nil {
+	if err := fsafe.Mkdir(tmp); err != nil {
 		return err
 	}
 	if err := s.writeFiles(m, tmp); err != nil {
@@ -50,11 +51,11 @@ func (s *Store) Restore(m *Manifest, dest string) error {
 		os.RemoveAll(tmp)
 		return fmt.Errorf("%s appeared while restoring", dest)
 	}
-	if err := os.Rename(tmp, dest); err != nil {
+	if err := fsafe.RenameDir(tmp, dest); err != nil {
 		os.RemoveAll(tmp)
 		return err
 	}
-	return syncDir(filepath.Dir(dest))
+	return fsafe.SyncDir(filepath.Dir(dest))
 }
 
 func (s *Store) writeFiles(m *Manifest, root string) error {
@@ -88,7 +89,7 @@ func (s *Store) writeFile(e Entry, p string) error {
 		return err
 	}
 	defer r.Close()
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, os.FileMode(e.Mode&0o777))
+	f, err := fsafe.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, os.FileMode(e.Mode&0o777))
 	if err != nil {
 		return err
 	}
