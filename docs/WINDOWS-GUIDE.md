@@ -80,11 +80,14 @@ data matters. On another PC, **Make School.mdf from it** is the way back.
 
 Choose **End session**. Gitbox makes a last backup, signs you out of GitHub
 and says whether GitHub has everything and what is still not saved in
-Visual Studio. Read those lines before you go.
+Visual Studio. Read those lines before you go. The last one says that you are
+signed out and that GitHub no longer accepts the sign-in from this PC. If
+GitHub could not confirm that, it says how to end the sign-in from your phone.
 
-After that, **See what would be removed** offers to take the project off
-the PC. It is possible only when GitHub has all your work. Files that GitHub
-does not have, such as a database without a copy, are listed first.
+Before you end the session, **See what would be removed** on the same page
+offers to take the project off the PC as well. It is possible only when GitHub
+has all your work. Files that GitHub does not have, such as a database without
+a copy, are listed first.
 
 If you just walk away, Gitbox signs you out by itself:
 
@@ -121,9 +124,8 @@ project alone. They stay for 30 days.
   this PC.
 - **"Newer work on GitHub."** Someone uploaded before you. Choose **Get
   latest**, then **Upload** again.
-- **The same lines were changed twice.** Gitbox shows the files with a
-  conflict. Edit them in Visual Studio until they are right, then go on
-  from the page, or choose to go back to how it was.
+- **The same lines were changed twice.** Gitbox shows both versions. See
+  "When a teammate uploaded too" under [While you work](#while-you-work).
 - **Gitbox is waiting for Visual Studio.** A dialog is open there. Close it.
 - **A file is in use.** Stop debugging in Visual Studio and try again.
 
