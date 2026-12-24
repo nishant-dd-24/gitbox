@@ -13,7 +13,7 @@ Today Gitbox is a careful Git client that explains its operations. A student doe
 | Opens Gitbox | A black window asks for `OWNER/REPO` | A page: "Connect GitHub to get your project" |
 | Gets the project | Types an address and a folder | Chooses CampusEvents from her list |
 | Starts to work | Reads "No changes since the last checkpoint" | Presses "Open in Visual Studio" |
-| Comes back | Raw diff text, no save button in view | "You changed 3 files" with one box and one button |
+| Comes back | Raw diff text, and the save button far below | "You changed 3 files" with one box and one button |
 | Is unsure | Asks the student beside her | Reads "Backed up at 13:23. Not shared with the team yet" |
 
 ## 2. Who it is for
@@ -43,7 +43,7 @@ Each has a rule that can be checked. The other documents refer to them as P1 to 
 | | Principle | On the screen | Check |
 |---|---|---|---|
 | **P1** | **The work first, Git never required** | Pages, files, people and times. Git's words live in Details only | A word test in the page's own tests (section 5) |
-| **P2** | **One place, one next step** | One status block, always in view, with one main button | Cover the rest of the page: is it still clear what to do? |
+| **P2** | **One place, one next step** | One status block at the top of Work, with one main button | Cover the rest of the page: is it still clear what to do? |
 | **P3** | **Every action answers five questions** | What will happen, why, does it touch my files, what if it goes wrong, how do I get back (section 4) | The table in section 4 is complete for each new action |
 | **P4** | **Safe by design, so few questions** | Undo rather than "Are you sure?". A question only when something is lost, others see it, or a real choice exists | Count the questions in the everyday path: it should be none |
 | **P5** | **Nobody has to explain it** | The next section | The stranger test |
@@ -147,7 +147,9 @@ Three facts carry all of it: **Saved** (a checkpoint), **Backed up** (safe), **S
 
 ## 7. What "SaaS-grade" means here
 
-It means the behaviour of the best everyday products, not their look.
+Two halves that carry each other: it behaves like the best everyday products, and it is made with their care.
+
+### Behaviour
 
 | Quality | In Gitbox |
 |---|---|
@@ -158,7 +160,26 @@ It means the behaviour of the best everyday products, not their look.
 | It is the same everywhere | One set of parts, one form of sentence |
 | It gets out of the way | One screen for the day, made for visits of a few seconds |
 
-**Left out on purpose:** gradients, glass, dashboards, scores and streaks, avatars and decoration, a sales page inside the tool. A student looks at Visual Studio nearly all the time. Gitbox is the instrument beside it.
+### Craft: quiet confidence
+
+The visual direction is premium, minimal and restrained. Quality shows in precision: typography, spacing, edges that line up, an answer to every press. Not in effects.
+
+| Asked for | How Gitbox meets it |
+|---|---|
+| Strong typography, controlled hierarchy | One family, five sizes for language, each with one job. The status sentence is by far the largest thing on the page |
+| Generous but purposeful spacing | Eight distances. Each says what belongs together |
+| A restrained palette | Neutrals almost without colour, one blue, three state colours that appear only with a word |
+| Consistent geometry | Three control heights, two corners |
+| Subtle borders and shadows | Hairlines between parts. One raised thing per view |
+| Polished small movements | A short list, each an answer to something the student did |
+| Excellent light and dark themes | Designed as a pair, both checked for every ink on every ground |
+| A desktop application, not a developer's utility | A window of its own with an icon, no console, no monospaced decoration |
+
+**The ultimate test has two people in it.** A first-semester student should feel at ease when Gitbox opens, and an experienced developer should find it credible. They do not pull in different directions: both dislike clutter, both trust exact words and clean edges. Where they do differ, the student decides and the developer finds more in Details. Section 12 makes it measurable.
+
+**Left out on purpose:** gradients, glass, dashboards, scores and streaks, avatars and decoration, badges, a sales page inside the tool, and anything that imitates a terminal. A student looks at Visual Studio nearly all the time. Gitbox is the instrument beside it.
+
+Values, parts and pictures are in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
 
 ## 8. What other products teach
 
@@ -179,7 +200,9 @@ It means the behaviour of the best everyday products, not their look.
 | **Google Docs** | "Saving…" and "Saved to Drive" stand beside the title, in words [9] | Work that others see at once. In code, sharing is a decision |
 | **OneDrive** | The idea of a state for each place | State shown by symbols alone; Microsoft needs a page to explain them [10] |
 | **Figma** | Going back keeps the newer versions too. A clash is a choice between two, side by side [11][12] | Checkpoints made by themselves: a checkpoint here is also a message to the team |
-| **Linear** | Everything can be reached from the keyboard, and the shortcuts can be looked up [13] | A command menu for beginners. They cannot search for a word they do not know |
+| **Linear** | Discipline: a theme from few values, less colour in the neutrals, stronger text, exact alignment [19]. Everything can be reached from the keyboard, and the shortcuts can be looked up [13] | A command menu for beginners. They cannot search for a word they do not know |
+| **Raycast** | The feel of a desktop tool: it answers at once, the action and its key stand together at the bottom of the window, signs follow one rule of line [20] | Typing as the way to find things |
+| **Notion** (from use) | An empty place invites the first step. More appears when it is asked for | A blank page as the start: our student wants to be led |
 | **WhatsApp Web** (we assume that most students know it) | Connect a computer with the phone; the computer never sees a password | |
 
 ### Studies and guidance
@@ -208,12 +231,12 @@ The transformation is one of surface and order. These stay:
 | | What | Why now, or why not |
 |---|---|---|
 | **Now** | The twelve defects: save in view, typing not interrupted, the notice when Gitbox stops, changes and new files always shown, honest words after an undo, the warning before ending | Small, local, and each can cost trust or work |
-| **Now** | Readable size, visible edges and focus, the word list | Everything later is built on them |
-| **Next** | One workspace: status block, one-step save, files grouped as pages, results with a next step | The heart of the product |
-| **Next** | A start in the browser: connect, choose, open in Visual Studio | Without it no student gets to the heart alone |
+| **Now** | Readable size, visible edges and focus, the word list, the new brief and both themes as tokens | Everything later is built on them |
+| **Next** | One workspace: status block, one-step save, files grouped as pages, results with a next step, in the light and the dark theme | The heart of the product |
+| **Next** | A start on the page: connect, choose, open in Visual Studio. Then a window of its own with an icon | Without it no student gets to the heart alone |
 | **Next** | The team: who shared what, share in one flow, bring back in place, history | Students work in teams, and mistakes are daily |
 | | **The pilot with three students** | |
-| **Later** | Work areas on the page, undo of any step, bringing in an existing folder, a window of its own, a dark theme, other languages | Useful, but nobody is stopped without them in the first weeks |
+| **Later** | Work areas on the page, undo of any step, bringing in an existing folder, a start without a console, other languages | Useful, but nobody is stopped without them in the first weeks |
 
 Tasks, order and acceptance are in [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md).
 
@@ -221,7 +244,8 @@ Tasks, order and acceptance are in [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_RO
 
 | Assumption | Finding |
 |---|---|
-| "It mainly needs a modern look" | The five worst findings are about behaviour and trust. A new look on top would hide them |
+| "It mainly needs a modern look" | The five worst findings are about behaviour and trust, and a new look on top would hide them. The look matters too: something that looks neglected is not trusted with a semester's work. So both are done together, view by view |
+| "Beginner-friendly means playful" | The same students work in Visual Studio. Large plain sentences help them; a mascot and confetti only tell them that they are not taken seriously |
 | "Beginners need fewer features" | They need the same safety with fewer questions and one next step |
 | "More explanation helps" | Today's page explains a great deal: "Get latest" does it three times. Students read little. Say less, later, and beside the button |
 | "Ask how experienced they are" | A beginner cannot answer that. Start simple and keep the rest within reach |
@@ -241,6 +265,8 @@ It becomes numbers in [USABILITY_TEST_PLAN.md](USABILITY_TEST_PLAN.md). Three of
 - Workflows a first-time user can finish alone: **1 of 16 today, 14 of 16 for the pilot** ([UX_AUDIT.md](UX_AUDIT.md), section 5).
 - Reviews to click through in the everyday path (save, get, share, finish): **4 today, none** when nothing is lost and nothing has to be decided.
 - Words and signs from Git on a beginner's page: **19 different ones today** (UX-18 to UX-20), **none**.
+
+And for the look, two short forms in the same plan: three words a student chooses for the first screen, and an experienced developer's answer to "would you trust this with your work, and what looks unfinished?"
 
 ## Sources
 
@@ -264,3 +290,5 @@ Read on 24 December 2026. The makers' own pages describe their products as they 
 16. Nielsen Norman Group, [Onboarding tutorials vs. contextual help](https://www.nngroup.com/articles/onboarding-tutorials/)
 17. Nielsen Norman Group, [Designing empty states](https://www.nngroup.com/articles/empty-state-interface-design/)
 18. Nielsen Norman Group, [Confirmation dialogs can prevent user errors](https://www.nngroup.com/articles/confirmation-dialog/)
+19. Linear, [How we redesigned the Linear UI](https://linear.app/now/how-we-redesigned-the-linear-ui)
+20. Raycast, [A fresh look and feel](https://www.raycast.com/blog/a-fresh-look-and-feel)

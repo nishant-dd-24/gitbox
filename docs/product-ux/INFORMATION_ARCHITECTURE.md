@@ -53,40 +53,41 @@ flowchart TB
 | Is there anything new from the others? | Fact 4 | `behind`; a quiet check ◇ | "As last fetched" |
 | Does something need me? | Headline and main button | All of it, in the order below | Nowhere |
 
-### The status block
+### Work: the task, and where the work is
 
-It is the first thing on Work and stays in view while the list scrolls under it.
+At the left stands the task: what is, what to do, what changed. At the right stand four facts, the same four on every day. In a wide window they stay in view while a long list scrolls. Headline, action and facts together are called the **status block** in these documents.
 
 ```
 +----------------------------------------------------------------------------------------+
-|  CampusEvents   Work   History   Details        Help   asha-k   Finish and sign out    |
+|  CampusEvents   Work   History   Details         Help   asha-k   [ Finish and sign out ]|
 +----------------------------------------------------------------------------------------+
 |                                                                                        |
-|  You changed 8 files since your last checkpoint                                        |
-|  The last one was "Event list with dates", today at 13:05.                             |
-|                                                                                        |
-|  What did you do?                                                                      |
-|  +-------------------------------------------------------+                             |
-|  | Registration page with a check of the email address   |  [[ Save checkpoint ]]      |
-|  +-------------------------------------------------------+                             |
-|                                                                                        |
-|  Saved          8 changed files are in no checkpoint yet                               |
-|  Backed up      Today at 13:23, with everything                                        |
-|  Shared         2 checkpoints to share           Share                                 |
-|  From the team  Nothing new at 13:20             Check for updates                     |
-|                                                                                        |
-+----------------------------------------------------------------------------------------+
-|  What changed                                                       Undo changes       |
-|                                                                                        |
-|  Register page    new         Register.aspx, .aspx.cs, .aspx.designer.cs         Show  |
-|  Events page      2 places    Events.aspx, Events.aspx.cs                        Show  |
-|  Master page      1 place     Site.Master                                        Show  |
-|  Styles           2 places    Site.css                                           Show  |
-|  Project file     1 place     CampusEvents.csproj                                Show  |
+|  You changed 8 files since your last checkpoint         Where your work is             |
+|  The last one was "Event list with dates",                                             |
+|  today at 13:05.                                         o  Saved                      |
+|                                                             8 files are in no          |
+|  +--------------------------------------------------+       checkpoint yet             |
+|  | What did you do?                                 |                                  |
+|  | Registration page with a check of the email      |   v  Backed up                   |
+|  |                                                  |      Today at 13:23,             |
+|  | Ctrl+Enter              [[ Save checkpoint ]]    |      with everything             |
+|  +--------------------------------------------------+                                  |
+|                                                          o  Shared                     |
+|  What changed                        Undo changes           2 checkpoints to share     |
+|  --------------------------------------------------         [ Share ]                  |
+|  > Register page   Register.aspx, .cs, …      New                                      |
+|  > Events page     Events.aspx, .cs      2 places        v  From the team              |
+|  > Master page     Site.Master            1 place           Nothing new at 13:20       |
+|  > Styles          Site.css              2 places           [ Check for updates ]      |
+|  > Project file    CampusEvents.csproj    1 place                                      |
 +----------------------------------------------------------------------------------------+
 ```
 
-`[[ … ]]` is the main button; there is never more than one. `[ … ]` is another button. "Share", "Show" and the like are quiet buttons, beside the thing they act on. Mock-ups with the real fonts are in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
+`[[ … ]]` is the main button; there is never more than one. `[ … ]` is another button. Words without a frame, such as "Undo changes", are quiet buttons. `v` is a check mark, `o` a circle, `>` opens a row in place. The same view in the real fonts, light and dark:
+
+![Proposed Work view, light](img/p1-work-light.png)
+
+*Proposal, nothing of it is built. More pictures and all measures are in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md). The other sketches below show the task only; the four facts stand beside it.*
 
 ### The next step in every state
 
@@ -100,6 +101,7 @@ The first row that is true wins. Everything else is still visible in the facts.
 | 4 | Combining, all chosen | **Everything is chosen** | Look at the result, then finish. | Finish combining | Go back to before combining |
 | 5 | A newer backup from another PC, or typing that was never saved | **You have newer work from another PC** | Backed up on 23 Dec at 16:40, with 3 files that were in no checkpoint. | Bring it back | Keep what is here |
 | 6 | Not connected, and not put off | **Connect GitHub first** | Gitbox then backs up your work by itself, and you can share it. | Connect GitHub | Not now |
+| | The same, but she was connected before | **You are no longer connected** | You were away for 15 minutes, so Gitbox signed you out. What you changed after 13:23 is not backed up. | Connect again | Not now |
 | 7 | Changed files | **You changed 8 files since your last checkpoint** | The last one was "Event list with dates", today at 13:05. | Save checkpoint | Undo changes |
 | 8 | Both sides have new work | **You and Rohan both have new work** | Gitbox puts it together. Where both changed the same lines, you choose. | Combine | See what is new |
 | 9 | Only the team has new work | **Rohan shared 2 checkpoints** | Registration page. Check of the email address. | Get latest | See what is new |
@@ -108,6 +110,8 @@ The first row that is true wins. Everything else is still visible in the facts.
 | 12 | Nothing to do | **Everything is saved and shared** | Last checkpoint: "Event list with dates", today at 13:05. | Open in Visual Studio ◇ | Finish and sign out |
 
 **Why this order.** 1 and 2 make every other statement unreliable. 3 and 4 are half-finished work. 5 needs a folder without changes, so it comes before new work. 6 makes all that follows safe. 7 comes before 8 to 10, because saved work can always be brought back, whatever happens next. 11 and 12 are rest.
+
+**Why a connection ends.** Three reasons, and the sentence names the right one: nobody touched the PC for 15 minutes; Windows was locked; or she finished on another PC. The last one surprises people. GitHub ends all of a person's Gitbox connections together, on every computer (D-084 f, seen on 24 December). The engine now notices this and says so; the page only has to pass it on.
 
 **Names.** "Rohan" is the author of the checkpoint. With two people: "Rohan and Meera shared 5 checkpoints". With more: "3 people shared 9 checkpoints". If the work is the student's own from another PC: "You shared 2 checkpoints from another PC". If nobody else has ever worked on the project: "2 new checkpoints are on GitHub".
 
@@ -121,7 +125,7 @@ The first row that is true wins. Everything else is still visible in the facts.
 | **Shared** | Everything | 2 checkpoints to share · *Share* | |
 | **From the team** | Nothing new at 13:20 | 2 checkpoints from Rohan · *Get latest* | Not checked since 12:50 · *Check for updates* |
 
-A quiet fact is plain text. A fact that needs a look has an icon and a stronger tone, never only a colour. "Changed files" and "to share" are ordinary states of a working day and stay quiet.
+Each fact has one of three signs: a check mark for done, a circle for still to do, a triangle for "needs a look". The words always say it too. "Changed files" and "to share" are ordinary states of a working day; they have the circle and stay quiet. What is not known has the circle as well, and says so. No line joins the four, because work can be backed up while nothing is saved.
 
 ## 4. The screens
 
@@ -169,19 +173,21 @@ The sentences are those of `standing()` today. A project is never opened unasked
 ```
 |  Connect GitHub with your phone                                                        |
 |                                                                                        |
-|  +---------------+    1  Scan this with the phone's camera,                            |
-|  |               |       or open github.com/login/device on it.                        |
-|  |  QR picture   |                                                                     |
-|  |               |    2  Type this code there:      WDJB-MJHT                          |
-|  +---------------+                                                                     |
-|                       3  Press Authorize.                                              |
+|  1  Scan the picture with your phone's camera                  +---------------+       |
+|     Or open github.com/login/device on the phone.              |               |       |
+|                                                                |  QR picture   |       |
+|  2  Type this code there                                       |               |       |
+|     WDJB-MJHT                                                  +---------------+       |
+|     Works for 14 more minutes. Get a new code                                          |
 |                                                                                        |
-|  The code works for 14 more minutes.        Get a new code                             |
-|  Is this your own PC?                       Connect here, without the phone ◇          |
+|  3  Press Authorize                                                                    |
+|     This page goes on by itself.                                                       |
 |                                                                                        |
 |  While you are connected, Gitbox backs up your work to GitHub every few minutes.       |
 |  Everybody who can open the project there can see the backup.                          |
-|                                                                             Not now    |
+|  Your password stays on your phone.                                                    |
+|                                                                                        |
+|  [ Not now ]    This is my own PC ◇                                                    |
 ```
 
 Afterwards: "Connected as asha-k", and what was waiting goes on by itself. When a project's owner has not allowed Gitbox yet, the list is empty and says so, with a message for the owner to copy.
@@ -193,19 +199,16 @@ Afterwards: "Connected as asha-k", and what was waiting goes on by itself. When 
 |  Open it in Visual Studio and start working. Gitbox notices when you save.             |
 |                                                                                        |
 |  [[ Open in Visual Studio ]]    [ Show the folder ]                                    |
-|                                                                                        |
-|  Saved          Everything is in a checkpoint                                          |
-|  Backed up      Everything is on GitHub                                                |
-|  Shared         Everything                                                             |
-|  From the team  Nothing new at 10:02             Check for updates                     |
 ```
+
+The facts read: Everything is in a checkpoint. Everything is on GitHub. Everything is shared. Nothing new at 10:02.
 
 ### Work, after a checkpoint
 
 The result stays where the button was, until the next change. Nothing slides in and disappears.
 
 ```
-|  Saved: "Registration page with a check of the email address"             Undo ◇       |
+|  v  Saved "Registration page with a check of the email address"   Undo ◇              |
 |                                                                                        |
 |  3 checkpoints are not shared yet                                                      |
 |  Your team and your teacher cannot see them on GitHub yet.                             |
@@ -241,9 +244,9 @@ The pause before sharing is deliberate. Combined code has not run yet, and what 
 |  Yours                                    Rohan's                                      |
 |  <h1>Events in March</h1>                 <h1>Campus events</h1>                       |
 |                                                                                        |
-|  [ Keep mine ]   [ Keep Rohan's ]   [ Keep both ]   I will edit it in Visual Studio    |
+|  [ Keep mine ]   [ Keep Rohan's ]   [ Keep both ]   Edit in Visual Studio             |
 |                                                                                        |
-|  Site.css                                 Both kept. Look at the result   Choose again |
+|  v  Styles: Site.css, both kept                  Look at the result     Choose again   |
 |                                                                                        |
 |  [[ Finish combining ]]  after 1 more choice           Go back to before combining     |
 ```
@@ -251,8 +254,8 @@ The pause before sharing is deliberate. Combined code has not run yet, and what 
 ### Undo, and bringing back ◇
 
 ```
-|  Undid your changes to 2 files.                                     Bring them back    |
-|  Events.aspx and Site.css are as they were at 13:05.                                   |
+|  v  Undid your changes to 2 files                  Bring them back                    |
+|     Events.aspx and Site.css are as they were at 13:05.                                |
 ```
 
 Bringing back takes a copy first, writes the files into the project, and says so in the same place. If a file was changed since, the student is asked which one to keep.
@@ -263,16 +266,16 @@ Bringing back takes a copy first, writes the files into the project, and says so
 |  History                                              Everything    Only checkpoints   |
 |                                                                                        |
 |  Today                                                                                 |
-|  13:31   You     Registration page with a check of the email address                   |
-|                  Not shared yet                         What changed     Undo ◇        |
-|  13:12   You     Undid changes to 2 files               Bring them back ◇              |
-|  11:52   Rohan   Registration page                      What changed                   |
+|  > 13:31   You     Registration page with a check of the email address      [ Undo ] ◇ |
+|  > 13:12   You     Undid changes to 2 files                     [ Bring them back ] ◇  |
+|  > 11:52   Rohan   Contact page                                                        |
+|  > 11:40   You     Got 2 checkpoints from Rohan                                        |
 |                                                                                        |
 |  Yesterday                                                                             |
-|  16:40   You     Event list with dates                  What changed                   |
+|  > 16:40   You     Event list with dates                                               |
 ```
 
-One line for each thing that happened, by day, with names. Copies belong to the action that made them and are not a list of their own.
+One line for each thing that happened, by day, with names. A line opens in place and shows which files it changed and whether it is shared. Copies belong to the action that made them and are not a list of their own.
 
 ### Finish and sign out
 
@@ -286,7 +289,7 @@ When everything is on GitHub there is no question. Gitbox makes a last backup, s
 |  [[ Connect GitHub and back up ]]     [ Finish anyway ]          Go back               |
 ```
 
-The last page says what is where: "Everything is on GitHub. You are signed out on this PC. You can close this tab." On a shared PC it offers "Remove CampusEvents from this PC", which works only when GitHub has all of it.
+The last page says what is where: "Everything is on GitHub. You are signed out. You can close this window." Below it in small type: "If Gitbox is open on another PC of yours, connect again there." On a shared PC it offers "Remove CampusEvents from this PC", which works only when GitHub has all of it.
 
 ### Gitbox is closed
 
@@ -309,11 +312,14 @@ For the curious, the teacher and whoever helps. Nothing here is needed for daily
 | In Git's words | Branch, last checkpoint's id, what Gitbox ran last |
 | Databases | Those in `App_Data`, and the copy for GitHub |
 | How much to show | Beginner, advanced, expert |
+| How it looks | Same as Windows, light, dark |
 | For support | What happened in this session, "Copy a report" |
 
-### A narrow window
+### Smaller windows
 
-A student may dock the browser beside Visual Studio. Below 640 px everything stands in one column in the same order: headline, box, button, facts, list. Nothing is hidden. The header keeps the project, the three places and "Finish"; the account moves into Details.
+A student may dock Gitbox beside Visual Studio. Below 960 pixels everything stands in one column: headline, box, facts, what changed. Below 768 the header takes two rows and the account moves into Details; below 640 the main button takes the full width. The order never changes and nothing is hidden.
+
+![Proposal at 360 pixels](img/p11-narrow.png)
 
 ## 5. Journeys
 
@@ -367,6 +373,7 @@ sequenceDiagram
 | The code ran out | "Get a new code" | That |
 | She closed Gitbox | The band "Gitbox is closed" | Opens it again |
 | She closed the tab | Nothing is lost. Opening Gitbox again shows the same page ◇ | Opens it again |
+| She finished on another PC | "You are no longer connected", with the reason and what is not backed up here | Connect again |
 | The PC crashed | At the next start: "You have newer work" with "Bring it back" | Bring it back |
 | Visual Studio made a repository | "Saving is paused" | Repair the folder ◇ |
 
@@ -400,7 +407,7 @@ Hints appear once, one at a time. They are remembered for each **GitHub account*
 | Home | Rows in outline; projects appear one by one as they are read | The three steps | "Gitbox could not read this project", with the reason and "Try again", on its row only | Opens Work |
 | Choose a project | Outline of five rows | "Gitbox cannot see a project of yours yet", why, and the message for the owner | No internet: "Try again" and "Paste an address" | Download starts |
 | Download | What it is doing, how much, "Cancel" | – | What happened, that nothing was left behind, "Try again" | "CampusEvents is ready" |
-| Work | Outline of the block; after 3 seconds "Still reading the project" | State 11 or 12 | The three-part refusal, in place of the block | The result line |
+| Work | Outline of headline, box and facts; after 3 seconds "Still reading the project" | State 11 or 12 | The three-part refusal, in place of the task | The result line |
 | What changed | Outline of three rows | "Nothing has changed since your last checkpoint" | On its row only | – |
 | History | Outline | "Your checkpoints will appear here. Save the first one on Work." | "Try again" | – |
 | Combine | Outline | – | The three-part refusal, choices kept | "Rohan's work is in" |
@@ -413,8 +420,8 @@ Nothing that a student can do today is lost.
 | Today | Tomorrow |
 |---|---|
 | File list with check boxes | "What changed", as pages. "Leave something out" shows the check boxes |
-| Diff of all files, or of one | "Show" on a row: before and now, in place |
-| Message box, "Save checkpoint", its review | In the status block, one press. The review appears only when there is something to decide |
+| Diff of all files, or of one | A row opens in place: before and now |
+| Message box, "Save checkpoint", its review | At the top of Work, one press. The review appears only when there is something to decide |
 | "Save in Visual Studio" | Fact 1, and in the save review |
 | Upload, Get latest, Combine | Next step, and facts 3 and 4 |
 | Undo changes | Beside the list |
@@ -430,13 +437,14 @@ Nothing that a student can do today is lost.
 
 | Ready in the engine: page and words only | Small addition in Go | Larger, or needs a decision |
 |---|---|---|
-| Status block with states 3 to 10, 12 | One function that names the state | Home in the browser |
+| The task and the facts, states 3 to 10 and 12 | One function that names the state | Home in the browser |
 | One-step save | A mark "nothing to decide" in the plan | List of projects from GitHub |
 | Files as pages, before and now | Changes against the last checkpoint, new files included | Open in Visual Studio, show the folder |
 | Finish with the warning first | Quiet check for new work, with names | Bring back in place |
 | Gitbox is closed | "Undo the last checkpoint" on the page | Repair the folder |
 | History from two existing lists | Hints remembered for each account | Opening the running page again |
-| | | Later: work areas, taking over a folder, a window without a browser |
+| | | A window of its own instead of a browser tab, with an icon |
+| | | Later: work areas, taking over a folder, a start without a console |
 
 ## 10. Addresses, titles and the keyboard
 

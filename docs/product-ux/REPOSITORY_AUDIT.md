@@ -75,7 +75,7 @@ State: ● complete · ◐ partly · ○ missing. "Page" is Managed Mode on Wind
 | Start a project that is not on GitHub yet | ○ | ○ | Only through an existing, possibly empty, repository on GitHub |
 | Bring in a folder that already exists | ○ | ○ | Not supported in Managed Mode; copying files into a downloaded folder works |
 | Connect GitHub | ● | ● | Code typed on the phone. Address, code and countdown; no QR picture (P-ADR-12 left for later) |
-| Sign out | ● | ● | By button, and by itself on lock, sleep, shutdown or 15 minutes without keys or mouse |
+| Sign out | ● | ● | By button, and by itself on lock, sleep, shutdown or 15 minutes without keys or mouse. GitHub then ends the person's connections on all other PCs too, and Gitbox says so there (D-084 f) |
 | See which files changed | ● | ● | Updates by itself about 2 seconds after a save |
 | See what changed in them | ◐ | ◐ | New files are never shown; after a refused save nothing is shown (UX-10, UX-04) |
 | Save a checkpoint | ● | ● | Needs one sign-in, ever, for the name on it |
@@ -93,7 +93,7 @@ State: ● complete · ◐ partly · ○ missing. "Page" is Managed Mode on Wind
 | Databases in `App_Data` | ● | ● | Copy for GitHub, and the reverse |
 | Bring back a backup from another PC | ● | ● | Offered by itself |
 | End, and take the project off a shared PC | ● | ● | Removal only when GitHub has everything |
-| Install | ◐ | – | Script built, checks a signed list of checksums; no release yet; needs an administrator |
+| Install | ◐ | – | Script built, checks a signed list of checksums; no release and no published key yet. For a PC that people share it needs an administrator. `-ForMe` installs without one, for one Windows account |
 
 **Planned, not built:** Windows code signature, MSI, a check for new Gitbox versions, the QR picture, a hosted test of private repositories. **Refused on purpose:** force upload on the page, Git hooks, submodules, LFS, starting programs from the page (D-070), opening a project unasked (`WINDOWS.md` S5).
 
@@ -159,6 +159,8 @@ This is the check that the plan does not promise more than the engine can carry.
 | Open in Visual Studio | Gitbox already starts the browser through Windows (`internal/winsys/desktop_windows.go:44`) and talks to a running Visual Studio | A decision that narrows D-070, one fixed operation |
 | Notice that Gitbox has stopped | A message for it exists | It appears only when Gitbox answers with an error, not when it is gone (UX-03) |
 | Work areas on the page | `PlanSwitch`, `Switch`, `NewBranch`, `DeleteBranch` in `internal/app/branch.go` | Web routes and a view |
+| A dark theme | All colours are tokens in one file; no component has a colour of its own | A second value for each colour. `theme_test.go` reads one value per name and must learn to read two |
+| A window of its own | The launch file that signs the page in. Tried on 24 December with Edge's `--app`: it works | An icon (Windows shows a globe), an image type in `server.go` (`contentType` knows no PNG or ICO), an exception for one binary file in `assets_test.go`, and the default browser as a way back |
 | No console window | The shortcut is made by `install.ps1` | First "start minimised", later a program without a console; own decision |
 
 ## 8. Architecture: what to change and what to leave

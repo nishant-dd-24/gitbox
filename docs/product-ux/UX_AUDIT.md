@@ -8,7 +8,7 @@ A student who sits down alone today would most likely stop in the first minute, 
 
 | | Critical | High | Medium | Low |
 |---|--:|--:|--:|--:|
-| Issues found | 9 | 17 | 13 | 5 |
+| Issues found | 9 | 17 | 14 | 5 |
 
 - **Fix first:** twelve plain defects (section 2). Most are small and local, and five of them can make a student believe that work is lost or safe when it is not.
 - **Then change the idea of the page:** from "a workbench for Git operations" to one place that answers *where is my work, and what do I do next?*
@@ -36,6 +36,8 @@ These are faults against Gitbox's own intentions, not matters of taste.
 | 12 | The main button of the first page is below the edge in Edge at 1280×800 | "Continue to the workbench" needs scrolling | UX-18 |
 
 The page's tests could not catch most of these: they run the script in a stand-in document that has no layout, focus ring or window size.
+
+One question of this audit was answered while it was written. When a student ends Gitbox on one PC, GitHub ends her connection on every other PC as well. Since 24 December the engine notices this and says why (D-084 f); before, backups there failed without a clear reason. The plan uses it in the state "You are no longer connected".
 
 ## 3. Screen by screen
 
@@ -137,7 +139,7 @@ The strong words come when nothing can be done any more.
 - *What:* the page grows with the changed lines, and the message box and buttons sit at its end. 1.8 screens down at 1280×800, 1.6 at 1440×900, with only eight files.
 - *Why:* the panes are meant to scroll, but the body has only a minimum height (`internal/web/assets/app.css:5`).
 - *Student:* sees no way to save, concludes that Gitbox saves by itself, and leaves.
-- *Do:* fix the height now (F-01); then move saving into a status block that is always in view (W-03).
+- *Do:* fix the height now (F-01); then move saving into the status block at the top of the page (W-03).
 
 **UX-02 · Typing a message is interrupted** · Work · seen
 - *What:* when Visual Studio saves, the message box is rebuilt and loses the keyboard. What is typed next disappears.
@@ -288,6 +290,7 @@ The strong words come when nothing can be done any more.
 | UX-36 | Errors | "The terminal where it runs says why", "Your teacher or the repository's owner can tell you" | Has to ask | Each refusal ends in something the student can do (F-08, S-06) | seen, code |
 | UX-37 | Visual Studio | Its own "Git" menu, "Git Changes", "Add to Source Control" and "Select Repository" are always in view; "Create Git Repository" stops Gitbox | Uses the wrong one | A one-time note, and a repair that needs no Explorer (S-08) | seen, code |
 | UX-38 | Keyboard | Two stops for every file before the message box; no way to skip; focus stays on the menu when the view changes | Many key presses | One stop per list, arrows inside, focus to the new heading (F-02, W-05) | seen |
+| UX-45 | everywhere | It looks like an instrument for experts: dense, small, names in a typewriter face, three grey bars of equal weight, light only. It is one browser tab among others, with a globe as its sign in the taskbar | Takes it for a website or for something made for others, and loses the tab | The new direction, both themes (F-13, W-12, W-13), a window and an icon of its own (S-13) | seen |
 
 ### 4.4 Low
 
@@ -311,7 +314,7 @@ A simulation by an experienced reviewer, not a test with people. It shows where 
 
 | # | Workflow | Alone today? | Where it breaks | After phases 1 to 4 |
 |--:|---|---|---|---|
-| 1 | Install on her own laptop | No | An administrator's PowerShell and a pasted command | Later (L-05); lab PCs are prepared by staff |
+| 1 | Install on her own laptop | No | A pasted PowerShell command, no signed release yet, and a warning from Windows | Later (L-05); lab PCs are prepared by staff |
 | 2 | Open Gitbox and get the project | No | `OWNER/REPO` in a console | Yes |
 | 3 | Connect GitHub | With luck | Address typed by hand, look-alike codes | Yes |
 | 4 | Find out what to do first | No | An empty page | Yes |
