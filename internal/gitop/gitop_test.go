@@ -674,10 +674,79 @@ func TestSwitchAndDeleteBranch(t *testing.T) {
 	}
 }
 
+// Keeping both puts our lines before theirs where both changed something,
+// and keeps what each side changed elsewhere.
+func TestResolveBoth(t *testing.T) {
+	dir, _ := repo(t)
+	project := "<ItemGroup>\n  <Content Include=\"Default.aspx\" />\n</ItemGroup>\n1\n2\n3\n4\n5\nend\n"
+	write(t, dir, "p.csproj", project)
+	write(t, dir, "both.txt", "x\n")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "project")
+	git(t, dir, "checkout", "-q", "-b", "idea")
+	page := "  <Content Include=\"Default.aspx\" />\n"
+	write(t, dir, "p.csproj", strings.Replace(strings.Replace(project, page, page+"  <Content Include=\"Contact.aspx\" />\n", 1), "end", "their end", 1))
+	write(t, dir, "new.txt", "theirs\n")
+	git(t, dir, "rm", "-q", "both.txt")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "idea")
+	git(t, dir, "checkout", "-q", "main")
+	write(t, dir, "p.csproj", strings.Replace(project, page, page+"  <Content Include=\"About.aspx\" />\n", 1))
+	write(t, dir, "new.txt", "ours\n")
+	write(t, dir, "both.txt", "changed\n")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "main")
+	r, err := do(t, dir, Request{Op: OpMerge, Rev: "idea", Identity: &Identity{Name: "Ada", Email: "ada@example.com"}})
+	if err != nil || strings.Join(r.Combined.Conflicts, ",") != "both.txt,new.txt,p.csproj" {
+		t.Fatalf("merge: %+v %v", r, err)
+	}
+	r, err = do(t, dir, Request{Op: OpConflict, Paths: []string{"p.csproj"}})
+	if err != nil || r.Conflict.Cut || !strings.Contains(r.Conflict.Patch, "\n-  <Content Include=\"About.aspx\" />\n+  <Content Include=\"Contact.aspx\" />\n") || !strings.Contains(r.Conflict.Patch, "\n-end\n+their end\n") {
+		t.Fatalf("the differences: %+v %v", r, err)
+	}
+	if r, err = do(t, dir, Request{Op: OpConflict, Paths: []string{"both.txt"}}); err != nil || r.Conflict.HasTheirs || r.Conflict.Patch != "" {
+		t.Fatalf("a deleted file: %+v %v", r, err)
+	}
+	if _, err := do(t, dir, Request{Op: OpResolve, Paths: []string{"p.csproj", "both.txt"}, Take: TakeBoth}); !isKind(err, ErrConflict) {
+		t.Fatalf("both of a deleted file: %v", err)
+	}
+	// What was typed into the file does not end up half in it.
+	write(t, dir, "p.csproj", "<<<<<<< half\n")
+	if _, err := do(t, dir, Request{Op: OpResolve, Paths: []string{"p.csproj", "new.txt"}, Take: TakeBoth}); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(strings.Replace(project, page, page+"  <Content Include=\"About.aspx\" />\n  <Content Include=\"Contact.aspx\" />\n", 1), "end", "their end", 1)
+	if got, _ := os.ReadFile(filepath.Join(dir, "p.csproj")); string(got) != want {
+		t.Errorf("the project has\n%s", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "new.txt")); string(got) != "ours\ntheirs\n" {
+		t.Errorf("a file both added: %q", got)
+	}
+	if out := git(t, dir, "ls-files", "-u"); !strings.Contains(out, "both.txt") || strings.Contains(out, "p.csproj") {
+		t.Errorf("still to settle: %s", out)
+	}
+}
+
 func TestHasMarkers(t *testing.T) {
 	for in, want := range map[string]bool{"a\n=======\r\nb": true, "a\n=======\nb": true, "a ======= b\n": false, "========\n": false} {
 		if hasMarkers([]byte(in)) != want {
 			t.Errorf("%q: markers %v", in, !want)
+		}
+	}
+}
+
+func TestBothSides(t *testing.T) {
+	for in, want := range map[string]string{
+		"a\n<<<<<<< ours\nb\n=======\nc\n>>>>>>> theirs\nd":                          "a\nb\nc\nd",
+		"<<<<<<< ours\r\nb\r\n=======\r\nc\r\n>>>>>>> theirs\r\n":                    "b\r\nc\r\n",
+		"<<<<<<< ours\n=======\nc\n>>>>>>> theirs\n<<<<<<< o\nx\n=======\n>>>>>>> t": "c\nx\n",
+		"nothing\n":                     "",
+		"Title\n=======\n":              "",
+		"<<<<<<< ours\nb\n=======\nc\n": "",
+		"<<<<<<< ours\nTitle\n=======\n=======\nc\n>>>>>>> theirs\n": "",
+	} {
+		if got, ok := bothSides([]byte(in)); string(got) != want || ok != (want != "") {
+			t.Errorf("%q: %q %v", in, got, ok)
 		}
 	}
 }

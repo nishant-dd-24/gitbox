@@ -149,11 +149,11 @@ func (a *App) mustConflict(ctx context.Context, paths []string) error {
 	return nil
 }
 
-// Resolve settles paths with take (gitop.TakeOurs, TakeTheirs or
-// TakeEdited) and returns the status after.
+// Resolve settles paths with take (gitop.TakeOurs, TakeTheirs, TakeBoth
+// or TakeEdited) and returns the status after.
 func (a *App) Resolve(ctx context.Context, paths []string, take string) (*gitop.Status, error) {
-	if take != gitop.TakeOurs && take != gitop.TakeTheirs && take != gitop.TakeEdited {
-		return nil, &Problem{Kind: ProblemInput, What: "Choose whether to keep your version, theirs, or the file as you edited it."}
+	if take != gitop.TakeOurs && take != gitop.TakeTheirs && take != gitop.TakeBoth && take != gitop.TakeEdited {
+		return nil, &Problem{Kind: ProblemInput, What: "Choose whether to keep your version, theirs, both, or the file as you edited it."}
 	}
 	if err := a.mustConflict(ctx, paths); err != nil {
 		return nil, err

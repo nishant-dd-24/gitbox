@@ -151,7 +151,7 @@ gitbox git OWNER/REPO switch NAME
 gitbox git OWNER/REPO delete-branch NAME
 gitbox git OWNER/REPO combine REV          # bring another branch in
 gitbox git OWNER/REPO conflicts [FILE]     # what is left, or both versions
-gitbox git OWNER/REPO resolve --keep mine|theirs|edited -- FILE...
+gitbox git OWNER/REPO resolve --keep mine|theirs|both|edited -- FILE...
 gitbox git OWNER/REPO finish | abort
 gitbox git OWNER/REPO discard [-- FILE...]  # back to the last checkpoint
 gitbox git OWNER/REPO revert REV           # undo a checkpoint, keep history
@@ -201,7 +201,9 @@ anyway and prints the command that brings it back.
 It lists them and asks first. Where both sides changed the same lines it
 stops, records nothing, and lists the files. `conflicts FILE` shows your
 version and theirs. Settle each file with `resolve --keep mine` or
-`--keep theirs`, or edit it and use `--keep edited`; Gitbox refuses an
+`--keep theirs`; each keeps that whole file. `--keep both` keeps what
+either side changed, and puts your lines before theirs where both changed
+the same ones. Or edit the file and use `--keep edited`; Gitbox refuses an
 edited file that still has conflict markers in it. `finish` records the
 combination once nothing conflicts; `abort` goes back to how things were
 before. Both ask first, and a recovery snapshot is taken before each step.

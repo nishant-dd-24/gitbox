@@ -60,9 +60,10 @@ func showConflictSteps(w io.Writer, ws string) {
 	sayf(w, `Nothing is recorded yet. For each file:
   see both versions:      gitbox git %s conflicts PATH
   keep one side:          gitbox git %s resolve --keep mine|theirs -- PATH
+  keep both, yours first: gitbox git %s resolve --keep both -- PATH
   or edit it, then:       gitbox git %s resolve --keep edited -- PATH
 Then: gitbox git %s finish   (or abort, to go back to before)
-`, ws, ws, ws, ws)
+`, ws, ws, ws, ws, ws)
 }
 
 // runConflicts lists the conflicted files, or shows both versions of one.

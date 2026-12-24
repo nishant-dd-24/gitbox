@@ -91,7 +91,7 @@ func TestTUICommandsParse(t *testing.T) {
 		line := tui.CommandFor(id, "octo/hello")
 		args := strings.Fields(strings.TrimPrefix(line, "gitbox "))
 		fill := map[string]string{"ID": "20260101T000000Z-abcdef", "NAME": "topic", "BRANCH": "topic",
-			"CHECKPOINT": "HEAD~1", "TEXT": "message", "FILE": "a.txt", "N": "1", "mine|theirs|edited": "mine"}
+			"CHECKPOINT": "HEAD~1", "TEXT": "message", "FILE": "a.txt", "N": "1", "mine|theirs|both|edited": "mine"}
 		for i, a := range args {
 			if v, ok := fill[a]; ok {
 				args[i] = v

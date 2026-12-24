@@ -133,11 +133,16 @@ const (
 	TakeOurs   = "ours"   // the version on the current branch
 	TakeTheirs = "theirs" // the version being combined in
 	TakeEdited = "edited" // the file as the user edited it, markers removed
+	TakeBoth   = "both"   // Git's combination, and where both changed something, ours and then theirs
 )
 
 // MaxVersionBytes is how much of each version of a conflicted file is
 // returned.
 const MaxVersionBytes = 1 << 20
+
+// MaxConflictPatch is how much of the differences between both versions
+// is returned.
+const MaxConflictPatch = 256 << 10
 
 // KeptRef is where a deleted branch's last commit is kept, so deleting a
 // branch never loses work (D-055).
@@ -365,6 +370,10 @@ type Conflict struct {
 	HasTheirs bool   `json:"has_theirs"`
 	Binary    bool   `json:"binary"`
 	Truncated bool   `json:"truncated"`
+	// Patch turns our version into theirs, when both have the file as
+	// text; Cut says that it goes on.
+	Patch string `json:"patch,omitempty"`
+	Cut   bool   `json:"cut,omitempty"`
 }
 
 // Moved is a branch that an upload or a get-latest moved; Old equals New
@@ -613,8 +622,8 @@ func (r *Request) Check() error {
 				return errors.New("a path is not valid")
 			}
 		}
-		if r.Op == OpResolve && r.Take != TakeOurs && r.Take != TakeTheirs && r.Take != TakeEdited {
-			return errors.New("resolve takes ours, theirs or edited")
+		if r.Op == OpResolve && r.Take != TakeOurs && r.Take != TakeTheirs && r.Take != TakeEdited && r.Take != TakeBoth {
+			return errors.New("resolve takes ours, theirs, both or edited")
 		}
 	case OpSwitch, OpDeleteBranch:
 		if !ValidRefName(r.Branch) || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" || r.Identity != nil {
@@ -872,7 +881,8 @@ func ParseResult(req *Request, b []byte) (*Result, error) {
 	case OpConflict:
 		c := r.Conflict
 		if c == nil || c.Path != req.Paths[0] || len(c.Base) > MaxVersionBytes || len(c.Ours) > MaxVersionBytes || len(c.Theirs) > MaxVersionBytes ||
-			(!c.HasBase && c.Base != "") || (!c.HasOurs && c.Ours != "") || (!c.HasTheirs && c.Theirs != "") || (c.Binary && c.Base+c.Ours+c.Theirs != "") {
+			(!c.HasBase && c.Base != "") || (!c.HasOurs && c.Ours != "") || (!c.HasTheirs && c.Theirs != "") || (c.Binary && c.Base+c.Ours+c.Theirs != "") ||
+			len(c.Patch) > MaxConflictPatch || (c.Patch != "" && (c.Binary || !c.HasOurs || !c.HasTheirs)) {
 			err = errors.New("bad conflict")
 		}
 	default:

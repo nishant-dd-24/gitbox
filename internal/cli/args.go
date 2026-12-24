@@ -710,9 +710,11 @@ Commands:
   git OWNER/REPO|default conflicts [PATH]
                         list the files still to settle, or show both
                         versions of one
-  git OWNER/REPO|default resolve --keep mine|theirs|edited -- PATH...
-                        settle files: keep one side, or the file as you
-                        edited it (refused while conflict markers remain)
+  git OWNER/REPO|default resolve --keep mine|theirs|both|edited -- PATH...
+                        settle files: keep one side, or both with yours
+                        first where both changed something, or the file as
+                        you edited it (refused while conflict markers
+                        remain)
   git OWNER/REPO|default finish | abort
                         record the combination, or go back to before it
   git OWNER/REPO|default discard [-- PATH...]
@@ -823,7 +825,7 @@ func parseGit(args []string) (*Options, error) {
 			g.Mode = a[2:]
 		case name == "--keep":
 			if g.Keep, err = value(); err == nil && keepTake[g.Keep] == "" {
-				err = usageErr("unknown --keep %q (want mine, theirs or edited)", g.Keep)
+				err = usageErr("unknown --keep %q (want mine, theirs, both or edited)", g.Keep)
 			}
 		case name == "--limit":
 			var v string
@@ -903,7 +905,7 @@ func parseGit(args []string) (*Options, error) {
 			return nil, usageErr("git conflicts shows one file at a time")
 		}
 		if g.Action == "resolve" && (len(g.Paths) == 0 || g.Keep == "") {
-			return nil, usageErr("git resolve needs --keep mine|theirs|edited and the files: git %s resolve --keep mine -- PATH...", workspaceName(o.Repo))
+			return nil, usageErr("git resolve needs --keep mine|theirs|both|edited and the files: git %s resolve --keep mine -- PATH...", workspaceName(o.Repo))
 		}
 	case "forget-kept":
 		for _, p := range pos {

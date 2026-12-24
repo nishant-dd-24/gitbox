@@ -211,6 +211,8 @@ func takeName(t string) string {
 		return "your version"
 	case gitop.TakeTheirs:
 		return "theirs"
+	case gitop.TakeBoth:
+		return "both"
 	}
 	return "the edited file"
 }

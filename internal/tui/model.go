@@ -993,7 +993,7 @@ var args = map[string]string{
 	"switch":        " NAME",
 	"delete-branch": " NAME",
 	"combine":       " BRANCH",
-	"resolve":       " --keep mine|theirs|edited -- FILE",
+	"resolve":       " --keep mine|theirs|both|edited -- FILE",
 	"revert":        " CHECKPOINT",
 	"reset":         " CHECKPOINT",
 	"amend":         " -m TEXT",

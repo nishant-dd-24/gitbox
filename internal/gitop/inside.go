@@ -1271,6 +1271,18 @@ func (g *gitRunner) conflict(path string) (*Conflict, *Error) {
 	if c.Binary {
 		c.Base, c.Ours, c.Theirs = "", "", ""
 	}
+	if !c.Binary && c.HasOurs && c.HasTheirs {
+		out, over, err := g.runCut(MaxConflictPatch, "diff", "--no-color", "--no-ext-diff", "--no-textconv", st[2], st[3])
+		if err != nil {
+			return nil, err
+		}
+		if over { // whole lines only
+			out, c.Cut = out[:bytes.LastIndexByte(out, '\n')+1], true
+		}
+		if utf8.Valid(out) {
+			c.Patch = string(out)
+		}
+	}
 	return c, nil
 }
 
@@ -1284,9 +1296,75 @@ func hasMarkers(text []byte) bool {
 	return false
 }
 
+// bothSides takes the conflict markers out of a file that Git combined,
+// and leaves what is between them: ours, then theirs. It is false for a
+// file whose own lines read like markers.
+func bothSides(text []byte) ([]byte, bool) {
+	var out []byte
+	part, places := 0, 0 // 0 outside, 1 in ours, 2 in theirs
+	for len(text) > 0 {
+		n := bytes.IndexByte(text, '\n') + 1
+		if n == 0 {
+			n = len(text)
+		}
+		line := text[:n]
+		text = text[n:]
+		mark := -1
+		switch {
+		case bytes.HasPrefix(line, []byte("<<<<<<< ")):
+			mark = 0
+		case string(bytes.TrimRight(line, "\r\n")) == "=======":
+			mark = 1
+		case bytes.HasPrefix(line, []byte(">>>>>>> ")):
+			mark = 2
+		}
+		switch {
+		case mark < 0:
+			out = append(out, line...)
+		case mark != part:
+			return nil, false
+		default:
+			if part = (part + 1) % 3; part == 0 {
+				places++
+			}
+		}
+	}
+	if part != 0 || places == 0 {
+		return nil, false
+	}
+	return out, true
+}
+
+// combineBoth writes the file with both sides of every place in it. Git
+// combines it again first, so nothing that was typed into the markers is
+// left half in.
+func (g *gitRunner) combineBoth(path string) *Error {
+	if _, err := g.run(MaxDetailBytes, "checkout", "--conflict=merge", "--", path); err != nil {
+		return err
+	}
+	full := filepath.Join(g.dir, filepath.FromSlash(path))
+	fi, err := os.Lstat(full)
+	if err != nil || !fi.Mode().IsRegular() {
+		return &Error{Kind: ErrGitFailed, Detail: cut("reading " + path)}
+	}
+	b, err := os.ReadFile(full)
+	if err != nil {
+		return &Error{Kind: ErrGitFailed, Detail: cut("reading " + path)}
+	}
+	both, ok := bothSides(b)
+	if !ok {
+		return &Error{Kind: ErrConflict, Detail: cut(path + " has lines that read like conflict markers")}
+	}
+	if err := os.WriteFile(full, both, fi.Mode().Perm()); err != nil {
+		return &Error{Kind: ErrGitFailed, Detail: cut("writing " + path)}
+	}
+	return nil
+}
+
 // resolve settles conflicted paths: with ours or theirs, that side's
-// version (a side that deleted the file deletes it); with edited, the
-// file as it is, which must no longer hold conflict markers.
+// version (a side that deleted the file deletes it); with both, Git's
+// combination with both sides of every place; with edited, the file as it
+// is, which must no longer hold conflict markers.
 func (g *gitRunner) resolve(paths []string, take string) (*Status, *Error) {
 	// Check every file first, so a refusal settles none of them.
 	gone := make([]bool, len(paths))
@@ -1299,6 +1377,14 @@ func (g *gitRunner) resolve(paths []string, take string) (*Status, *Error) {
 		case TakeOurs, TakeTheirs:
 			_, ok := st[map[string]int{TakeOurs: 2, TakeTheirs: 3}[take]]
 			gone[i] = !ok
+		case TakeBoth:
+			c, err := g.conflict(p)
+			if err != nil {
+				return nil, err
+			}
+			if c.Binary || !c.HasOurs || !c.HasTheirs {
+				return nil, &Error{Kind: ErrConflict, Detail: cut("cannot hold both: " + p)}
+			}
 		case TakeEdited:
 			full := filepath.Join(g.dir, p)
 			fi, lerr := os.Lstat(full)
@@ -1324,6 +1410,11 @@ func (g *gitRunner) resolve(paths []string, take string) (*Status, *Error) {
 	for i, p := range paths {
 		if (take == TakeOurs || take == TakeTheirs) && !gone[i] {
 			if _, err := g.run(MaxDetailBytes, "checkout", "--"+take, "--", p); err != nil {
+				return nil, err
+			}
+		}
+		if take == TakeBoth {
+			if err := g.combineBoth(p); err != nil {
 				return nil, err
 			}
 		}

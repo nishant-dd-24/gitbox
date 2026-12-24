@@ -153,6 +153,12 @@ func (a *App) translate(req gitop.Request, err error) error {
 					return inProgressProblem("A combination").with(err, ge.Detail)
 				}
 			}
+			if op == gitop.OpResolve && strings.HasPrefix(ge.Detail, "cannot hold both") {
+				p.Kind, p.What = ProblemConflict, "A file that is not text, or that one side deleted, cannot hold both versions."
+				p.Safe = "Nothing was settled."
+				p.Next = "Keep your version or theirs."
+				return p
+			}
 			if op == gitop.OpResolve {
 				p.Kind, p.What = ProblemConflict, "A file still holds the conflict markers (<<<<<<<, ======= and >>>>>>>)."
 				p.Safe = "Nothing was settled."

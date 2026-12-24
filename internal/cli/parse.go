@@ -11,7 +11,7 @@ import (
 )
 
 // keepTake maps the words of --keep to the protocol's.
-var keepTake = map[string]string{"mine": gitop.TakeOurs, "theirs": gitop.TakeTheirs, "edited": gitop.TakeEdited}
+var keepTake = map[string]string{"mine": gitop.TakeOurs, "theirs": gitop.TakeTheirs, "both": gitop.TakeBoth, "edited": gitop.TakeEdited}
 
 // parseUI parses `gitbox ui OWNER/REPO|default [--config P] [--profile P]
 // [--log-file F] [--web [--ui-port N] [--no-open]]`.
