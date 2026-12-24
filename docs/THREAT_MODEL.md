@@ -71,7 +71,7 @@ STRIDE-style, keyed to SRS §12.3 adversarial cases.
 | S14 | Workspace path traversal / mounting arbitrary host paths | Repo identifiers validated against GitHub's character set; workspace path built from validated components under the configured root, `filepath.Clean`, symlink-resolved and re-checked to stay under the root, owned by the caller, not group/world writable, and no directory above it open to others (D-085 e) | `workspace` unit tests |
 | S15 | Logs leak secrets | Single redacting logger; tokens never passed to it; auth response bodies never logged; logs go to stderr / session tmpfs only unless the user opts in | `logx` unit tests |
 | S16 | Silent security downgrade | Profiles declare required capabilities; selection refuses any backend that cannot meet all of them; explicit backend choice is never substituted | `backend` selection tests |
-| S17 | Tampered release | Release checksums + signature verification in bootstrap (Phase 7) | `install.sh` tests |
+| S17 | Tampered release | Release checksums + signature verification in bootstrap (Phase 7), on Windows too (D-086 v) | `install.sh` and `install.ps1` tests |
 | S18 | Other host users reach session state | Runtime dir under `$XDG_RUNTIME_DIR` (0700) or a 0700 directory on `/dev/shm`; sockets inside it; filesystem type verified to be tmpfs/ramfs | `runtimedir` tests |
 
 ## 5. Verification strategy (SRS §4.2 G, §6.2)
@@ -151,3 +151,67 @@ does not and cannot contain it. A new actor matters:
   filters run as the user, as they would with `git` itself.
 - That the credential is withdrawn after a crash or power loss (see
   Revocation above).
+
+## 8. Managed Mode on Windows (D-086)
+
+Managed Mode is for students who share a PC, and mostly also one Windows
+account, and work in Visual Studio. Like Trusted Mode it has no sandbox:
+the project's code, Visual Studio and its extensions run as the user. The
+design, the experiments and a table of who reaches what are in
+[WINDOWS.md](WINDOWS.md) (§5, §6.1, §8).
+
+**What it is for.** Two things that go wrong on lab PCs without any
+attacker: work is lost, and a sign-in is left behind for the next person.
+
+**Changes to the actors.** On a shared account the next student is not
+another user to Windows. They can read and change every file that Gitbox
+leaves there. What they can do while Gitbox runs is what any process of the
+user can do.
+
+**What is claimed.**
+
+- The credential is only in the memory of a courier process, in an
+  AppContainer that other processes of the user cannot open for reading. It
+  is not on the disk, in the Windows Credential Manager, in an environment
+  or in arguments. No Git process holds it. Signing in happens on the
+  student's phone, so the PC's browser is not signed in either.
+- The courier does what is on its list and nothing else: sign in and out,
+  and transfer for one repository, with the push policy (D-039) applied
+  inside it. For backups it may change only the signed-in account's own
+  backup branches.
+- It signs out by itself when Windows locks, sleeps, signs out or shuts
+  down, and after a time without input on the whole PC, and asks GitHub to
+  revoke the credential each time.
+- Git runs with a configuration that Gitbox writes. The project's hooks do
+  not run, and repositories that need submodules, LFS or filters are
+  refused.
+- No pull, switch, undo or removal over work that is only in Visual
+  Studio's memory, or through a link that stands where a folder should be.
+- Installed by an administrator, the program and its settings cannot be
+  changed by those who use the PC. Settings beside the program count only in
+  that case.
+
+**What is not claimed.**
+
+- Protection from a hostile process of the same user. It can read and
+  change the project, its history and the recovery copies, record the
+  screen and the keyboard, and change how Gitbox is started, for example
+  with a shortcut to another program. It can then show a sign-in code of its
+  own. An earlier student can leave such a program behind. Against that help
+  only separate Windows accounts, or PCs that are reset after each user. An
+  administrator's installation closes one of these ways: replacing Gitbox.
+- That the next person cannot see a project. It stays readable until it is
+  removed from the PC, and deleted files can be recovered with the usual
+  tools.
+- That a backup is private. Everyone who can read the repository can read
+  it, unsaved typing included. The student is told before they sign in.
+  Files that look like secrets are left out by name and content, which
+  misses some.
+- That the credential is withdrawn when Gitbox is killed or the power
+  fails: it is gone from the PC, and GitHub accepts it until it expires,
+  8 hours with a GitHub App.
+- That nothing is lost while nobody is signed in, or without a network:
+  then there are only the copies on this PC.
+
+**Not verified yet:** all of it against github.com itself (PLAN 19.20), and
+sleep on PCs with Modern Standby.

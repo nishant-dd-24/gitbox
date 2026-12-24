@@ -3,7 +3,7 @@
 [![CI](https://github.com/nishant-dd-24/gitbox/actions/workflows/ci.yml/badge.svg)](https://github.com/nishant-dd-24/gitbox/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Go 1.26+](https://img.shields.io/badge/go-1.26%2B-00ADD8.svg)](go.mod)
-![Platform: Linux x86_64](https://img.shields.io/badge/platform-linux%20x86__64-lightgrey.svg)
+![Platform: Linux x86_64, Windows 11](https://img.shields.io/badge/platform-linux%20x86__64%20%7C%20windows%2011-lightgrey.svg)
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange.svg)
 
 Gitbox opens a disposable, isolated shell for one GitHub repository on a
@@ -19,8 +19,16 @@ gitbox --check                 # what this host can enforce; starts nothing
 gitbox --mode trusted ~/src/app  # Trusted Mode: a repository you already have, with your own editor
 ```
 
-> **Pre-release.** Phases 0 to 18 are built and tested; there is no
-> tagged release yet. Read [Status](#status) before relying on it.
+> **Pre-release.** Phases 0 to 18 are built and tested, and most of phase
+> 19 (Windows); there is no tagged release yet. Read [Status](#status)
+> before relying on it.
+
+**On Windows 11** Gitbox does something else, in a mode of its own: it lets
+students who share a PC work on a GitHub project in Visual Studio without
+losing work or leaving a sign-in behind. There is no sandbox. See the
+[Windows guide](docs/WINDOWS-GUIDE.md) and
+[what it does not protect against](docs/THREAT_MODEL.md#8-managed-mode-on-windows-d-086).
+The rest of this page is about Linux.
 
 ## How it works
 
@@ -85,6 +93,7 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
 | `gitbox recover upload` | Verified against a test GitHub server: after review, creates a new `gitbox/recovery/...` branch holding exactly the planned commit, without sensitive files, and never moves an existing branch. **Unverified** against real GitHub |
 | `--panic` | Verified: stops every running session at once, keeps workspaces and recovery data |
 | Trusted Mode | Verified as an unprivileged user on Bubblewrap, and in CI on Bubblewrap and rootless Podman: a hostile repository's hooks, helpers and transports never run where the credential is, the credential is in no process's arguments or environment, outside changes refuse a reviewed plan, crashes and signals leave the repository as it was. One sign-in per session on Bubblewrap; one per operation on Podman. **Unverified**: real GitHub, Docker, real desktop editors |
+| Managed Mode on Windows 11 | Verified in a virtual machine (24H2) with real Git, Visual Studio 2022 and 2026 and LocalDB, against a stand-in for GitHub: download, checkpoints, upload, backups with unsaved typing, signing out by itself, removal, installation. **Unverified**: real GitHub, sleep on PCs with Modern Standby |
 | `--list`, `--destroy` | Unit-tested: `--destroy` asks for the repository name, refuses a workspace in use and keeps its recovery snapshots |
 
 ## Requirements
@@ -108,8 +117,9 @@ For everyday use, troubleshooting and recovery, see the
 
 Releases come with an installer that checks a signature and a checksum
 before it installs anything, needs no root and changes no shell start-up
-file. See [docs/INSTALL.md](docs/INSTALL.md). Until the first release,
-build from source.
+file. See [docs/INSTALL.md](docs/INSTALL.md), also for
+[Windows](docs/INSTALL.md#windows). Until the first release, build from
+source.
 
 ## Build
 
@@ -119,7 +129,7 @@ Go 1.26 or later, no cgo. The security core uses the standard library only; the 
 git clone https://github.com/nishant-dd-24/gitbox.git
 cd gitbox
 make build          # bin/gitbox, a static binary
-make check          # gofmt, go vet, unit tests, build
+make check          # gofmt, go vet (also for Windows), unit tests, build
 make integration    # sandbox tests; needs bwrap and an unprivileged user
 ```
 
@@ -307,6 +317,7 @@ owner.
 | 16 | Local web UI | Done (unchecked in a real browser) |
 | 17 | Terminal editors inside the sandbox | Done; graphical editors not planned |
 | 18 | Trusted Mode: a native repository with your own tools, Gitbox for Git, recovery and sign-in | Done (unverified against real GitHub and on Docker) |
+| 19 | Windows: Managed Mode for Visual Studio on shared PCs | Built; real GitHub and the last checks at the desktop are open |
 
 ## Contributing
 

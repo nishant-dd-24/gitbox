@@ -1,0 +1,145 @@
+# Gitbox on Windows
+
+For students who work on a project in Visual Studio, such as an ASP.NET Web
+Forms site, on a PC that other people use too. Gitbox downloads the project
+from GitHub, keeps copies of the work while you type, uploads what you
+choose, and signs you out of GitHub again.
+
+Setting up the PCs is a job for whoever looks after them:
+[INSTALL.md](INSTALL.md#windows). Gitbox on Linux works differently; its
+guide is [USER-GUIDE.md](USER-GUIDE.md).
+
+## Start working
+
+1. Open **Gitbox** from the Start menu. It lists the projects on this PC.
+   Type the number of yours. If it is not in the list, type its name on
+   GitHub (`OWNER/REPO`) or paste its address, and Gitbox downloads it into
+   `source\repos` in your user folder.
+2. Gitbox shows a code, in its black window or on the page that opens. On
+   your **phone**, open github.com/login/device,
+   sign in and type that code. Do not sign in to GitHub in the PC's browser:
+   that sign-in would stay there after you leave.
+3. Your project is now a page in the browser. Leave the black window open;
+   closing it ends the session.
+4. In Visual Studio, open the solution from the folder that Gitbox names,
+   and work as you always do.
+
+If Visual Studio offers to create a Git repository, say no. Gitbox keeps
+the project's history in a place of its own, and stops saving when a second
+one appears in the folder.
+
+## While you work
+
+**Copies come by themselves.** Every few minutes, and before anything that
+changes your files, Gitbox makes a copy on the PC. While you are signed in
+it also goes to GitHub, on a branch of its own. Both have what you typed
+but have not saved in Visual Studio yet. So a crash, a power cut or a
+forgotten upload costs you a few minutes at most.
+
+> **Who can see it.** Everyone who can see the repository on GitHub can see
+> the backup too, half-finished work included. Gitbox deletes it when all
+> your work is uploaded. It leaves out files that look like passwords or
+> keys, and very large ones, and says which.
+
+On the page, the changed files are on the left:
+
+- **Save checkpoint** records the chosen files with a short message, as a
+  commit on this PC.
+- **Upload** sends your checkpoints to GitHub, where your team and your
+  teacher see them.
+- **Get latest** brings in what others uploaded.
+- **Undo changes** puts files back as they were at the last checkpoint.
+
+Each one first shows what it will do and waits for your yes. If something
+is not saved in Visual Studio, Gitbox offers to have it saved first.
+
+**Your database is a special case.** The `.mdf` file in `App_Data` does not
+go to GitHub, because it is in use while your page runs. The page names it
+and offers **Copy it to School.bak**. That copy goes to GitHub like any
+other file. It does not follow later changes, so make it again when the
+data matters. On another PC, **Make School.mdf from it** is the way back.
+
+## When you leave
+
+Choose **End session**. Gitbox makes a last backup, signs you out of GitHub
+and says whether GitHub has everything and what is still not saved in
+Visual Studio. Read those lines before you go.
+
+After that, **See what would be removed** offers to take the project off
+the PC. It is possible only when GitHub has all your work. Files that GitHub
+does not have, such as a database without a copy, are listed first.
+
+If you just walk away, Gitbox signs you out by itself:
+
+| What happens | What Gitbox does |
+|---|---|
+| Windows is locked, or someone else signs in | last backup, then signs out |
+| Nobody touches the keyboard or mouse for 15 minutes | last backup, then signs out |
+| The PC goes to sleep, shuts down or Windows signs out | copy on the PC, then signs out. The backup of a few minutes earlier is the last one |
+
+Your project stays open on the PC until you remove it. When you are back,
+choose **Sign in to GitHub** on the page.
+
+## On another PC, or after a crash
+
+Open Gitbox and the same project there. When you sign in and GitHub has a
+backup of work that was not uploaded, the page offers **Bring it back**. It
+needs a project without changes of its own, so do it before you start
+typing.
+
+If Windows shut down, or Visual Studio was closed, before you had saved a
+file, the page names it when you open the project on that PC again. **Bring
+it back** puts what you had typed into the file.
+
+Other copies on the same PC are under **Restore work**. Gitbox puts them into a
+new folder, where you can compare and take what you need, and leaves the
+project alone. They stay for 30 days.
+
+## When something goes wrong
+
+- **"Gitbox is not set up here to sign in to GitHub."** Whoever looks after
+  the PCs has to add the school's GitHub App.
+- **The backup did not work.** The page says why, usually the network.
+  Gitbox tries again after the next copy. Until then your work is only on
+  this PC.
+- **"Newer work on GitHub."** Someone uploaded before you. Choose **Get
+  latest**, then **Upload** again.
+- **The same lines were changed twice.** Gitbox shows the files with a
+  conflict. Edit them in Visual Studio until they are right, then go on
+  from the page, or choose to go back to how it was.
+- **Gitbox is waiting for Visual Studio.** A dialog is open there. Close it.
+- **A file is in use.** Stop debugging in Visual Studio and try again.
+
+## Without the page
+
+The same things work in a terminal; `gitbox --help` has the full list.
+
+```powershell
+gitbox octo/StudentWeb                      # open the page
+gitbox git octo/StudentWeb status           # what has changed
+gitbox git octo/StudentWeb save -m "Login"  # a checkpoint
+gitbox git octo/StudentWeb upload
+gitbox git octo/StudentWeb backups          # earlier backups on GitHub
+gitbox git octo/StudentWeb databases
+gitbox recover list octo/StudentWeb         # copies on this PC
+gitbox --list                               # projects on this PC
+gitbox --destroy octo/StudentWeb            # take one off it
+```
+
+With `"ui": {"interface": "tui"}` in `%APPDATA%\Gitbox\config.json`, Gitbox
+opens in the terminal instead of the browser.
+
+## What Gitbox does not do
+
+- **It cannot protect you from the PC itself.** On a shared Windows account
+  a program that an earlier user left running can do what you can do: read
+  your files, watch the screen and record what you type. Gitbox keeps your
+  sign-in in a process of its own that ordinary programs cannot read, and
+  off the disk. It does not make a PC you distrust safe.
+- **It does not hide your project from the next person** until you remove
+  it. Projects, their history and copies are ordinary files in the shared
+  account.
+- **It does not run Git hooks**, and refuses repositories that need
+  submodules or Git LFS.
+- **It does not take over a project you already have** in a folder with its
+  own `.git`. Download it afresh through Gitbox.

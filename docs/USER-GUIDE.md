@@ -4,7 +4,8 @@ Gitbox opens a GitHub repository in a sandbox on a Linux machine you may
 not trust, lets you work in it, and leaves no credentials, keys or
 configuration behind. This guide covers everyday use. The README has the
 full option list; `docs/DESIGN.md` and `docs/THREAT_MODEL.md` explain how
-it works and what it does not protect against.
+it works and what it does not protect against. Gitbox on Windows is
+another mode with a guide of its own: [WINDOWS-GUIDE.md](WINDOWS-GUIDE.md).
 
 ## First run
 
