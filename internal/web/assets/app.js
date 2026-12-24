@@ -285,8 +285,8 @@
     }) : null;
     const gate = el("div", { class: "gate" },
       el("header", {},
-        el("h1", { class: "mono", text: "gitbox " + st.version + " · PREFLIGHT" }),
-        el("p", { text: blocked ? "No sandbox can start for " + st.repo + " on this computer as it is set up now. Gitbox does not fall back to running Git without one." : managed ? "Gitbox is ready to work on " + st.repo + " in " + st.trusted.path + "." : "A sandbox can start for " + st.repo + " on this computer." })),
+        el("h1", { class: "mono", text: managed ? st.repo : "gitbox " + st.version + " · PREFLIGHT" }),
+        el("p", { text: blocked ? "No sandbox can start for " + st.repo + " on this computer as it is set up now. Gitbox does not fall back to running Git without one." : managed ? "Gitbox is ready. The project is in " + st.trusted.path + "." : "A sandbox can start for " + st.repo + " on this computer." })),
       st.sandbox && !managed ? el("p", {}, el("span", { class: "second", text: "Sandbox: " }), st.sandbox) : null,
       rows,
       blocked ? el("div", { class: "problem", role: "alert" },

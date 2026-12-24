@@ -793,7 +793,7 @@ const scenarios = {
   // but for the facts and the report, which say that there is none.
   async managed() {
     const speaks = () => /sandbox/i.test(shown());
-    expect(has("Gitbox is ready to work on") && has("C:\\Users\\ada\\source\\repos\\WebShop"), "the first page says where it works");
+    expect(!has("PREFLIGHT") && has("Gitbox is ready. The project is in ") && has("C:\\Users\\ada\\source\\repos\\WebShop"), "the first page says where it works");
     expect(!speaks(), "a sandbox on the first page");
     audit("managed, first page");
     await press("Continue to the workbench");
