@@ -1,4 +1,4 @@
-// pagecheck runs the page's own app.js against a running Gitbox web
+// pagecheck runs the page's own scripts against a running Gitbox web
 // server, in a small stand-in for a browser's DOM, and checks what it
 // draws (PLAN 16.3, 16.4), including the contrast of every piece of text
 // as the stylesheet paints it. It is not a browser: layout, fonts and
@@ -19,7 +19,7 @@ const scenario = process.env.SCENARIO;
 const failures = [];
 const seen = [];
 
-// ---- A small DOM: enough for app.js, checked by what it draws. ----
+// ---- A small DOM: enough for the page, checked by what it draws. ----
 
 class Node {
   constructor() { this.childNodes = []; this.parentNode = null; }
@@ -1195,9 +1195,39 @@ const scenarios = {
   },
 };
 
+// load runs the page's modules as a browser does. A name that a module uses
+// without importing it is a failure, also on a way that no scenario takes.
+async function load(entry) {
+  const mods = new Map();
+  const src = new Map();
+  const get = (name) => {
+    if (!mods.has(name)) {
+      src.set(name, fs.readFileSync(path.join(assets, name), "utf8"));
+      mods.set(name, new vm.SourceTextModule(src.get(name), { context: ctx, identifier: name }));
+    }
+    return mods.get(name);
+  };
+  const m = get(entry);
+  await m.link((spec) => get(spec.replace(/^\.\//, "")));
+  const names = new Set([...src.values()].flatMap((s) => [...s.matchAll(/^export (?:async )?(?:function|const) (\w+)/gm)].map((x) => x[1])));
+  for (const [file, s] of src) {
+    const code = s.replace(/(^|\s)\/\/.*$/gm, "").replace(/"(?:[^"\\\n]|\\.)*"/g, '""');
+    const own = new Set([...code.matchAll(/(?:function|const|let|for \(const) (\w+)/g)].map((x) => x[1]));
+    for (const x of code.matchAll(/(?:const|let) [[{]([^\]}=]*)[\]}] =/g)) for (const n of x[1].split(/[\s,:]+/)) own.add(n);
+    const taken = new Set([...code.matchAll(/^import \{([^}]*)\}/gm)].flatMap((x) => x[1].split(",").map((n) => n.trim())));
+    for (const n of names) {
+      const used = new RegExp("(?<![\\w.$])" + n + "\\(").test(code);
+      if (used && !own.has(n) && !taken.has(n)) failures.push(file + " uses " + n + " without importing it");
+      if (taken.has(n) && !new RegExp("(?<![\\w.$])" + n + "(?![\\w$])").test(code.replace(/^import .*$/gm, ""))) failures.push(file + " imports " + n + " for nothing");
+    }
+  }
+  for (const f of fs.readdirSync(assets)) if (f.endsWith(".js") && !src.has(f)) failures.push(f + " is loaded by nothing");
+  await m.evaluate();
+}
+
 process.on("unhandledRejection", (e) => failures.push(scenario + ": unhandled: " + (e && e.stack ? e.stack : JSON.stringify(e))));
 try {
-  vm.runInContext(fs.readFileSync(path.join(assets, "app.js"), "utf8"), ctx, { filename: "app.js" });
+  await load("main.js");
   await sleep(10);
   await settle();
   await sleep(50);

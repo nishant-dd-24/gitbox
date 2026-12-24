@@ -21,7 +21,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/uiview"
 )
 
-// The page itself (PLAN 16.3): testdata/pagecheck.mjs runs app.js in a
+// The page itself (PLAN 16.3): testdata/pagecheck.mjs runs the scripts in a
 // small stand-in for a browser's DOM, against this package's real
 // server and API, and checks what each view draws. It needs Node; with
 // none on the PATH the test is skipped and says so. It is not a
@@ -286,7 +286,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 				}
 			}
 			cookie := pageSignIn(t, srv, base)
-			cmd := exec.Command(node, script)
+			cmd := exec.Command(node, "--experimental-vm-modules", "--no-warnings", script)
 			cmd.Env = append(os.Environ(), "GITBOX_BASE="+base, "GITBOX_COOKIE="+cookie, "GITBOX_ASSETS="+assets, "SCENARIO="+c.name)
 			var out, errb bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &out, &errb

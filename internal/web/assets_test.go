@@ -122,14 +122,24 @@ func TestNoRawStyleOutsideTokens(t *testing.T) {
 // The page sets text, never markup, and runs no code it builds (D-069);
 // styles come from app.css, since the CSP allows no inline style.
 func TestPageSetsTextNotMarkup(t *testing.T) {
-	b, err := fs.ReadFile(Assets(), "app.js")
-	if err != nil {
-		t.Fatal(err)
+	scripts, err := fs.Glob(Assets(), "*.js")
+	if err != nil || len(scripts) < 10 {
+		t.Fatalf("the page's scripts: %q %v", scripts, err)
 	}
-	s := string(b)
-	for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", ".style", "setAttribute(\"style\"", "javascript:"} {
-		if strings.Contains(s, bad) {
-			t.Errorf("app.js uses %s", bad)
+	for _, name := range scripts {
+		b, err := fs.ReadFile(Assets(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", ".style", "setAttribute(\"style\"", "javascript:"} {
+			if strings.Contains(s, bad) {
+				t.Errorf("%s uses %s", name, bad)
+			}
+		}
+		// A part that cannot be read in one go is two parts (W-01).
+		if n := strings.Count(s, "\n"); n > 400 {
+			t.Errorf("%s has %d lines, more than 400", name, n)
 		}
 	}
 	html, _ := fs.ReadFile(Assets(), "index.html")

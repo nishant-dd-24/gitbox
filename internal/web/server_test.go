@@ -169,7 +169,7 @@ func TestEverythingNeedsTheSignIn(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
 		t.Errorf("/ without a cookie: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
-	for _, p := range []string{"/api/session", "/api/status", "/index.html", "/app.js"} {
+	for _, p := range []string{"/api/session", "/api/status", "/index.html", "/main.js"} {
 		resp, body := r.do("GET", p, nil, "")
 		if p == "/index.html" {
 			if resp.StatusCode != http.StatusSeeOther {
