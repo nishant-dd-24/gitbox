@@ -204,7 +204,10 @@ func (f *Flow) post(ctx context.Context, endpoint string, form url.Values) (int,
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
 		zero(body)
-		return 0, nil, fmt.Errorf("reading GitHub's response: %w", err)
+		if ctx.Err() != nil {
+			return 0, nil, context.Cause(ctx)
+		}
+		return 0, nil, unreachable{"the connection to GitHub broke off", err}
 	}
 	if len(body) > maxBody {
 		zero(body)
@@ -291,10 +294,18 @@ func (f *Flow) checkVerificationURI(s string) error {
 	return nil
 }
 
+// maxPause is the longest pause between two polls while GitHub cannot be
+// reached.
+const maxPause = 30 * time.Second
+
 // Wait polls until the user authorises the device, denies it, the code
-// expires or ctx ends (Ctrl-C).
+// expires or ctx ends (Ctrl-C). A network that is gone for a moment does
+// not end it: the code goes on working, and the user may have typed it
+// already. Meanwhile it asks less and less often (RFC 8628, section 3.5).
 func (f *Flow) Wait(ctx context.Context, c *Code) (*Token, error) {
-	interval := c.Interval
+	pause := c.Interval
+	interval := pause
+	var lost error // why the last poll got no answer
 	form := url.Values{
 		"client_id":   {f.ClientID},
 		"device_code": {c.deviceCode},
@@ -304,13 +315,24 @@ func (f *Flow) Wait(ctx context.Context, c *Code) (*Token, error) {
 		form.Set("repository_id", strconv.FormatInt(f.RepositoryID, 10))
 	}
 	for {
-		if !f.now().Add(interval).Before(c.Expires) {
+		if !f.now().Add(pause).Before(c.Expires) {
+			if lost != nil {
+				return nil, lost
+			}
 			return nil, ErrExpired
 		}
-		if err := f.sleep(ctx, interval); err != nil {
+		if err := f.sleep(ctx, pause); err != nil {
 			return nil, err
 		}
 		status, body, err := f.post(ctx, f.Endpoints.AccessToken, form)
+		if err == nil && status >= http.StatusInternalServerError {
+			zero(body)
+			err = unreachable{"GitHub has a problem", fmt.Errorf("HTTP %d", status)}
+		}
+		if ctx.Err() == nil && errors.Is(err, ErrUnreachable) {
+			lost, pause = err, min(2*pause, max(interval, maxPause))
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -319,7 +341,7 @@ func (f *Flow) Wait(ctx context.Context, c *Code) (*Token, error) {
 		if err != nil || tok != nil {
 			return tok, err
 		}
-		interval = next
+		lost, interval, pause = nil, next, next
 	}
 }
 

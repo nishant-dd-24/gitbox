@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -230,6 +232,68 @@ func TestDeviceFlowExpiresWhilePending(t *testing.T) {
 	}
 	if n := len(*slept); n < 170 || n > 180 {
 		t.Fatalf("%d polls in 900 s at 5 s", n)
+	}
+}
+
+// cutOff fails or spoils the polls that are named, counted from 1.
+type cutOff struct {
+	http.RoundTripper
+	how   map[int]string
+	polls int
+}
+
+func (c *cutOff) RoundTrip(r *http.Request) (*http.Response, error) {
+	how := ""
+	if strings.HasSuffix(r.URL.Path, "/access_token") {
+		c.polls++
+		if how = c.how[c.polls]; how == "" {
+			how = c.how[0]
+		}
+	}
+	switch how {
+	case "gone":
+		return nil, errors.New("no route to host")
+	case "half":
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(io.MultiReader(strings.NewReader(`{"err`), iotest.ErrReader(io.ErrUnexpectedEOF)))}, nil
+	case "502":
+		return &http.Response{StatusCode: 502, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("<html>"))}, nil
+	}
+	return c.RoundTripper.RoundTrip(r)
+}
+
+// A network that is gone for a while does not end the sign-in: the user may
+// be typing the code just then. Found on github.com.
+func TestDeviceFlowOutage(t *testing.T) {
+	const pending = `{"error":"authorization_pending"}`
+	f := newFake(t, pending, `{"error":"slow_down","interval":10}`, pending, `{"access_token":"`+fakeToken+`","token_type":"bearer"}`)
+	fl, slept := f.flow(t)
+	fl.HTTP.Transport = &cutOff{RoundTripper: fl.HTTP.Transport, how: map[int]string{2: "gone", 3: "half", 4: "502", 5: "gone", 8: "gone"}}
+	c, err := fl.Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := fl.Wait(context.Background(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tok.Secret.Wipe()
+	want := "[5s 5s 10s 20s 30s 30s 10s 10s 20s]"
+	if got := fmt.Sprint(*slept); got != want {
+		t.Errorf("waited %s, want %s", got, want)
+	}
+
+	// Gone for good: it ends with the code, and says why.
+	f = newFake(t)
+	fl, slept = f.flow(t)
+	fl.HTTP.Transport = &cutOff{RoundTripper: fl.HTTP.Transport, how: map[int]string{0: "gone"}}
+	if c, err = fl.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fl.Wait(context.Background(), c); !errors.Is(err, ErrUnreachable) || errors.Is(err, ErrExpired) {
+		t.Errorf("no network at all: %v", err)
+	}
+	if n := len(*slept); n < 25 || n > 35 {
+		t.Errorf("%d polls in 900 s without a network", n)
 	}
 }
 
