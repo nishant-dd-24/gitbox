@@ -21,10 +21,12 @@ import (
 // settings. A new one is a decision: add it here only if it presents,
 // and never in a package that builds or checks a sandbox.
 var uiReaders = map[string]bool{
-	"internal/cli/args.go":  true, // parses `gitbox level`
-	"internal/cli/level.go": true, // shows and saves the level
-	"internal/cli/git.go":   true, // ui.explanations: which explanations to print
-	"internal/cli/ui.go":    true, // ui.interface, and the level and explanations the TUI shows
+	"internal/cli/args.go":              true, // parses `gitbox level`
+	"internal/cli/level.go":             true, // shows and saves the level
+	"internal/cli/gitsession.go":        true, // ui.explanations: which explanations to print
+	"internal/cli/ui.go":                true, // ui.interface
+	"internal/cli/uisettings.go":        true, // the level and explanations the interfaces show
+	"internal/cli/uimanaged_windows.go": true, // ui.interface and ui.explanations, on Windows
 }
 
 // presentation are the packages that may use the level-aware catalogue

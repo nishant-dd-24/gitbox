@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
 
 func write(t *testing.T, body string, mode os.FileMode) string {
@@ -15,6 +18,9 @@ func write(t *testing.T, body string, mode os.FileMode) string {
 	}
 	if err := os.Chmod(p, mode); err != nil {
 		t.Fatal(err)
+	}
+	if mode == 0o666 {
+		fsafetest.Allow(t, p, fsafe.Read|fsafe.Write) // Windows ignores the mode
 	}
 	return p
 }

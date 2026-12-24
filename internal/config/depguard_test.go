@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -27,10 +28,11 @@ func goTool(t *testing.T) string {
 	return p
 }
 
-func goList(t *testing.T, args ...string) []string {
+func goList(t *testing.T, goos string, args ...string) []string {
 	t.Helper()
 	c := exec.Command(goTool(t), append([]string{"list"}, args...)...)
 	c.Dir = "../.."
+	c.Env = append(os.Environ(), "GOOS="+goos, "CGO_ENABLED=0")
 	out, err := c.Output()
 	if err != nil {
 		t.Fatalf("go list %v: %v", args, err)
@@ -39,8 +41,16 @@ func goList(t *testing.T, args ...string) []string {
 }
 
 func TestThirdPartyStaysInTheInterfaces(t *testing.T) {
+	// Each system builds files of its own, so both are looked at wherever
+	// the test runs.
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) { thirdPartyStaysOut(t, goos) })
+	}
+}
+
+func thirdPartyStaysOut(t *testing.T, goos string) {
 	var mods []string
-	for _, m := range goList(t, "-m", "-f", "{{if not .Main}}{{.Path}}{{end}}", "all") {
+	for _, m := range goList(t, goos, "-m", "-f", "{{if not .Main}}{{.Path}}{{end}}", "all") {
 		if m != "" {
 			mods = append(mods, m)
 		}
@@ -55,7 +65,7 @@ func TestThirdPartyStaysInTheInterfaces(t *testing.T) {
 	}
 	const self = "github.com/nishant-dd-24/gitbox/"
 	seen := false
-	for _, line := range goList(t, "-f", "{{.ImportPath}} {{join .Deps \" \"}}", "./...") {
+	for _, line := range goList(t, goos, "-f", "{{.ImportPath}} {{join .Deps \" \"}}", "./...") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue

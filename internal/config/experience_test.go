@@ -3,9 +3,12 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
 
 func TestExperienceDefaults(t *testing.T) {
@@ -56,7 +59,6 @@ func TestExperienceRejects(t *testing.T) {
 		"branch":        {`{"git":{"automatic_recovery_branch":true}}`, "recover upload"},
 		"merge":         {`{"git":{"automatic_merge":true}}`, "your yes"},
 		"uncommitted":   {`{"recovery":{"preserve_uncommitted_changes":false}}`, "as they are"},
-		"upload":        {`{"recovery":{"automatic_remote_upload":true}}`, "review and yes"},
 		"interval":      {`{"recovery":{"snapshot_interval":"often"}}`, "duration"},
 		"short":         {`{"recovery":{"snapshot_interval":"5s"}}`, "out of range"},
 		"long":          {`{"recovery":{"snapshot_interval":"48h"}}`, "out of range"},
@@ -71,6 +73,42 @@ func TestExperienceRejects(t *testing.T) {
 	}
 }
 
+// On Linux nothing is uploaded without a yes, whatever the file says. In
+// Managed Mode, on Windows, it is the backup, which can be turned off.
+func TestAutomaticUpload(t *testing.T) {
+	windows := runtime.GOOS == "windows"
+	for body, on := range map[string]bool{`{}`: windows, `{"recovery":{"automatic_remote_upload":false}}`: false} {
+		c, err := Load(write(t, body, 0o600), true)
+		if err != nil || c.Recovery.BacksUp() != on {
+			t.Errorf("%s: %v %v, want %v", body, c, err, on)
+		}
+	}
+	c, err := Load(write(t, `{"recovery":{"automatic_remote_upload":true}}`, 0o600), true)
+	if windows && (err != nil || !c.Recovery.BacksUp()) {
+		t.Errorf("turned on: %+v %v", c, err)
+	}
+	if !windows && (err == nil || !strings.Contains(err.Error(), "review and yes")) {
+		t.Errorf("turned on: %v", err)
+	}
+}
+
+func TestIdleSignOut(t *testing.T) {
+	windows := runtime.GOOS == "windows"
+	for body, want := range map[string]time.Duration{`{}`: DefaultIdleSignOut, `{"auth":{"idle_sign_out":"5m"}}`: 5 * time.Minute,
+		`{"auth":{"idle_sign_out":"0s"}}`: 0, `{"auth":{"idle_sign_out":"24h"}}`: 0, `{"auth":{"idle_sign_out":"never"}}`: 0} {
+		if body != `{}` && !windows {
+			want = 0
+		}
+		c, err := Load(write(t, body, 0o600), true)
+		switch {
+		case want == 0 && (err == nil || !strings.Contains(err.Error(), "auth.idle_sign_out")):
+			t.Errorf("%s is accepted: %v", body, err)
+		case want != 0 && (err != nil || c.Auth.Idle() != want):
+			t.Errorf("%s: %v, want %v", body, err, want)
+		}
+	}
+}
+
 func TestSetExperience(t *testing.T) {
 	// A missing file is created, private, in a private directory.
 	p := filepath.Join(t.TempDir(), "gitbox", "config.json")
@@ -81,12 +119,8 @@ func TestSetExperience(t *testing.T) {
 	if err != nil || c.UI.Experience != Advanced {
 		t.Fatalf("%+v %v", c, err)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %o", fi.Mode().Perm())
-	}
-	if fi, _ := os.Stat(filepath.Dir(p)); fi.Mode().Perm() != 0o700 {
-		t.Fatalf("dir mode %o", fi.Mode().Perm())
-	}
+	fsafetest.CheckPrivate(t, p)
+	fsafetest.CheckPrivate(t, filepath.Dir(p))
 
 	// Other keys keep their values; the mode is kept.
 	p = write(t, `{"profile":"standard","network":{"allow":["proxy.golang.org"]},"ui":{"interface":"tui","experience":"beginner"}}`, 0o640)
@@ -99,7 +133,7 @@ func TestSetExperience(t *testing.T) {
 	if c.UI.Experience != Expert || c.UI.Interface != "tui" || c.Profile != "standard" || len(c.Network.Allow) != 1 {
 		t.Fatalf("%+v", c)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o640 {
+	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o640 && runtime.GOOS != "windows" {
 		t.Fatalf("mode %o", fi.Mode().Perm())
 	}
 	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(p), ".config-*")); len(left) != 0 {

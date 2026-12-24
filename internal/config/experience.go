@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 )
 
 // Experience levels (addendum §2; D-024, D-048). The level decides what
@@ -73,7 +76,8 @@ type Recovery struct {
 	// they are, saved in a checkpoint or not. Fixed, as in Git.
 	PreserveUncommittedChanges *bool `json:"preserve_uncommitted_changes,omitempty"`
 	// AutomaticRemoteUpload: nothing leaves the computer without a
-	// review and a yes (D-052). Fixed, as in Git.
+	// review and a yes (D-052). Fixed, as in Git; but in Managed Mode on
+	// Windows it is the backup to GitHub, on unless false (D-086 r).
 	AutomaticRemoteUpload *bool `json:"automatic_remote_upload,omitempty"`
 }
 
@@ -96,6 +100,14 @@ func (r Recovery) Interval() time.Duration {
 		return DefaultSnapshotInterval
 	}
 	return d
+}
+
+// managed is whether this Gitbox has Managed Mode, which is on Windows.
+const managed = runtime.GOOS == "windows"
+
+// BacksUp is whether Managed Mode backs the work up to GitHub.
+func (r Recovery) BacksUp() bool {
+	return managed && (r.AutomaticRemoteUpload == nil || *r.AutomaticRemoteUpload)
 }
 
 func defaultUI() UI { return UI{Interface: "auto", Explanations: true} }
@@ -140,8 +152,10 @@ func (c *Config) validateExperience(add func(string, ...any)) {
 	r := c.Recovery
 	fixed("recovery.preserve_uncommitted_changes", r.PreserveUncommittedChanges, true,
 		"a recovery snapshot always holds your files as they are, saved in a checkpoint or not")
-	fixed("recovery.automatic_remote_upload", r.AutomaticRemoteUpload, false,
-		"nothing leaves this computer without your review and yes ('gitbox recover upload')")
+	if !managed {
+		fixed("recovery.automatic_remote_upload", r.AutomaticRemoteUpload, false,
+			"nothing leaves this computer without your review and yes ('gitbox recover upload')")
+	}
 	if s := r.SnapshotInterval; s != "" {
 		d, err := time.ParseDuration(s)
 		switch {
@@ -177,7 +191,7 @@ func SetExperience(path, level string) error {
 	data, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		if err := fsafe.MkdirAll(filepath.Dir(path)); err != nil {
 			return fmt.Errorf("config: %w", err)
 		}
 	case err != nil:
@@ -244,7 +258,7 @@ func replaceFile(path string, data []byte, mode os.FileMode) error {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := fsafe.Replace(tmp, path); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
 	ok = true

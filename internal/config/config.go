@@ -10,11 +10,15 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
+	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 )
 
 // Limits are resource limits for one session (SRS §6.7).
@@ -40,6 +44,27 @@ type Network struct {
 type Auth struct {
 	ClientID string   `json:"client_id"`
 	Scopes   []string `json:"scopes"`
+	// IdleSignOut is after how long without a key or the mouse, in
+	// whatever program, Managed Mode signs out of GitHub; "" is
+	// DefaultIdleSignOut (D-086 s).
+	IdleSignOut string `json:"idle_sign_out,omitempty"`
+}
+
+// The bounds of auth.idle_sign_out. It cannot be turned off: a shared PC
+// must not keep a sign-in that its owner forgot.
+const (
+	MinIdleSignOut     = time.Minute
+	MaxIdleSignOut     = time.Hour
+	DefaultIdleSignOut = 15 * time.Minute
+)
+
+// Idle is the time of auth.idle_sign_out in force. The value has passed
+// Validate, so it parses.
+func (a Auth) Idle() time.Duration {
+	if d, err := time.ParseDuration(a.IdleSignOut); err == nil {
+		return d
+	}
+	return DefaultIdleSignOut
 }
 
 // Toolchain lists extra read-only host paths to expose (e.g. /opt/go).
@@ -111,8 +136,16 @@ func Default() *Config {
 	}
 }
 
-// DefaultPath returns $XDG_CONFIG_HOME/gitbox/config.json or ~/.config/....
+// DefaultPath returns $XDG_CONFIG_HOME/gitbox/config.json or
+// ~/.config/...; on Windows %AppData%\Gitbox\config.json.
 func DefaultPath() (string, error) {
+	if runtime.GOOS == "windows" {
+		d, err := os.UserConfigDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(d, "Gitbox", "config.json"), nil
+	}
 	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" && filepath.IsAbs(x) {
 		return filepath.Join(x, "gitbox", "config.json"), nil
 	}
@@ -127,8 +160,15 @@ var credentialKey = regexp.MustCompile(`(?i)token|secret|passw|credential|privat
 
 // Load reads path. A missing file at the default path yields defaults; a
 // missing explicitly requested file is an error.
+//
+// On a PC where an administrator has installed Gitbox for everybody, the
+// file beside the program comes first (machineFile), and path only says
+// what is to be different.
 func Load(path string, explicit bool) (*Config, error) {
-	cfg := Default()
+	cfg, err := base()
+	if err != nil {
+		return nil, err
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) && !explicit {
 		return cfg, cfg.Validate()
@@ -139,12 +179,29 @@ func Load(path string, explicit bool) (*Config, error) {
 	if err := checkFileSafety(path); err != nil {
 		return nil, err
 	}
-	return parse(data, path)
+	return decode(cfg, data, path)
+}
+
+// base is what holds where the user's own file says nothing.
+func base() (*Config, error) {
+	name := machineFile()
+	if name == "" {
+		return Default(), nil
+	}
+	data, err := os.ReadFile(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return Default(), nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	return parse(data, name)
 }
 
 // parse decodes a configuration file's contents over the defaults.
-func parse(data []byte, path string) (*Config, error) {
-	cfg := Default()
+func parse(data []byte, path string) (*Config, error) { return decode(Default(), data, path) }
+
+func decode(cfg *Config, data []byte, path string) (*Config, error) {
 	if err := rejectCredentialKeys(data); err != nil {
 		return nil, err
 	}
@@ -162,19 +219,15 @@ func parse(data []byte, path string) (*Config, error) {
 // checkFileSafety refuses a config another user could have written: it
 // controls the egress allowlist and mounted paths.
 func checkFileSafety(path string) error {
-	fi, err := os.Stat(path)
+	fi, err := fsafe.Stat(path)
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fmt.Errorf("config: cannot read owner of %s", path)
+	if !fi.Mine {
+		return fmt.Errorf("config: %s is owned by %s, not you (%s)", path, fi.Owner, fsafe.Me())
 	}
-	if int(st.Uid) != os.Getuid() {
-		return fmt.Errorf("config: %s is owned by uid %d, not you (uid %d)", path, st.Uid, os.Getuid())
-	}
-	if fi.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("config: %s is group- or world-writable (mode %o); run chmod go-w", path, fi.Mode().Perm())
+	if fi.Others&fsafe.Write != 0 {
+		return fmt.Errorf("config: %s is group- or world-writable (%s)%s", path, fi.Note(), fsafe.Hint("; run chmod go-w"))
 	}
 	return nil
 }
@@ -276,6 +329,17 @@ func (c *Config) Validate() error {
 			add("network.upstream_proxy: %v", err)
 		}
 	}
+	if s := c.Auth.IdleSignOut; s != "" {
+		d, err := time.ParseDuration(s)
+		switch {
+		case !managed:
+			add("auth.idle_sign_out is for Managed Mode, which is on Windows only")
+		case err != nil:
+			add("auth.idle_sign_out %q: want a duration such as 15m", s)
+		case d < MinIdleSignOut || d > MaxIdleSignOut:
+			add("auth.idle_sign_out %q out of range %v..%v", s, MinIdleSignOut, MaxIdleSignOut)
+		}
+	}
 	if id := c.Auth.ClientID; id != "" && !regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`).MatchString(id) {
 		add("auth.client_id %q has unexpected characters", id)
 	}
@@ -354,7 +418,8 @@ func validateUpstream(p string) error {
 var forbiddenRO = []string{"/", "/etc", "/home", "/root", "/run", "/var", "/proc", "/sys", "/dev", "/tmp", "/boot", "/mnt", "/media", "/srv"}
 
 func validateROPath(p string) error {
-	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+	// These are paths for a Linux sandbox, whatever system reads the file.
+	if !path.IsAbs(p) || path.Clean(p) != p {
 		return errors.New("must be an absolute, clean path")
 	}
 	for _, f := range forbiddenRO {
