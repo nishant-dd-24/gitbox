@@ -694,6 +694,33 @@ async function until(what, f, ms = 3000) {
 }
 
 const scenarios = {
+  // Opening the project: with nothing to do it is the next step.
+  async opens() {
+    expect(mainAct() === "Open in Visual Studio" && buttonNamed("Show the folder"), "the next step: " + headline() + ", " + mainAct());
+    expect(doc.body.querySelectorAll(".openers").length === 0, "the same buttons twice");
+    audit("nothing to do");
+    await press("Open in Visual Studio");
+    expect(headline() === "Which one do you want to open?" && has("Import & Export.sln") && has("in tools"), "the choice: " + shown().slice(0, 600));
+    expect(doc.activeElement && doc.activeElement.id === "headline", "the keyboard is not at the question");
+    audit("which one");
+    await press("Open none");
+    expect(mainAct() === "Open in Visual Studio" && doc.activeElement.id === "headline", "back from the choice: " + headline());
+    await press("Open in Visual Studio");
+    await press("Import & Export.sln");
+    expect(has("Visual Studio is starting.") || has("Visual Studio is starting") && has("It can take a minute until you see its window."), "what was done: " + shown().slice(0, 600));
+    expect(mainAct() === "Open in Visual Studio", "after opening: " + headline());
+    audit("starting");
+    await press("Show the folder");
+    expect(has("The folder is open") && !has("Visual Studio is starting"), "the folder: " + shown().slice(0, 600));
+    audit("the folder");
+  },
+  // Without Visual Studio the folder is the main button; it can fail.
+  async opensFolder() {
+    expect(mainAct() === "Show the folder" && !has("Open in Visual Studio"), "the next step: " + mainAct());
+    await press("Show the folder");
+    expect(has("The folder did not open.") && has("Your files are as they were.") && mainAct() === "Show the folder", "the failure: " + shown().slice(0, 600));
+    audit("no folder");
+  },
   // Work, a checkpoint and its way back, undoing, History, Details, the end.
   async workbench() {
     expect(doc.getElementById("ledger").hidden === false, "the ledger bar is hidden");

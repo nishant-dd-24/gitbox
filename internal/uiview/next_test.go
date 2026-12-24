@@ -90,6 +90,10 @@ func TestNextStates(t *testing.T) {
 		{"ahead", func(w *Work) { w.Status.Ahead = 1 }, "ahead | 1 checkpoint is not uploaded yet | Your team and your teacher cannot see it on GitHub yet. | [[Upload 1 checkpoint]] | 1 to upload, CampusEvents"},
 		{"fresh", func(w *Work) { w.Status.Upstream = "" }, "ahead | This is not on GitHub yet | Nobody else can see main there until you upload it. | [[Upload it]] | Not uploaded, CampusEvents"},
 		{"ready", func(w *Work) { w.Untouched = true }, "ready | CampusEvents is ready | Open it in Visual Studio and start working. Gitbox notices when you save. | | CampusEvents"},
+		{"ready, to open", func(w *Work) { w.Untouched, w.Opens = true, OpensEditor }, "ready | CampusEvents is ready | Open it in Visual Studio and start working. Gitbox notices when you save. | [[Open in Visual Studio]] [Show the folder] | CampusEvents"},
+		{"ready, without Visual Studio", func(w *Work) { w.Untouched, w.Opens = true, OpensFolder }, "ready | CampusEvents is ready | Open its files and start working. Gitbox notices when you save. | [[Show the folder]] | CampusEvents"},
+		{"done, to open", func(w *Work) { w.Opens = OpensEditor }, "done | Everything is saved and uploaded | The last one was \u201cEvent list with dates\u201d, today at 13:05. | [[Open in Visual Studio]] [Show the folder] | CampusEvents"},
+		{"work comes before opening", func(w *Work) { w.Opens, w.Status.Ahead = OpensEditor, 1 }, "ahead | 1 checkpoint is not uploaded yet | Your team and your teacher cannot see it on GitHub yet. | [[Upload 1 checkpoint]] | 1 to upload, CampusEvents"},
 		{"nothing", func(w *Work) { w.Status.Head, w.Last = "", nil }, "nothing | Nothing has changed yet | Your changes appear here when you save a file. | | CampusEvents"},
 		{"stopped", func(w *Work) { w.Status.Reverting = "feed" }, "middle | Stopped part-way through undoing a checkpoint | The terminal interface or 'gitbox git' can finish or stop it. | | Stopped part-way, CampusEvents"},
 	} {

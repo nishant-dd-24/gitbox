@@ -134,3 +134,18 @@ func (a *App) SaveInEditor(ctx context.Context) (EditorState, error) {
 	}
 	return s, nil
 }
+
+// OpenLink opens the project's folder and its editor, for the interfaces.
+// None of them can name what is opened: they get a list, and choose from it.
+type OpenLink struct {
+	// Name is the editor's, "" when it is not on this PC.
+	Name string
+	// Solutions are what the editor can open here, the likeliest first.
+	Solutions func() []string
+	// Show brings the editor's window to the front that has solution open,
+	// or any of Solutions for "", and says whether there is one.
+	Show func(solution string) bool
+	// Open starts the editor with one of Solutions.
+	Open   func(solution string) error
+	Folder func() error
+}

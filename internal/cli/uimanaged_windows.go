@@ -129,7 +129,7 @@ func (s *managedSession) page(ctx context.Context, stop func(), set webSettings,
 			Repo: s.Project.Repo, Version: version.String(), App: a,
 			// The level is each student's own, not the Windows account's (D-087).
 			Level: set.level, LevelChosen: set.chosen, Prefs: prefs, SavePrefs: savePrefs, Explain: set.explain,
-			Trusted: s.view(), Watch: func() (string, error) { return a.Seen(ctx) }, Editor: editorOf(a),
+			Trusted: s.view(), Watch: func() (string, error) { return a.Seen(ctx) }, Editor: editorOf(a), Open: s.opens(),
 			Activity: s.readHistory, Recovery: s.recovery(s.env),
 			Sandbox: noSandbox, End: s.env.byPage(stop), Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
 			Before: s.before, Paused: s.otherHistory, Size: s.sizeOf,
@@ -194,6 +194,17 @@ func (s *managedSession) sizeOf(path string) int64 {
 // editorOf is what the interfaces show of Visual Studio.
 func editorOf(a *app.App) *app.EditorLink {
 	return &app.EditorLink{Name: visualStudioName, State: a.EditorState, Save: a.SaveInEditor}
+}
+
+// opens is how the page opens the project.
+func (s *managedSession) opens() *app.OpenLink {
+	p := s.Project
+	l := &app.OpenLink{Solutions: p.Solutions, Open: p.OpenInEditor, Folder: p.OpenFolder,
+		Show: func(solution string) bool { return p.ShowEditor(s.Copies.Self, solution) }}
+	if managed.HasEditor() {
+		l.Name = visualStudioName
+	}
+	return l
 }
 
 const noSandbox = "none: Managed Mode has no sandbox"

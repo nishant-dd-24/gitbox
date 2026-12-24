@@ -425,6 +425,28 @@ const checks = {
   },
 
   // The pages after a break.
+  // Into Visual Studio: the next step when nothing waits, which solution,
+  // and what was done.
+  async opens(p) {
+    const click = (label) => p.eval(`() => { const b = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)}); if (b) b.click(); return !!b; }`);
+    const steps = [["done", null], ["which", "Open in Visual Studio"], ["started", "Import & Export.sln"]];
+    await p.size(1280, 740);
+    await p.go("/");
+    for (const [name, label] of steps) {
+      if (label && !(await click(label))) fail("", "opens: no button " + label);
+      await p.still();
+      for (const theme of ["light", "dark"]) {
+        await p.theme(theme);
+        for (const w of [360, 768, 1280]) {
+          await p.size(w, 740);
+          await p.still();
+          if ((await p.eval(wide)) > 0) fail("", "opens " + name + ", " + w + ": wider than the window");
+          for (const s of await p.eval(textSizes)) fail("UX-21", "opens " + name + ": " + s);
+          await p.shot("opens-" + name + "-" + theme + "-" + w);
+        }
+      }
+    }
+  },
   async breaks(p) {
     for (const to of ["/login", "/login?opened", "/login?code"]) {
       await p.size(1280, 800);

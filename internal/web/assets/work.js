@@ -11,6 +11,7 @@ import { drawFacts, saveInEditor } from "./facts.js";
 import { drawChanges, loadCounts } from "./rows.js";
 import { startOp, reviewTask, undoTask, setMessage } from "./review.js";
 import { goSettle, finishCombining } from "./combine.js";
+import { openProject, pickTask } from "./open.js";
 
 export function drawWork() {
   setMain(el("div", { class: "work" },
@@ -122,6 +123,8 @@ export function act(what) {
     case "finish": return finishCombining();
     case "editor": return saveInEditor();
     case "again": return loadStatus();
+    case "open": return openProject("editor");
+    case "folder": return openProject("folder");
   }
   return startOp(what);
 }
@@ -130,7 +133,7 @@ export function drawTask() {
   const box = byId("task");
   if (!box || !S.status) return;
   const n = S.status.next;
-  const main = [S.review && S.review.id, S.undoing, S.dropping, n.main && n.main.do].join();
+  const main = [S.review && S.review.id, S.undoing, S.dropping, !!S.picking, n.main && n.main.do].join();
   // What the pointer is about to press does not become something else.
   if (S.over && S.mainWas !== main && !S.pressed) {
     S.waits = true;
@@ -138,9 +141,11 @@ export function drawTask() {
   }
   S.waits = S.pressed = false;
   S.mainWas = main;
-  const task = S.review ? reviewTask(S.review) : S.undoing ? undoTask() : S.dropping ? dropTask() : stateTask(n);
-  update(box, told(), ...task, S.review || S.undoing || S.dropping ? null : hint(n.hint));
-  if (!S.review && !S.undoing && !S.dropping) {
+  if (S.review || S.undoing || S.dropping) S.picking = null;
+  const task = S.review ? reviewTask(S.review) : S.undoing ? undoTask() : S.dropping ? dropTask() : S.picking ? pickTask(S.picking) : stateTask(n);
+  const asks = S.review || S.undoing || S.dropping || S.picking;
+  update(box, told(), ...task, asks ? null : hint(n.hint));
+  if (!asks) {
     const name = S.state.repo.split("/").pop();
     document.title = !n.title || n.title === name ? name : n.title.endsWith(", " + name) ? n.title : n.title + ", " + name;
   }
@@ -200,8 +205,9 @@ function stateTask(n) {
     n.note ? el("p", { text: n.note }) : null);
   if (!n.main) return [lead];
   if (n.main.do === "save" || n.main.do === "connect-save") return [lead, composer(n)];
+  const trouble = S.stepProblem || ["open", "folder"].includes(n.main.do) && S.openProblem;
   return [lead,
-    S.stepProblem ? el("div", { "data-key": "step-problem" }, problem(S.stepProblem)) : null,
+    trouble ? el("div", { "data-key": "step-problem" }, problem(trouble)) : null,
     el("div", { class: "actions next", "data-key": "acts" }, mainButton(n.main), n.other ? n.other.map((o) => {
       const b = button(o.label, () => act(o.do), "quiet");
       b.setAttribute("data-key", o.do);
@@ -212,7 +218,7 @@ function stateTask(n) {
     ["upload", "get", "combine", "bring"].includes(S.doing) ? el("p", { class: "second longer", "data-key": "longer", text: "This can take a few minutes on a slow connection. Leave Gitbox open; you can go on working meanwhile." }) : null];
 }
 
-const doingWords = { save: "Saving\u2026", upload: "Uploading\u2026", get: "Getting the latest\u2026", combine: "Combining\u2026", finish: "Finishing\u2026", bring: "Bringing it back\u2026", connect: "Asking GitHub\u2026" };
+const doingWords = { open: "Opening\u2026", folder: "Opening\u2026", save: "Saving\u2026", upload: "Uploading\u2026", get: "Getting the latest\u2026", combine: "Combining\u2026", finish: "Finishing\u2026", bring: "Bringing it back\u2026", connect: "Asking GitHub\u2026" };
 
 function mainButton(m) {
   const own = m.do === "connect-save" ? "save" : m.do;
@@ -254,6 +260,7 @@ function composer(n) {
 export function showChanges() {
   S.review = null;
   S.undoing = S.dropping = false;
+  S.picking = null;
   S.pressed = true;
   if (S.view !== "work") {
     location.hash = "#work";

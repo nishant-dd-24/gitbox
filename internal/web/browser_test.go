@@ -148,6 +148,11 @@ func TestPageInABrowser(t *testing.T) {
 				return app.BackupState{Repo: "wad-lab/CampusEvents", Editor: "Visual Studio", CanSign: true, Account: "asha-k", Time: time.Date(2026, 12, 24, 13, 23, 0, 0, time.Local)}
 			}, SignOut: func(context.Context) error { return nil }, Later: func() {}}
 			o.Editor = ws.editor()
+			o.Open = (&opener{solutions: []string{"CampusEvents.sln"}}).link("Visual Studio")
+			if name == "opens" {
+				ws.st.Ahead = 0
+				o.Open = (&opener{solutions: []string{"CampusEvents.sln", "tools/Import & Export.sln", "archive/" + strings.Repeat("Hostel-Management-System-", 5) + ".slnx"}}).link("Visual Studio")
+			}
 			if name == "combining" {
 				ws.st.Files, ws.st.Ahead = nil, 1
 				ws.getErr = &app.Problem{Kind: app.ProblemDiverged, What: "Both you and GitHub have new checkpoints on main.", Safe: "Nothing was changed.", Next: "Combine the two first."}
@@ -212,6 +217,7 @@ func TestPageInABrowser(t *testing.T) {
 	add("steps", "steps", 8, false)
 	add("combining", "combining", 0, false)
 	add("break", "breaks", 0, false)
+	add("opens", "opens", 0, false)
 	for _, name := range []string{"home-first", "home"} {
 		rows := []HomeRow(nil)
 		if name == "home" {

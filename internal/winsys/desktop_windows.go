@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -46,24 +45,7 @@ func OpenInBrowser(path string) error {
 	if err != nil {
 		return err
 	}
-	if strings.Contains(path, `"`) {
-		return errors.New("the file's name has a quotation mark")
-	}
-	open, _ := syscall.UTF16PtrFromString("open")
-	program, err := syscall.UTF16PtrFromString(exe)
-	if err != nil {
-		return err
-	}
-	file, err := syscall.UTF16PtrFromString(`"` + path + `"`)
-	if err != nil {
-		return err
-	}
-	const showNormal = 1
-	r, _, err := procShellExecute.Call(0, uintptr(unsafe.Pointer(open)), uintptr(unsafe.Pointer(program)), uintptr(unsafe.Pointer(file)), 0, showNormal)
-	if r > 32 { // the call's way to say that it worked
-		return nil
-	}
-	return err
+	return OpenWith(exe, path)
 }
 
 // HasDesktop is whether this process runs where someone can see its

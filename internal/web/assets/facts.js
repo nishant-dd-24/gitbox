@@ -5,6 +5,7 @@ import { S, el, byId, update, button, api } from "./core.js";
 import { plain } from "./words.js";
 import { problem, sign, working } from "./parts.js";
 import { signOutButton } from "./connect.js";
+import { openers } from "./open.js";
 import { act, gotEditor, loadStatus, loadDatabases } from "./work.js";
 
 export function drawFacts() {
@@ -16,6 +17,7 @@ export function drawFacts() {
     el("h2", { id: "where-h", text: "Where your work is" }),
     st.branch && (!plain() || !["main", "master"].includes(st.branch)) ? el("p", { class: "branch", "data-key": "branch" }, plain() ? "Work area: " : "On ", el("span", { class: "mono", text: st.branch }), plain() ? null : el("span", { class: "second", text: ", " + st.sync })) : null,
     el("ul", { class: "facts", "data-key": "facts" }, st.next.facts.map(fact)),
+    openers(st.next.main && st.next.main.do),
     databases());
 }
 

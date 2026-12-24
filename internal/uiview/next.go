@@ -36,6 +36,7 @@ type Work struct {
 	Backup    *app.BackupState // nil where there is none
 	Later     bool             // the sign-in was put off
 	Editor    *app.EditorState // nil until it was asked
+	Opens     string           // what can be opened from here: OpensEditor, OpensFolder or ""
 	// Names has other words for buttons, by what they do, for those who
 	// chose Git's own.
 	Names map[string]string
@@ -79,6 +80,14 @@ const (
 	DoFinish      = "finish"
 	DoAbort       = "abort"
 	DoConnectSave = "connect-save"
+	DoOpen        = "open"   // the project, in its editor
+	DoFolder      = "folder" // its folder
+)
+
+// What can be opened: the folder can always be, where the editor can.
+const (
+	OpensEditor = "editor"
+	OpensFolder = "folder"
 )
 
 // Signs of a fact.
@@ -154,6 +163,7 @@ const (
 	wordSave    = "Save checkpoint"
 	wordGet     = "Get latest"
 	wordUpload  = "Upload"
+	wordFolder  = "Show the folder"
 )
 
 // Next says what is and what comes next. The first state that is true wins;
@@ -287,6 +297,19 @@ func Next(w Work) Step {
 			s.Headline = "Everything is saved"
 		}
 		s.Sentence = last(w)
+	}
+	// Nothing waits here, so what comes next is the work itself.
+	if s.State == StateReady || s.State == StateDone || s.State == StateNoHistory {
+		folder := Action{DoFolder, wordFolder}
+		switch w.Opens {
+		case OpensEditor:
+			s.Main, s.Other = &Action{DoOpen, "Open in " + editorName(w)}, []Action{folder}
+		case OpensFolder:
+			s.Main = &folder
+			if s.State == StateReady {
+				s.Sentence = "Open its files and start working. Gitbox notices when you save."
+			}
+		}
 	}
 	s.Facts = facts(w, s, fresh)
 	return s
@@ -582,4 +605,11 @@ func short(s string, most int) string {
 		return s
 	}
 	return strings.TrimSpace(string([]rune(s)[:most-1])) + "\u2026"
+}
+
+func editorName(w Work) string {
+	if w.Backup != nil && w.Backup.Editor != "" {
+		return w.Backup.Editor
+	}
+	return "Visual Studio"
 }

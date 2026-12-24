@@ -89,6 +89,9 @@ type Options struct {
 	WatchEvery time.Duration
 	// Editor, when set, is asked what it has not saved, and to save it.
 	Editor *app.EditorLink
+	// Open, when set, opens the project's folder and its editor. The page
+	// only says which of the two it wishes (D-088).
+	Open *app.OpenLink
 	// Size, when set, is how large a file of the project is, in bytes.
 	Size func(path string) int64
 	// Paused, when set, is asked when the status cannot be read: the folder
@@ -160,8 +163,9 @@ type API struct {
 	ending    bool
 	draft     string // the message being written, for a page opened again
 	prefs     uistate.Prefs
-	whose     string // the account that prefs are of
-	seen      seen   // what the state in words was made of last
+	whose     string   // the account that prefs are of
+	seen      seen     // what the state in words was made of last
+	offered   []string // the solutions that the page may choose from
 
 	op   sync.Mutex // one operation at a time, as in the TUI
 	busy string     // what is running, under mu
@@ -544,6 +548,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"changes":          {"GET", a.changes, true},
 		"editor":           {"GET", a.editor, true},
 		"editor/save":      {"POST", a.editorSave, true},
+		"open":             {"POST", a.open, true},
 		"backup/signin":    {"POST", a.backupSignIn, true},
 		"backup/later":     {"POST", a.signInLater, true},
 		"backup/signout":   {"POST", a.backupSignOut, true},
@@ -750,6 +755,7 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		"canDiagnose": a.o.Diagnose != nil,
 		"edit":        editCommand(a.o.EditCommand),
 		"editor":      a.editorName(),
+		"opens":       a.opens(),
 		"backup":      a.backupOut(),
 		"removable":   a.o.Removal != nil,
 		"databases":   a.o.Databases != nil,

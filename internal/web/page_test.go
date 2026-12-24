@@ -35,6 +35,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 	}
 	long := strings.Repeat("deeply/nested/", 8) + "file-with-a-long-name.go"
 	var kept uistate.Prefs
+	toOpen := &opener{solutions: []string{"CampusEvents.sln", "tools/Import & Export.sln"}}
 	cases := []struct {
 		name  string
 		mod   func(*Options)
@@ -250,6 +251,19 @@ func TestPageDrawsEveryView(t *testing.T) {
 			if kept.Level != "" || kept.Theme != "dark" || strings.Join(kept.Hints, " ") != "start checkpoint backup git" {
 				t.Errorf("what is kept for the account: %+v", kept)
 			}
+		}},
+		// Into Visual Studio and to the folder (S-05).
+		{name: "opens", ws: func(ws *fakeWS) { ws.st.Files, ws.st.Ahead = nil, 0 }, mod: func(o *Options) {
+			managedPage(o)
+			o.Open = toOpen.link("Visual Studio")
+		}, after: func(t *testing.T, r *apiRig) {
+			if got := toOpen.took(); got != "open tools/Import & Export.sln, folder" {
+				t.Errorf("opened: %s", got)
+			}
+		}},
+		{name: "opensFolder", ws: func(ws *fakeWS) { ws.st.Files, ws.st.Ahead = nil, 0 }, mod: func(o *Options) {
+			managedPage(o)
+			o.Open = (&opener{err: errors.New("the folder is gone")}).link("")
 		}},
 		// Slow, empty and failing answers (W-10).
 		{name: "waits", mod: managedPage},

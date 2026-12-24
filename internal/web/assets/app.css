@@ -249,6 +249,10 @@ input::placeholder { color: var(--ink-secondary); opacity: 1; }
 .where .v { color: var(--ink-secondary); font-size: var(--text-ui); line-height: 1.4; overflow-wrap: anywhere; }
 .facts button { margin-top: var(--space-2); }
 .databases { margin-top: var(--space-6); display: grid; gap: var(--space-3); }
+.openers { margin-top: var(--space-3); }
+.picks { display: grid; gap: var(--space-2); justify-items: start; margin-top: var(--space-2); }
+.picks li { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); align-items: baseline; min-width: 0; }
+.picks button { overflow-wrap: anywhere; text-align: start; }
 .databases .actions { margin-top: var(--space-1); }
 
 .changes > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-6); padding-bottom: var(--space-1); border-bottom: var(--border-width) solid var(--border-hairline); }

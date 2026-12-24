@@ -91,7 +91,7 @@ func (a *API) step() *uiview.Step {
 	if level != config.Beginner {
 		w.Names = gitLabels
 	}
-	w.Now, w.Me = a.o.Now(), a.o.App.Me()
+	w.Now, w.Me, w.Opens = a.o.Now(), a.o.App.Me(), a.opens()
 	if a.o.Backup != nil {
 		b := a.o.Backup.State()
 		w.Backup = &b

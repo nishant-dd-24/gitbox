@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +40,9 @@ const (
 	DoList = "list" // which files are unsaved
 	DoRead = "read" // the same, with the text of those in the folder
 	DoSave = "save" // save those in the folder, then the same as list
+	// DoShow brings the window that has a solution of the folder open, or
+	// that very solution, to the front.
+	DoShow = "show"
 )
 
 // Kinds of files.
@@ -64,6 +68,7 @@ type Window struct {
 	Version  string `json:"version,omitempty"`  // "17.0" is 2022, "18.0" is 2026
 	Solution string `json:"solution,omitempty"` // the open solution's file
 	Unsaved  []File `json:"unsaved,omitempty"`
+	Shown    bool   `json:"shown,omitempty"` // it has what DoShow asks for open
 	// Trouble is why there is no usable answer; the rest says nothing
 	// then.
 	Trouble string `json:"trouble,omitempty"`
@@ -228,6 +233,9 @@ func askOnce(do string, inside func(string) bool, pid uint32, until time.Time) (
 	defer dte.release()
 	version, _, _ := strings.Cut(strings.TrimPrefix(name, namePrefix), ":")
 	w.Version = clean(version, 20)
+	if do == DoShow {
+		return w, show(dte, inside, &w)
+	}
 	if do == DoSave {
 		if err := save(dte, inside, &w); err != nil {
 			return w, err
@@ -259,6 +267,39 @@ func askOnce(do string, inside func(string) bool, pid uint32, until time.Time) (
 		return nil
 	}, &w.Solution)
 	return w, err
+}
+
+// show brings the window to the front if the solution that it has open is
+// inside.
+func show(dte thing, inside func(string) bool, w *Window) error {
+	sln, err := dte.object("Solution")
+	if err != nil || sln.o == nil {
+		return err
+	}
+	defer sln.release()
+	open, err := sln.yes("IsOpen")
+	if err != nil || !open {
+		return err
+	}
+	path, err := sln.text("FullName")
+	if err != nil {
+		return err
+	}
+	if w.Solution = clean(path, maxName); !inside(path) {
+		return nil
+	}
+	w.Shown = true
+	main, err := dte.object("MainWindow")
+	if err != nil || main.o == nil {
+		return err
+	}
+	defer main.release()
+	window, err := patiently(dte.until, func() (int, error) { return main.o.Int("HWnd") })
+	if err != nil {
+		return err
+	}
+	winsys.ToFront(uintptr(window))
+	return nil
 }
 
 // look calls f with everything that the window has not saved.
@@ -496,8 +537,8 @@ func Main(args []string) int {
 		fmt.Fprintf(os.Stderr, "gitbox __vs: "+format+"\n", a...)
 		return 125
 	}
-	if len(args) < 3 || args[0] != DoList && args[0] != DoRead && args[0] != DoSave {
-		return fail("it takes list, read or save, a folder, and the windows")
+	if len(args) < 3 || !slices.Contains([]string{DoList, DoRead, DoSave, DoShow}, args[0]) {
+		return fail("it takes list, read, save or show, a folder, and the windows")
 	}
 	if !filepath.IsAbs(args[1]) || filepath.Clean(args[1]) != args[1] {
 		return fail("the folder must be a clean absolute path")
@@ -510,8 +551,12 @@ func Main(args []string) int {
 		}
 		windows = append(windows, uint32(n))
 	}
+	inside := Inside(args[1])
+	if args[0] == DoShow {
+		inside = func(path string) bool { return Same(args[1], path) || Inside(args[1])(path) }
+	}
 	code := 0
-	Ask(args[0], Inside(args[1]), windows, func(w Window) {
+	Ask(args[0], inside, windows, func(w Window) {
 		b, err := json.Marshal(w)
 		if err == nil {
 			_, err = os.Stdout.Write(append(b, '\n'))
@@ -565,6 +610,19 @@ func under(folder, path string) (string, bool) {
 		return "", false
 	}
 	return filepath.ToSlash(path[len(f):]), true
+}
+
+// Same is whether both paths lead to the same file or folder.
+func Same(a, b string) bool {
+	if winsys.UpperName(filepath.Clean(a)) == winsys.UpperName(filepath.Clean(b)) {
+		return true
+	}
+	x, err := winsys.FinalPath(a)
+	if err != nil {
+		return false
+	}
+	y, err := winsys.FinalPath(b)
+	return err == nil && winsys.UpperName(x) == winsys.UpperName(y)
 }
 
 // Inside is Within for one folder.
