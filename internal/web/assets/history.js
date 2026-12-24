@@ -3,7 +3,7 @@
 import { S, el, byId, fill, update, button, api } from "./core.js";
 import { plural, when, beginner, plain, say, managedMode } from "./words.js";
 import { problem, lines, setMain, focusHeading } from "./parts.js";
-import { syncPaneTabs } from "./work.js";
+import { syncPaneTabs, backToChanges } from "./work.js";
 
 export async function loadRecovery() {
   try {
