@@ -87,6 +87,11 @@ func newSignFixture(t *testing.T, signers string, keygen bool) *signFixture {
 			return err
 		}
 		rel, _ := filepath.Rel(src, p)
+		// In a linked worktree .git is a file. Copied, it would let the
+		// commit and the tag below land in the real repository.
+		if rel == ".git" && !d.IsDir() {
+			return nil
+		}
 		if d.IsDir() && (rel == ".git" || rel == "bin") {
 			return filepath.SkipDir
 		}
