@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/nishant-dd-24/gitbox/internal/config"
-	"github.com/nishant-dd-24/gitbox/internal/pty"
 )
 
 func TestParseLevel(t *testing.T) {
@@ -29,9 +28,10 @@ func TestParseLevel(t *testing.T) {
 	}
 }
 
-func TestLevelCommand(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	run := func(stdin *os.File, args ...string) (int, string, string) {
+// levelCommand runs `gitbox level` on a configuration file of its own.
+func levelCommand(t *testing.T) (path string, run func(stdin *os.File, args ...string) (int, string, string), load func() *config.Config) {
+	path = filepath.Join(t.TempDir(), "config.json")
+	run = func(stdin *os.File, args ...string) (int, string, string) {
 		var out, errb bytes.Buffer
 		env := Env{Stdout: &out, Stderr: &errb}
 		if stdin != nil {
@@ -42,7 +42,7 @@ func TestLevelCommand(t *testing.T) {
 		code := Main(append([]string{"level", "--config", path}, args...), env)
 		return code, out.String(), errb.String()
 	}
-	load := func() *config.Config {
+	load = func() *config.Config {
 		t.Helper()
 		c, err := config.Load(path, false)
 		if err != nil {
@@ -50,7 +50,11 @@ func TestLevelCommand(t *testing.T) {
 		}
 		return c
 	}
+	return path, run, load
+}
 
+func TestLevelCommand(t *testing.T) {
+	path, run, load := levelCommand(t)
 	// Not on a terminal it only shows, and writes nothing.
 	code, out, _ := run(nil)
 	if code != ExitOK || !strings.Contains(out, "beginner (not chosen yet)") || !strings.Contains(out, "gitbox level beginner|advanced|expert") ||
@@ -66,39 +70,6 @@ func TestLevelCommand(t *testing.T) {
 	}
 	if code, out, _ = run(nil, "advanced"); code != ExitOK || !strings.Contains(out, "already advanced") {
 		t.Fatalf("%d %s", code, out)
-	}
-
-	// On a terminal it asks.
-	answer := func(a string) (int, string, string) {
-		t.Helper()
-		m, s, err := pty.Open()
-		if err != nil {
-			t.Skipf("no pty: %v", err)
-		}
-		defer m.Close()
-		defer s.Close()
-		go func() {
-			buf := make([]byte, 4096)
-			for {
-				if _, err := m.Read(buf); err != nil {
-					return
-				}
-			}
-		}()
-		m.Write([]byte(a + "\n"))
-		return run(s)
-	}
-	if code, out, _ = answer("3"); code != ExitOK || load().UI.Experience != config.Expert || !strings.Contains(out, "Choose 1, 2 or 3") {
-		t.Fatalf("%d %s", code, out)
-	}
-	if code, out, _ = answer(""); code != ExitOK || load().UI.Experience != config.Expert || !strings.Contains(out, "Unchanged") {
-		t.Fatalf("%d %s", code, out)
-	}
-	if code, _, errs := answer("9"); code != ExitUsage || load().UI.Experience != config.Expert || !strings.Contains(errs, "nothing changed") {
-		t.Fatalf("%d %s", code, errs)
-	}
-	if code, _, _ = answer("beginner"); code != ExitOK || load().UI.Experience != config.Beginner {
-		t.Fatalf("by name: %d", code)
 	}
 
 	// A file Load refuses stops the command before anything is written.

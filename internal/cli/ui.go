@@ -1,3 +1,5 @@
+//go:build !windows
+
 package cli
 
 import (
@@ -5,88 +7,17 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/activity"
 	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/config"
-	"github.com/nishant-dd-24/gitbox/internal/pty"
 	"github.com/nishant-dd-24/gitbox/internal/session"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"github.com/nishant-dd-24/gitbox/internal/tui"
-	"github.com/nishant-dd-24/gitbox/internal/tui/theme"
-	"github.com/nishant-dd-24/gitbox/internal/version"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
-
-// parseUI parses `gitbox ui OWNER/REPO|default [--config P] [--profile P]
-// [--log-file F] [--web [--ui-port N] [--no-open]]`.
-func parseUI(args []string) (*Options, error) {
-	o := &Options{Command: CmdUI}
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		name, val, hasVal := strings.Cut(a, "=")
-		value := func() (string, error) {
-			if !hasVal {
-				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
-					return "", usageErr("%s needs a value", name)
-				}
-				i++
-				val = args[i]
-			}
-			if val == "" {
-				return "", usageErr("%s needs a value", name)
-			}
-			return val, nil
-		}
-		var err error
-		switch {
-		case name == "--config":
-			o.ConfigPath, err = value()
-		case name == "--profile":
-			if o.Profile, err = value(); err == nil && o.Profile != "strict" && o.Profile != "standard" {
-				err = usageErr("unknown profile %q (want strict or standard)", o.Profile)
-			}
-		case name == "--log-file":
-			o.LogFile, err = value()
-		case a == "--web":
-			o.Web = true
-		case a == "--no-open":
-			o.NoOpen = true
-		case name == "--ui-port":
-			var v string
-			if v, err = value(); err == nil {
-				n, perr := strconv.Atoi(v)
-				if perr != nil || n < 1 || n > 65535 {
-					err = usageErr("--ui-port wants a port from 1 to 65535, got %q", v)
-				}
-				o.UIPort = n
-			}
-		case strings.HasPrefix(a, "-"):
-			err = usageErr("ui: unknown option %q", a)
-		case o.Repo != "":
-			err = usageErr("ui takes one workspace, got %q and %q", o.Repo, a)
-		default:
-			o.Repo = a
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	if (o.UIPort != 0 || o.NoOpen) && !o.Web {
-		return nil, usageErr("--ui-port and --no-open go with --web")
-	}
-	switch o.Repo {
-	case "":
-		return nil, usageErr("ui needs a workspace: OWNER/REPO or default")
-	case "default":
-		o.Repo = ""
-	}
-	return o, nil
-}
 
 // runUI implements `gitbox ui` (PLAN 15.1, D-066): it opens the interface
 // that ui.interface names. In Trusted Mode (`gitbox ui --mode trusted
@@ -127,30 +58,22 @@ func runUI(ctx context.Context, opts *Options, cfg *config.Config, env Env) (cod
 // runInterface runs the interface for an Isolated workspace, or for the
 // Trusted session ts.
 func runInterface(ctx context.Context, opts *Options, cfg *config.Config, env Env, ts *trustedSession) int {
-	path := opts.ConfigPath
-	if path == "" {
-		p, err := config.DefaultPath()
-		if err != nil {
-			sayf(env.Stderr, "gitbox: %v\n", err)
-			return ExitGitbox
-		}
-		path = p
+	path, err := settingsPath(opts)
+	if err != nil {
+		sayf(env.Stderr, "gitbox: %v\n", err)
+		return ExitGitbox
 	}
 	if opts.Web || cfg.UI.Interface == "web" {
-		return runWeb(ctx, opts, cfg, env, webSettings{
-			level: cfg.UI.Level(), chosen: cfg.UI.Experience != "", explain: cfg.UI.Explanations,
-			save: func(level string) error { return config.SetExperience(path, level) },
-		}, ts)
+		return runWeb(ctx, opts, cfg, env, webSettingsOf(cfg, path), ts)
 	}
 	switch cfg.UI.Interface {
 	case "cli":
 		sayln(env.Stdout, "ui.interface is cli: the commands are the interface. 'gitbox --help' lists them; set ui.interface to tui or auto to use the terminal interface.")
 		return ExitOK
 	}
-	in, _ := env.Stdin.(*os.File)
-	out, _ := env.Stdout.(*os.File)
-	if in == nil || out == nil || !pty.IsTerminal(in.Fd()) || !pty.IsTerminal(out.Fd()) {
-		sayln(env.Stderr, "gitbox: the terminal interface needs a terminal; the commands in 'gitbox --help' work without one")
+	in, out := terminalOf(env)
+	if in == nil {
+		sayln(env.Stderr, needsTerminal)
 		return ExitUsage
 	}
 	// While the TUI has the terminal, what the sessions report goes on
@@ -167,17 +90,7 @@ func runInterface(ctx context.Context, opts *Options, cfg *config.Config, env En
 		ts.env = senv
 		name = ts.app().Repo
 	}
-	envv := os.Environ()
-	o := tui.Options{
-		Repo:  name,
-		Level: cfg.UI.Level(), LevelChosen: cfg.UI.Experience != "",
-		SaveLevel: func(level string) error { return config.SetExperience(path, level) },
-		Explain:   cfg.UI.Explanations,
-		Profile:   theme.Detect(envv, true),
-		Version:   version.String(),
-		Notes:     notes,
-		In:        in, Out: out, Env: envv,
-	}
+	o := tuiOptions(cfg, path, name, notes, in, out)
 	o.Diagnose = uiDiagnose(ctx, opts, cfg, env)
 	if ts != nil {
 		return runTrustedTUI(ctx, cfg, o, ts, notes)
@@ -216,7 +129,7 @@ func runInterface(ctx context.Context, opts *Options, cfg *config.Config, env En
 	}
 	if key, err := repoKey(name); err == nil {
 		if mgr, err := workspace.NewManager(cfg.WorkspaceRoot); err == nil {
-			o.Recovery = &uiRecovery{mgr: mgr, key: key, env: senv}
+			o.Recovery = uiRecoveryOf(mgr, key, senv)
 		}
 	}
 	o.Sandbox = p.Backend.Name() + ", " + cfg.Profile + " profile"
@@ -274,10 +187,4 @@ func runTrustedTUI(ctx context.Context, cfg *config.Config, o tui.Options, ts *t
 		return ExitFailure
 	}
 	return ExitOK
-}
-
-func replayNotes(n *tui.Notes, env Env) {
-	for _, l := range n.All() {
-		sayf(env.Stderr, "gitbox: %s\n", l)
-	}
 }

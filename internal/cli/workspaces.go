@@ -1,10 +1,11 @@
+//go:build !windows
+
 package cli
 
 import (
 	"bufio"
 	"errors"
 	"io"
-	"strconv"
 	"strings"
 
 	"github.com/nishant-dd-24/gitbox/internal/config"
@@ -73,13 +74,6 @@ func liveWorkspaces() map[string]bool {
 		}
 	}
 	return out
-}
-
-func plural(n int, what string) string {
-	if n == 1 {
-		return "1 " + what
-	}
-	return strconv.Itoa(n) + " " + what + "s"
 }
 
 // runDestroy implements `gitbox --destroy OWNER/REPO` (SRS §7.3): delete

@@ -1,10 +1,9 @@
+//go:build !windows
+
 package cli
 
 import (
-	"errors"
-	"path"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
@@ -23,29 +22,6 @@ for e in "$@"; do
 done
 echo "gitbox: no terminal editor in the sandbox (looked for: $*). Set the editor key in the configuration, for example \"editor\": [\"nvim\"]." >&2
 exit 127`
-
-// editPath checks a path given to `gitbox edit` and returns it as the
-// editor gets it: relative to the workspace and inside it, and after
-// "./" when it starts with "-", so no editor reads it as an option.
-func editPath(p string) (string, error) {
-	if p == "" {
-		return ".", nil
-	}
-	if !utf8.ValidString(p) || strings.ContainsFunc(p, func(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) }) {
-		return "", errors.New("the path has a control character")
-	}
-	if strings.HasPrefix(p, "/") {
-		return "", errors.New("the path must be relative to the workspace, such as src/main.go")
-	}
-	c := path.Clean(p)
-	if c == ".." || strings.HasPrefix(c, "../") {
-		return "", errors.New("the path leaves the workspace")
-	}
-	if strings.HasPrefix(c, "-") {
-		c = "./" + c
-	}
-	return c, nil
-}
 
 // editorArgs is the command a `gitbox edit` session runs: the
 // configured editor with the path after it, or the search for one.

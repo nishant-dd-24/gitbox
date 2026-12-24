@@ -1,3 +1,5 @@
+//go:build !windows
+
 package cli
 
 import (
@@ -128,5 +130,19 @@ func TestExitCodesStable(t *testing.T) {
 	if ExitOK != 0 || ExitCheckFailed != 1 || ExitGitbox != 125 ||
 		ExitFailure != 125 || ExitUsage != 125 || ExitNotBuiltYet != 125 {
 		t.Fatal("exit codes changed")
+	}
+}
+
+func TestInstallScriptsChoice(t *testing.T) {
+	for _, c := range []struct {
+		flag, profile string
+		want          bool
+	}{
+		{"", "strict", false}, {"", "standard", true},
+		{"on", "strict", true}, {"off", "standard", false},
+	} {
+		if got := installScripts(c.flag, c.profile); got != c.want {
+			t.Errorf("installScripts(%q, %q) = %v, want %v", c.flag, c.profile, got, c.want)
+		}
 	}
 }

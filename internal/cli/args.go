@@ -142,6 +142,7 @@ type GitArgs struct {
 	// listed (1 is the oldest): "N" or "keep:N", "drop:N", "fold:N",
 	// "join:N". Empty lists the checkpoints.
 	Steps []string
+	// Bring-back, delete-backup: the number from the list of backups.
 	// Forget-kept: the numbers from the kept list, or every one older
 	// than OlderThan, or All.
 	Which     []int
@@ -928,6 +929,28 @@ func parseGit(args []string) (*Options, error) {
 		if len(pos) > 0 {
 			return nil, usageErr("put the files after --: git %s %s -- PATH...", o.Repo, g.Action)
 		}
+	case "backups", "bring-back", "delete-backup", "databases", "copy-database", "make-database":
+		if defaultMode != ModeManaged {
+			return nil, usageErr("git %s is for Managed Mode, on Windows", g.Action)
+		}
+		if g.Action == "backups" || g.Action == "databases" {
+			if len(pos) > 0 {
+				return nil, usageErr("git %s takes no arguments", g.Action)
+			}
+			break
+		}
+		n := 0
+		if len(pos) == 1 {
+			n, _ = strconv.Atoi(pos[0])
+		}
+		if n < 1 {
+			list := "backups"
+			if strings.HasSuffix(g.Action, "database") {
+				list = "databases"
+			}
+			return nil, usageErr("git %s takes a number from the list (git %s %s)", g.Action, workspaceName(o.Repo), list)
+		}
+		g.Which = []int{n}
 	default:
 		return nil, usageErr("unknown git action %q (want status, log, branches, diff, save, upload, get, new-branch, switch, delete-branch, combine, conflicts, resolve, finish, abort, discard, revert, reset, amend, copy, rearrange, kept or forget-kept)", g.Action)
 	}

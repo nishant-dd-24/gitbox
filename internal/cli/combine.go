@@ -15,9 +15,6 @@ import (
 // the file itself holds all of them.
 const versionLines = 200
 
-// keepTake maps the words of --keep to the protocol's.
-var keepTake = map[string]string{"mine": gitop.TakeOurs, "theirs": gitop.TakeTheirs, "edited": gitop.TakeEdited}
-
 // runCombine reviews and combines another branch into this one
 // (addendum §5.5), then lists any conflicts and the next steps.
 func runCombine(ctx context.Context, a *app.App, repo, from string, env Env) int {
@@ -56,13 +53,6 @@ func runCombine(ctx context.Context, a *app.App, repo, from string, env Env) int
 	}
 	showConflictSteps(w, workspaceName(repo))
 	return ExitOK
-}
-
-func workspaceName(repo string) string {
-	if repo == "" {
-		return "default"
-	}
-	return repo
 }
 
 func showConflictSteps(w io.Writer, ws string) {

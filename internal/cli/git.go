@@ -7,80 +7,16 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/app"
-	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
-	"github.com/nishant-dd-24/gitbox/internal/session"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 )
-
-// sessionRunner runs each Git operation as its own session (D-053).
-type sessionRunner struct {
-	p *session.Params
-}
-
-func (r *sessionRunner) RunGit(ctx context.Context, c app.Call) ([]byte, error) {
-	var out []byte
-	p := *r.p
-	p.GitOp = &session.GitOp{Name: c.Name, Request: c.Request, Write: c.Write, Network: c.Network, Result: &out}
-	code, err := session.Run(ctx, p)
-	if err != nil {
-		return nil, err
-	}
-	if code != 0 {
-		return nil, fmt.Errorf("the Git helper exited with status %d", code)
-	}
-	return out, nil
-}
-
-// runGit implements `gitbox git` (PLAN 13.2).
-func runGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int {
-	p, done, code := prepareSession(ctx, opts, cfg, env)
-	if p == nil {
-		return code
-	}
-	defer done()
-	a := &app.App{Repo: opts.Repo, Runner: &sessionRunner{p: p}, Identity: hostIdentity()}
-	if l := openActivity(cfg, opts.Repo, env); l != nil {
-		a.Activity, a.RecordFailed = l, activityFailed(env)
-	}
-	env.quiet = !cfg.UI.Explanations
-	return gitActions(ctx, a, opts.Repo, opts.Git, env)
-}
-
-// runTrustedGit is `gitbox git --mode trusted PATH OP` (D-071): one
-// operation in its own Trusted session.
-func runTrustedGit(ctx context.Context, opts *Options, cfg *config.Config, env Env) int {
-	sig := make(chan os.Signal, 2)
-	signal.Notify(sig, append(hangup(), os.Interrupt, syscall.SIGTERM)...)
-	defer signal.Stop(sig)
-	s, code := openTrusted(ctx, opts, cfg, env)
-	if s == nil {
-		return code
-	}
-	env.quiet = !cfg.UI.Explanations
-	code = untilSignal(sig, env, func(env Env) int { return gitActions(ctx, s.app(), s.target(), opts.Git, env) })
-	if c := s.close(ctx, true); c >= 0 && code == ExitOK {
-		code = c
-	}
-	return code
-}
-
-// hangup is SIGHUP, which a closed terminal sends, unless Gitbox was
-// started with it ignored (nohup), which then stays so.
-func hangup() []os.Signal {
-	if signal.Ignored(syscall.SIGHUP) {
-		return nil
-	}
-	return []os.Signal{syscall.SIGHUP}
-}
 
 // untilSignal runs one operation of a Trusted session (PLAN 18.10). On
 // SIGINT, SIGTERM or SIGHUP nothing new starts: a question being asked is
@@ -253,6 +189,10 @@ func gitActions(ctx context.Context, a *app.App, repo string, g GitArgs, env Env
 		return runKept(ctx, a, repo, env)
 	case "forget-kept":
 		return runForgetKept(ctx, a, repo, g, env)
+	case "databases", "copy-database", "make-database":
+		return runDatabases(ctx, a, repo, g, env)
+	case "backups", "bring-back", "delete-backup":
+		return runBackups(ctx, a, repo, g, env)
 	case "diff":
 		var d *gitop.Diff
 		if d, err = a.Changes(ctx, g.Staged, g.Paths); err == nil {
@@ -418,6 +358,8 @@ func oneLine(s string) string { return textsafe.Line(s, 0) }
 // runSave is `gitbox git REPO save`: review, describe, confirm, save
 // (addendum §5.1).
 func runSave(ctx context.Context, a *app.App, g GitArgs, env Env) int {
+	in := bufio.NewReader(env.Stdin)
+	saveInEditor(ctx, a, in, env)
 	plan, err := a.PlanCheckpoint(ctx, g.Paths)
 	if err != nil {
 		showProblem(env.Stderr, err)
@@ -441,7 +383,6 @@ func runSave(ctx context.Context, a *app.App, g GitArgs, env Env) int {
 		sayln(w, "\nChanges to files Git already tracks:")
 		showDiff(w, plan.Diff, false)
 	}
-	in := bufio.NewReader(env.Stdin)
 	message := g.Message
 	if message == "" {
 		sayf(w, "\nDescribe the checkpoint [%s]: ", oneLine(plan.Suggestion))
@@ -469,6 +410,35 @@ func runSave(ctx context.Context, a *app.App, g GitArgs, env Env) int {
 	}
 	sayf(w, "Saved checkpoint %s. It is on this computer only until you upload it.\n", short(saved.ID))
 	return ExitOK
+}
+
+// saveInEditor offers to save what the user's editor has not saved, and
+// says what a checkpoint then still lacks.
+func saveInEditor(ctx context.Context, a *app.App, in *bufio.Reader, env Env) {
+	s := a.EditorState(ctx)
+	tell := func() {
+		for _, l := range s.Words() {
+			sayln(env.Stdout, oneLine(l))
+		}
+	}
+	tell()
+	if len(s.Unsaved) > 0 {
+		sayf(env.Stdout, "Save in %s first? [Y/n] ", s.Name)
+		line, _ := in.ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(line)); a != "" && a != "y" && a != "yes" {
+			sayln(env.Stdout, app.EditorOnly)
+			return
+		}
+		var err error
+		if s, err = a.SaveInEditor(ctx); err != nil {
+			showProblem(env.Stderr, err)
+			return
+		}
+		tell()
+	}
+	if !s.Clear() {
+		sayln(env.Stdout, app.EditorOnly)
+	}
 }
 
 // runUpload reviews and uploads the current branch (PLAN 13.4). The plan
@@ -614,23 +584,9 @@ func confirm(env Env, question string) bool {
 	return a == "y" || a == "yes"
 }
 
-// hostIdentity is the user's name and email from the host's global Git
-// configuration: the user's own file, never the workspace (D-022), read
-// with no repository in reach. Nil when either is unset or unusable.
-func hostIdentity() *gitop.Identity {
-	get := func(key string) string {
-		c := exec.Command("git", "config", "--global", "--get", key)
-		c.Dir = "/"
-		c.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1")
-		out, err := c.Output()
-		if err != nil {
-			return ""
-		}
-		return strings.TrimSpace(string(out))
+func plural(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
 	}
-	id := &gitop.Identity{Name: get("user.name"), Email: get("user.email")}
-	if !id.Valid() {
-		return nil
-	}
-	return id
+	return strconv.Itoa(n) + " " + what + "s"
 }

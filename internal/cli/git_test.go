@@ -1,3 +1,5 @@
+//go:build !windows
+
 package cli
 
 import (
@@ -642,5 +644,22 @@ func TestRearrangeCommand(t *testing.T) {
 	// Settled with mine, "Add b" changes nothing any more, so it is left out.
 	if got := run("log", "--format=%s", base+"..HEAD"); got != "Add c\nChange b" {
 		t.Fatalf("after settling: %q", got)
+	}
+}
+
+func TestExplainRespectsSetting(t *testing.T) {
+	var b bytes.Buffer
+	explain(Env{}, &b, "save")
+	if b.String() != app.ExplainCheckpoint+"\n" {
+		t.Fatalf("on: %q", b.String())
+	}
+	b.Reset()
+	explain(Env{quiet: true}, &b, "save")
+	if b.Len() != 0 {
+		t.Fatalf("off: %q", b.String())
+	}
+	explain(Env{quiet: true}, &b, "reset")
+	if b.String() != app.ExplainReset+"\n" {
+		t.Fatalf("a warning was left out: %q", b.String())
 	}
 }

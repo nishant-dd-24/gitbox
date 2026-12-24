@@ -9,7 +9,15 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/config"
 )
 
+// asOnLinux checks the command line as Linux reads it, on every system.
+func asOnLinux(t *testing.T) {
+	old := defaultMode
+	defaultMode = ModeIsolated
+	t.Cleanup(func() { defaultMode = old })
+}
+
 func TestParseModeValid(t *testing.T) {
+	asOnLinux(t)
 	cases := []struct {
 		args             []string
 		cmd              Command
@@ -52,6 +60,7 @@ func TestParseModeValid(t *testing.T) {
 }
 
 func TestParseModeInvalid(t *testing.T) {
+	asOnLinux(t)
 	cases := []struct {
 		args []string
 		want string // a phrase the refusal must hold
@@ -137,5 +146,51 @@ func TestTrustedEveryCommandRuns(t *testing.T) {
 			!(strings.Contains(errb.String(), "no-such-repo") || strings.Contains(errb.String(), "refusing to run as root")) {
 			t.Errorf("%q: %d %q", args, code, errb.String())
 		}
+	}
+}
+
+// Managed Mode's operand is OWNER/REPO or the project's folder, however
+// Windows writes it (D-086).
+func TestParseManaged(t *testing.T) {
+	for _, c := range []struct {
+		args       []string
+		repo, path string
+	}{
+		{[]string{"octo/WebShop"}, "octo/WebShop", ""},
+		{[]string{`C:\src\WebShop`}, "", `C:\src\WebShop`},
+		{[]string{`C:/src/WebShop`}, "", `C:/src/WebShop`},
+		{[]string{`src\WebShop`}, "", `src\WebShop`},
+		{[]string{"."}, "", "."},
+		{[]string{"ui", "octo/WebShop", "--web"}, "octo/WebShop", ""},
+		{[]string{"git", `.\WebShop`, "status"}, "", `.\WebShop`},
+		{[]string{"activity", "octo/WebShop"}, "octo/WebShop", ""},
+		{nil, "", ""}, // asks which one
+		{[]string{"recover", "list"}, "", ""},
+		{[]string{"recover", "list", `C:\src\WebShop`}, "", `C:\src\WebShop`},
+	} {
+		o, err := Parse(append(c.args, "--mode", "managed"))
+		if err != nil {
+			t.Errorf("%q: %v", c.args, err)
+			continue
+		}
+		repo := o.Repo + o.Recover.Repo
+		if o.ModeName() != ModeManaged || repo != c.repo || o.TrustedPath != c.path {
+			t.Errorf("%q: mode %s, repo %q, path %q", c.args, o.ModeName(), repo, o.TrustedPath)
+		}
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"default"}, "needs a project"}, {[]string{"WebShop"}, "neither OWNER/REPO nor a folder"},
+		{[]string{"edit", "o/r"}, "no place in Managed Mode"}, {[]string{"o/r", "--podman"}, "no sandbox"},
+		{[]string{"o/r", "--profile", "strict"}, "no sandbox"}, {[]string{"o/r", "--sign-in-every-time"}, "--mode trusted"},
+	} {
+		if _, err := Parse(append([]string{"--mode", "managed"}, c.args...)); !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: %v, want %q", c.args, err, c.want)
+		}
+	}
+	if _, err := Parse([]string{"--mode", "managed", "o/r", "--", "cmd"}); !errors.Is(err, ErrUsage) {
+		t.Errorf("a command to run: %v", err)
 	}
 }

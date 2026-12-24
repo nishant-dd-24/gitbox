@@ -8,7 +8,6 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/textdiff"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
-	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
 const (
@@ -17,10 +16,10 @@ const (
 )
 
 // recoverDiff implements `gitbox recover diff` (PLAN 12.6): what differs
-// between a snapshot and the workspace now, or another snapshot, with a
+// between a snapshot and the workspace now (at path), or another snapshot, with a
 // line diff of text files. It only reads. Everything it prints from the
 // files passes through textsafe, so a file cannot act on the terminal.
-func recoverDiff(r RecoverArgs, key string, in *recovery.Info, stores map[string]*recovery.Store, mgr *workspace.Manager, w io.Writer) error {
+func recoverDiff(r RecoverArgs, key string, in *recovery.Info, stores map[string]*recovery.Store, path string, w io.Writer) error {
 	if in.Status != recovery.StatusOK {
 		return fmt.Errorf("snapshot %s is %s (%s); it cannot be compared", in.ID, in.Status, in.Problem)
 	}
@@ -45,7 +44,6 @@ func recoverDiff(r RecoverArgs, key string, in *recovery.Info, stores map[string
 		sayf(w, "snapshot %s (%s) compared with snapshot %s (%s)\n", a.ID, key, in2.ID, key2)
 		readB = func(c recovery.Change) ([]byte, bool, error) { return st2.ReadBlob(c.B, diffFileLimit) }
 	} else {
-		path := mgr.Path(workspace.ID{Repo: key})
 		var err error
 		changes, err = recovery.CompareWorkspace(a, path)
 		if err != nil {

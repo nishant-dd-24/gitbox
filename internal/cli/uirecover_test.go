@@ -1,3 +1,5 @@
+//go:build !windows
+
 package cli
 
 import (
@@ -34,7 +36,7 @@ func TestUIRecovery(t *testing.T) {
 	}
 
 	var notes bytes.Buffer
-	u := &uiRecovery{mgr: mgr, key: "hello", env: Env{Stdin: strings.NewReader(""), Stdout: &bytes.Buffer{}, Stderr: &notes}}
+	u := uiRecoveryOf(mgr, "hello", Env{Stdin: strings.NewReader(""), Stdout: &bytes.Buffer{}, Stderr: &notes})
 	st, err := u.State()
 	if err != nil {
 		t.Fatal(err)

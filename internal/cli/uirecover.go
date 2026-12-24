@@ -8,32 +8,27 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"github.com/nishant-dd-24/gitbox/internal/tui"
-	"github.com/nishant-dd-24/gitbox/internal/workspace"
 )
 
 // uiRecovery gives the terminal interface one workspace's recovery
 // snapshots (PLAN 15.4) through the same functions as 'gitbox recover':
 // what it restores, discards and records is what the command does.
 type uiRecovery struct {
-	mgr *workspace.Manager
-	key string
-	env Env // Stderr is the TUI's notes
-}
-
-func (u *uiRecovery) store() (*recovery.Store, error) {
-	stores, err := recovery.Stores(u.mgr.StateDir)
-	if err != nil {
-		return nil, err
-	}
-	return stores[u.key], nil
+	place place
+	env   Env // Stderr is the TUI's notes
+	// store is the workspace's store, or nil while it has none.
+	store func() (*recovery.Store, error)
+	// interrupted are its sessions that ended without finishing.
+	interrupted func() ([]recovery.Interrupted, error)
 }
 
 // whyWords says why a snapshot was taken.
 var whyWords = map[string]string{
-	recovery.ReasonSessionEnd:  "taken when a session ended",
-	recovery.ReasonPeriodic:    "taken during a session",
-	recovery.ReasonInterrupted: tui.WhyInterrupted,
-	recovery.ReasonBeforeGitOp: "taken before a Git operation",
+	recovery.ReasonSessionStart: "taken when a session started",
+	recovery.ReasonSessionEnd:   "taken when a session ended",
+	recovery.ReasonPeriodic:     "taken during a session",
+	recovery.ReasonInterrupted:  tui.WhyInterrupted,
+	recovery.ReasonBeforeGitOp:  "taken before a Git operation",
 }
 
 func (u *uiRecovery) State() (*tui.RecoveryState, error) {
@@ -51,14 +46,11 @@ func (u *uiRecovery) State() (*tui.RecoveryState, error) {
 			out.Snapshots = append(out.Snapshots, uiSnapshot(all[i]))
 		}
 	}
-	interrupted, err := recovery.ScanJournals(u.mgr.StateDir)
+	interrupted, err := u.interrupted()
 	if err != nil {
 		return nil, err
 	}
 	for _, i := range interrupted {
-		if k, err := repoKey(i.Repo); err != nil || k != u.key {
-			continue
-		}
 		line := fmt.Sprintf("A session that started %s ended without finishing; it recorded %d snapshots.",
 			i.Started.Local().Format("2006-01-02 15:04"), len(i.Snapshots))
 		if i.Torn || i.Dirty {
@@ -93,6 +85,9 @@ func uiSnapshot(in recovery.Info) tui.Snapshot {
 	var notes []string
 	if sensitive > 0 {
 		notes = append(notes, fmt.Sprintf("%d look like secrets", sensitive))
+	}
+	if n := unsavedIn(m); n > 0 {
+		notes = append(notes, fmt.Sprintf("%d as typed, not saved in Visual Studio", n))
 	}
 	if len(m.Skipped) > 0 {
 		notes = append(notes, fmt.Sprintf("%d left out", len(m.Skipped)))
@@ -133,7 +128,7 @@ func (u *uiRecovery) Details(id string) ([]string, error) {
 		return nil, err
 	}
 	var b bytes.Buffer
-	if err := recoverShow(u.key, in, &b); err != nil {
+	if err := recoverShow(u.place.key, in, &b); err != nil {
 		return nil, err
 	}
 	return strings.Split(strings.TrimRight(b.String(), "\n"), "\n"), nil
@@ -144,7 +139,7 @@ func (u *uiRecovery) Restore(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return restoreSnapshot(u.mgr, u.key, in, st, "", u.env)
+	return restoreSnapshot(u.place, in, st, "")
 }
 
 // Discard discards a snapshot the screen confirmed: the user typed the
@@ -157,7 +152,7 @@ func (u *uiRecovery) Discard(id string) error {
 	var out bytes.Buffer
 	env := u.env
 	env.Stdout = &out
-	if err := recoverDiscard(RecoverArgs{Yes: true}, u.key, in, st, u.mgr, env); err != nil {
+	if err := recoverDiscard(RecoverArgs{Yes: true}, u.place, in, st, env); err != nil {
 		return err
 	}
 	// What it says beyond "discarded" (contents removed later) is a note.

@@ -7,6 +7,7 @@ import (
 )
 
 func TestParseValid(t *testing.T) {
+	asOnLinux(t)
 	cases := []struct {
 		args []string
 		want Options
@@ -97,20 +98,6 @@ func TestCommandString(t *testing.T) {
 	for c := CmdRun; c <= CmdPanic; c++ {
 		if c.String() == "unknown" {
 			t.Errorf("command %d has no name", c)
-		}
-	}
-}
-
-func TestInstallScriptsChoice(t *testing.T) {
-	for _, c := range []struct {
-		flag, profile string
-		want          bool
-	}{
-		{"", "strict", false}, {"", "standard", true},
-		{"on", "strict", true}, {"off", "standard", false},
-	} {
-		if got := installScripts(c.flag, c.profile); got != c.want {
-			t.Errorf("installScripts(%q, %q) = %v, want %v", c.flag, c.profile, got, c.want)
 		}
 	}
 }
