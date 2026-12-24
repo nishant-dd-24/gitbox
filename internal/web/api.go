@@ -48,6 +48,8 @@ type Workspace interface {
 	Resolve(ctx context.Context, paths []string, take string) (*gitop.Status, error)
 	FinishCombine(ctx context.Context) (*gitop.Saved, error)
 	AbortCombine(ctx context.Context) (*gitop.Saved, error)
+	Around(ctx context.Context, st *gitop.Status) (last *gitop.Commit, news []gitop.Commit, err error)
+	Me() string
 }
 
 // Options are what the command line hands the web interface.
@@ -78,6 +80,9 @@ type Options struct {
 	WatchEvery time.Duration
 	// Editor, when set, is asked what it has not saved, and to save it.
 	Editor *app.EditorLink
+	// Paused, when set, is asked when the status cannot be read: the folder
+	// in which another program made a history of its own, or "".
+	Paused func() string
 	// Idle and SinceInput are for the Server that serves the page: how long
 	// it stays open, and for how long nobody has touched this PC (Managed
 	// Mode; D-087 c). Zero and nil are the Server's own rule.
@@ -143,6 +148,7 @@ type API struct {
 	plans     map[string]*plan
 	ending    bool
 	draft     string // the message being written, for a page opened again
+	seen      seen   // what the state in words was made of last
 
 	op   sync.Mutex // one operation at a time, as in the TUI
 	busy string     // what is running, under mu
@@ -282,6 +288,7 @@ func (a *API) ShowSignIn(c *SignInCode) {
 func (a *API) ShowBackup() {
 	if b := a.backupOut(); b != nil {
 		a.publish("backup", b)
+		a.restate()
 	}
 }
 
@@ -338,6 +345,7 @@ func (a *API) backupSignIn(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	a.runs.Add(1)
+	a.seen.later = false
 	a.mu.Unlock()
 	go func() {
 		defer a.runs.Done()
@@ -361,6 +369,10 @@ func (a *API) signInLater(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	a.o.Backup.Later()
+	a.mu.Lock()
+	a.seen.later = true
+	a.mu.Unlock()
+	a.restate()
 	writeJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -758,7 +770,7 @@ func (a *API) editor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := a.o.Editor.State(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{"words": editorWords(s), "unsaved": len(s.Unsaved)})
+	writeJSON(w, http.StatusOK, a.editorOut(s))
 }
 
 func (a *API) editorSave(w http.ResponseWriter, _ *http.Request) {
@@ -775,7 +787,7 @@ func (a *API) editorSave(w http.ResponseWriter, _ *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"words": editorWords(s), "unsaved": len(s.Unsaved)})
+	writeJSON(w, http.StatusOK, a.editorOut(s))
 }
 
 // setDraft keeps the message that is being written, until a checkpoint has it
@@ -905,8 +917,12 @@ func fileCode(f gitop.File) string {
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	s, err := a.o.App.Status(r.Context())
 	if err != nil {
-		a.fail(w, err)
-		return
+		if n := a.paused(); n != nil {
+			s = &gitop.Status{}
+		} else {
+			a.fail(w, err)
+			return
+		}
 	}
 	files := make([]fileJSON, 0, len(s.Files))
 	for _, f := range s.Files {
@@ -929,10 +945,12 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	combining := a.combining(r.Context(), s)
 	writeJSON(w, http.StatusOK, map[string]any{
+		"next":   a.next(r.Context(), s, combining, err != nil),
 		"branch": textsafe.Line(s.Branch, 200), "head": s.Head, "upstream": textsafe.Line(s.Upstream, 200),
 		"ahead": s.Ahead, "behind": s.Behind, "sync": a.words(app.Sync(s)), "fresh": fresh(s),
-		"files": files, "middle": middle, "combining": a.combining(r.Context(), s),
+		"files": files, "middle": middle, "combining": combining,
 	})
 }
 
@@ -1248,6 +1266,7 @@ func (a *API) begin(w http.ResponseWriter, what string) bool {
 func (a *API) finish() {
 	a.mu.Lock()
 	a.busy = ""
+	a.seen.key = "" // it may have changed the history
 	a.publishLocked("busy", "")
 	a.mu.Unlock()
 	a.runs.Done()
@@ -1556,6 +1575,7 @@ func (a *API) run(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lines, err := p.run(a.opContext(), in.Text)
+	a.asked(p.op, err)
 	if err != nil {
 		// Refused before anything was done, for want of a sign-in: the
 		// review holds for after it. That nothing has changed since is

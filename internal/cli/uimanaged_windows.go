@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -88,7 +89,7 @@ func (s *managedSession) web(ctx context.Context, stop func(), opts *Options, se
 		Trusted: s.view(), Watch: func() (string, error) { return a.Seen(ctx) }, Editor: editorOf(a),
 		Activity: s.readHistory, Recovery: s.recovery(s.env),
 		Sandbox: noSandbox, End: stop, Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
-		Before: s.before,
+		Before: s.before, Paused: s.otherHistory,
 		Last: func(ctx context.Context) ([]string, bool) {
 			w := s.finish(ctx)
 			lines := w.lines
@@ -109,6 +110,16 @@ func (s *managedSession) web(ctx context.Context, stop func(), opts *Options, se
 		})
 		go s.askForSignIn(ctx)
 	})
+}
+
+// otherHistory is the folder of the project in which another program made a
+// history of its own, "" without one.
+func (s *managedSession) otherHistory() string {
+	t, err := s.Project.Look()
+	if err != nil || len(t.Repositories) == 0 {
+		return ""
+	}
+	return filepath.Dir(filepath.Join(s.Project.Folder, t.Repositories[0]))
 }
 
 // editorOf is what the interfaces show of Visual Studio.

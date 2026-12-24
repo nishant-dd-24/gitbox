@@ -35,6 +35,8 @@ type fakeWS struct {
 	unsaved app.EditorState            // what the editor holds
 	took    []string                   // conflicted files settled, and how
 	backup  backupRig
+	around  int   // how often the history was read for the state in words
+	stErr   error // when set, Status fails with it
 	getErr  error // when set, GetLatestNow fails with it
 }
 
@@ -97,6 +99,19 @@ func (f *fakeWS) AbortCombine(ctx context.Context) (*gitop.Saved, error) {
 	return &gitop.Saved{ID: "0123456789abcdef0123456789abcdef01234567", Branch: "main"}, nil
 }
 
+func (f *fakeWS) Around(ctx context.Context, st *gitop.Status) (*gitop.Commit, []gitop.Commit, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.around++
+	var news []gitop.Commit
+	if st.Behind > 0 {
+		news = []gitop.Commit{{ID: "eeeeeeeeee", Subject: "Teammate's page", Author: "Rohan Iyer"}}
+	}
+	return &gitop.Commit{ID: "dddddddddddd", Subject: "Old work", Author: "Asha Kulkarni", When: time.Now().Unix()}, news, nil
+}
+
+func (f *fakeWS) Me() string { return "Asha Kulkarni" }
+
 func (f *fakeWS) editor() *app.EditorLink {
 	return &app.EditorLink{Name: "Visual Studio",
 		State: func(context.Context) app.EditorState { f.mu.Lock(); defer f.mu.Unlock(); return f.unsaved },
@@ -112,6 +127,9 @@ func (f *fakeWS) editor() *app.EditorLink {
 func (f *fakeWS) Status(ctx context.Context) (*gitop.Status, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.stErr != nil {
+		return nil, f.stErr
+	}
 	s := f.st
 	return &s, nil
 }

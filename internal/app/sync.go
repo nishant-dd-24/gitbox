@@ -75,6 +75,37 @@ func (a *App) between(ctx context.Context, rev, since string) (*gitop.Log, error
 	return r.Log, nil
 }
 
+// Around lists the newest checkpoint here, nil if there is none, and those
+// that GitHub has on the branch of st and this PC does not, as last fetched.
+func (a *App) Around(ctx context.Context, st *gitop.Status) (last *gitop.Commit, news []gitop.Commit, err error) {
+	if st.Head == "" {
+		return nil, nil, nil
+	}
+	l, err := a.History(ctx, "", 1)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(l.Commits) > 0 {
+		last = &l.Commits[0]
+	}
+	if st.Behind > 0 && st.Upstream != "" && st.Branch != "" {
+		l, err := a.between(ctx, "refs/remotes/"+st.Upstream, "refs/heads/"+st.Branch)
+		if err != nil {
+			return nil, nil, err
+		}
+		news = l.Commits
+	}
+	return last, news, nil
+}
+
+// Me is the name on the user's checkpoints, "" while Gitbox knows none.
+func (a *App) Me() string {
+	if id := a.identity(); id != nil {
+		return id.Name
+	}
+	return ""
+}
+
 func unsaved(st *gitop.Status) int {
 	n := 0
 	for _, f := range st.Files {
