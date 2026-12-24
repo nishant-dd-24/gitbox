@@ -134,8 +134,9 @@
     const st = S.state;
     const c = st.contract;
     if (st.trusted) {
-      // Trusted Mode works on the user's own folder; the bar says so on
-      // every view (addendum §6).
+      // Trusted and Managed Mode work on the user's own folder; the bar
+      // says so on every view (addendum §6).
+      if (st.trusted.managed) return "Managed Mode · your own folder";
       if (!c) return "Trusted Mode · your own folder · local only";
       switch (st.level) {
         case "beginner":
@@ -223,6 +224,7 @@
     S.view = v === "activity" || v === "inspector" ? v : "workbench";
     drawLedger();
     drawSignIn();
+    drawEarlier();
     loadRecovery();
     if (S.view === "workbench") drawWorkbench();
     else if (S.view === "activity") drawActivity();
@@ -233,9 +235,10 @@
 
   function drawPreflight() {
     byId("ledger").hidden = true;
-    byId("strip").hidden = true;
+    byId("strip").hidden = byId("earlier").hidden = true;
     const st = S.state;
     const blocked = st.blocked.length > 0;
+    const managed = !!(st.trusted && st.trusted.managed);
     let choice = st.level;
     const levels = el("fieldset", {},
       el("legend", { text: "How much should Gitbox show?" }),
@@ -243,7 +246,7 @@
         el("input", { type: "radio", name: "level", value: l.id, checked: l.id === st.level, onchange: () => { choice = l.id; } }),
         el("span", { class: "strong", text: l.name }),
         el("span", { class: "second", text: l.summary }))),
-      el("p", { class: "second small", text: "This changes the words and how much is shown, never what the sandbox allows. The Experience menu at the top changes it later." }));
+      el("p", { class: "second small", text: "This changes the words and how much is shown, " + (managed ? "nothing else." : "never what the sandbox allows.") + " The Experience menu at the top changes it later." }));
     const rows = st.contract
       ? el("ul", { class: "checklist" }, st.contract.rows.map((r) => el("li", {},
         el("span", { class: "mark " + (r.enforced ? "ok" : "warn"), text: r.enforced ? "PASS" : "NOT ENFORCED" }),
@@ -283,8 +286,8 @@
     const gate = el("div", { class: "gate" },
       el("header", {},
         el("h1", { class: "mono", text: "gitbox " + st.version + " · PREFLIGHT" }),
-        el("p", { text: blocked ? "No sandbox can start for " + st.repo + " on this computer as it is set up now. Gitbox does not fall back to running Git without one." : "A sandbox can start for " + st.repo + " on this computer." })),
-      st.sandbox ? el("p", {}, el("span", { class: "second", text: "Sandbox: " }), st.sandbox) : null,
+        el("p", { text: blocked ? "No sandbox can start for " + st.repo + " on this computer as it is set up now. Gitbox does not fall back to running Git without one." : managed ? "Gitbox is ready to work on " + st.repo + " in " + st.trusted.path + "." : "A sandbox can start for " + st.repo + " on this computer." })),
+      st.sandbox && !managed ? el("p", {}, el("span", { class: "second", text: "Sandbox: " }), st.sandbox) : null,
       rows,
       blocked ? el("div", { class: "problem", role: "alert" },
         el("p", { class: "what", text: "FAIL" }),
@@ -307,6 +310,15 @@
       fill(box);
       return;
     }
+    const backup = S.state && S.state.backup;
+    const later = backup ? button("Not now", async () => {
+      later.disabled = true;
+      try {
+        await api("backup/later", {});
+      } catch (e) {
+        later.disabled = false; // the code runs out by itself
+      }
+    }) : null;
     const code = el("p", { class: "code", text: c.code });
     const left = el("p", { class: "when", role: "timer", "aria-live": "off" });
     const copy = button("Copy code", async () => {
@@ -319,10 +331,11 @@
     });
     fill(box, el("section", { class: "gate", "aria-labelledby": "signin-h" },
       el("h2", { id: "signin-h", text: "Sign in to GitHub on your phone, not on this computer" }),
-      el("p", { text: "The operation that is running needs GitHub. On your phone, open this address and type the code:" }),
+      el("p", { text: (backup ? "" : "The operation that is running needs GitHub. ") + "On your phone, open this address and type the code:" }),
       el("p", { class: "uri", text: c.uri }),
       code,
-      el("div", { class: "actions" }, copy, left),
+      el("div", { class: "actions" }, copy, later, left),
+      backup ? el("p", { text: backup.explain }) : null,
       el("p", { class: "second small", text: "Gitbox goes on by itself once GitHub accepts the code. Your GitHub password is typed only on GitHub." })));
     const tick = () => {
       const s = Math.round((new Date(c.expires) - Date.now()) / 1000);
@@ -336,6 +349,133 @@
     };
     tick();
     S.tick = setInterval(tick, 1000);
+    box.hidden = false;
+  }
+
+  // ---- The backup to GitHub (Managed Mode): where it stands is beside
+  // the files, and earlier backups are above them. ----
+
+  function backupNote() {
+    const b = S.state && S.state.backup;
+    if (!b) return null;
+    const sign = button("Sign in to GitHub", async () => {
+      sign.disabled = true;
+      try {
+        await api("backup/signin", {});
+      } catch (e) {
+        sign.disabled = false;
+      }
+    });
+    sign.disabled = !!S.signIn || S.ending;
+    const out = button(S.signingOut ? "Signing out" : "Sign out of GitHub", async () => {
+      S.signingOut = true;
+      drawRail();
+      let b = null;
+      let failed = null;
+      try {
+        b = (await api("backup/signout", {})).backup;
+      } catch (e) {
+        failed = e;
+      }
+      S.signingOut = false;
+      gotBackup(b || S.state.backup);
+      const here = byId("backup-note");
+      if (failed && here) here.append(problem(failed));
+    });
+    out.disabled = !!S.signingOut || S.ending;
+    return el("div", { id: "backup-note", class: "editor-note", role: b.safe ? null : "status" },
+      b.words.map((w) => el("p", { class: (b.safe ? "second" : "warn") + " small", text: w })),
+      b.signIn ? el("div", { class: "actions" }, sign) : null,
+      b.signOut ? el("div", { class: "actions" }, out) : null);
+  }
+
+  // ---- Databases (Managed Mode): Git ignores them, and a copy is a file
+  // like any other. ----
+
+  async function loadDatabases() {
+    if (!S.state || !S.state.databases || S.view !== "workbench") return;
+    try {
+      S.databases = (await api("databases")).databases;
+    } catch {
+      return; // the next look asks again
+    }
+    if (S.view === "workbench" && S.status) drawRail();
+  }
+
+  function databaseNote() {
+    const all = S.databases || [];
+    if (!all.length) return null;
+    return el("div", { class: "editor-note" }, all.map((d) => {
+      const working = S.databaseBusy === d.path;
+      const b = button(working ? "Working" : d.do, async () => {
+        S.databaseBusy = d.path;
+        S.databaseProblem = null;
+        drawRail();
+        try {
+          await api("database", { path: d.path, make: !d.here });
+        } catch (e) {
+          S.databaseProblem = { path: d.path, e };
+        }
+        S.databaseBusy = null;
+        await loadDatabases();
+        await loadStatus();
+      });
+      b.disabled = !!S.databaseBusy || !!S.busy || S.ending;
+      const failed = S.databaseProblem;
+      return [el("p", { class: "second small", text: d.words }),
+        failed && failed.path === d.path ? problem(failed.e) : null,
+        el("div", { class: "actions" }, b)];
+    }).flat());
+  }
+
+  function gotBackup(b) {
+    S.state.backup = b;
+    drawEarlier();
+    if (S.view === "workbench" && S.status) drawRail();
+  }
+
+  function drawEarlier() {
+    const box = byId("earlier");
+    const b = S.state && S.state.backup;
+    const e = b && b.earlier[0];
+    const told = S.earlier || {};
+    if (S.ending || S.view === "preflight" || S.view === "end" || (!e && !told.lines)) {
+      box.hidden = true;
+      return;
+    }
+    const act = (path) => async () => {
+      S.earlier = { id: e.id, working: true };
+      drawEarlier();
+      try {
+        const r = await api(path, { id: e.id });
+        S.earlier = { lines: r.lines };
+        if (r.backup) S.state.backup = r.backup;
+      } catch (x) {
+        S.earlier = { id: e.id, problem: x };
+      }
+      drawEarlier();
+    };
+    const set = (v) => () => {
+      S.earlier = v;
+      drawEarlier();
+    };
+    if (told.lines) {
+      fill(box, el("div", { class: "strip-text", role: "status" }, lines(told.lines)), el("div", { class: "actions" }, button("Close", set(null))));
+      box.hidden = false;
+      return;
+    }
+    const mine = told.id === e.id ? told : {};
+    const others = b.earlier.length - 1;
+    const bring = button(mine.working ? "Working" : "Bring it back", act("backup/bring"));
+    const del = e.local ? button("Keep the saved version", act("backup/delete")) : button("Delete the backup", set({ id: e.id, sure: true }));
+    const sure = button("Delete it for good", act("backup/delete"), "danger");
+    for (const x of [bring, del, sure]) x.disabled = !!mine.working || !!S.busy;
+    fill(box,
+      el("div", { class: "strip-text" },
+        el("p", {}, e.words, others > 0 ? el("span", { class: "second", text: " " + plural(others, "older backup") + " after this one." }) : null),
+        mine.sure ? el("p", { class: "danger", text: "This deletes the backup on GitHub. Nobody can bring it back after that." }) : null,
+        mine.problem ? problem(mine.problem) : null),
+      mine.sure ? el("div", { class: "actions" }, sure, button("Keep it", set(null))) : el("div", { class: "actions" }, bring, del));
     box.hidden = false;
   }
 
@@ -359,7 +499,7 @@
   function drawStrip() {
     const box = byId("strip");
     const r = S.recovery;
-    if (!r || S.ending || S.view === "preflight" || r.outstanding === 0) {
+    if (!r || S.ending || S.view === "preflight" || S.view === "end" || r.outstanding === 0) {
       box.hidden = true;
       return;
     }
@@ -367,7 +507,8 @@
     let text = "Nothing has been lost. ";
     if (r.snapshots.length) {
       text += "Gitbox kept " + plural(r.snapshots.length, "recovery snapshot") + " of your files on this computer";
-      text += s && when(s.when) ? "; the newest usable one is from " + when(s.when) + "." : ".";
+      const which = s && s.why === "kept from an interrupted session" ? "the one from an interrupted session" : "the newest usable one";
+      text += s && when(s.when) ? "; " + which + " is from " + when(s.when) + "." : ".";
     }
     fill(box, 
       el("p", {}, text, r.interrupted.map((l) => el("span", { class: "second", text: " " + l }))),
@@ -460,6 +601,7 @@
     syncPaneTabs();
     if (S.review) drawReview();
     loadStatus();
+    loadEditor();
   }
 
   async function loadStatus() {
@@ -482,6 +624,45 @@
     drawRail();
     drawActions();
     if (S.paneMode === "diff") loadDiff();
+    loadDatabases();
+  }
+
+  // What the user's editor has not saved. Typing changes nothing on the
+  // disk that Gitbox could watch, so it asks when the page is looked at.
+  async function loadEditor() {
+    if (!S.state || !S.state.editor || S.view !== "workbench") return;
+    try {
+      S.editor = await api("editor");
+    } catch {
+      return; // the next look asks again
+    }
+    if (S.view === "workbench" && S.status) drawRail();
+  }
+
+  function editorButton(then) {
+    const b = button("Save in " + S.state.editor, async () => {
+      b.disabled = true;
+      b.textContent = "Saving in " + S.state.editor;
+      try {
+        S.editor = await api("editor/save", {});
+        S.editorProblem = null;
+      } catch (e) {
+        S.editorProblem = e;
+      }
+      await loadStatus();
+      if (then) then();
+    });
+    b.disabled = !!S.busy || S.ending;
+    return b;
+  }
+
+  function editorNote(then) {
+    const e = S.editor;
+    if (!e || (!e.words.length && !S.editorProblem)) return null;
+    return el("div", { class: "editor-note", role: "status" },
+      e.words.map((w) => el("p", { class: "warn small", text: w })),
+      S.editorProblem ? problem(S.editorProblem) : null,
+      e.unsaved ? el("div", { class: "actions" }, editorButton(then)) : null);
   }
 
   function drawRail() {
@@ -491,7 +672,9 @@
     fill(head, 
       el("p", { class: "branch", text: st.branch || "Not on a branch" }),
       el("p", { class: "second small", text: st.sync }),
-      st.middle ? el("p", { class: "warn small", text: st.middle }) : null);
+      st.middle ? el("p", { class: "warn small", text: st.middle }) : null,
+      editorNote(),
+      backupNote(), databaseNote());
     const tab = byId("tab-files");
     if (tab) tab.textContent = "Files (" + st.files.length + ")";
     const box = byId("files");
@@ -612,7 +795,7 @@
     const back = button("Go back", backToChanges);
     yes.addEventListener("click", async () => {
       yes.disabled = back.disabled = true;
-      fill(slot, el("p", { class: "second", text: S.state.trusted ? "Running. Git runs as you; an upload or fetch gets a sandbox of its own." : "Running. Each operation gets its own sandbox, taken apart when it ends." }));
+      fill(slot, el("p", { class: "second", text: S.state.trusted && S.state.trusted.managed ? "Running. Git finishes what it has begun, even if this page is closed." : S.state.trusted ? "Running. Git runs as you; an upload or fetch gets a sandbox of its own." : "Running. Each operation gets its own sandbox, taken apart when it ends." }));
       try {
         const r = await api("run", { id: rv.id, text: msg ? msg.value : "" });
         S.review = null;
@@ -636,6 +819,7 @@
       el("h2", { id: "rv-h", text: rv.title }),
       rv.explain ? el("p", { class: "second", text: rv.explain }) : null,
       lines(rv.lines),
+      rv.editor ? el("div", { class: "actions" }, editorButton(() => startOp(rv.op))) : null,
       msg ? el("div", {}, el("label", { for: "review-msg", text: beginner() ? "Checkpoint message" : "Commit message" }), msg) : null,
       rv.network ? el("p", { class: "second small", text: "This reaches GitHub. If Gitbox has no sign-in for it yet, a code to type on your phone appears at the top of this page." }) : null,
       rv.command ? el("p", {}, el("span", { class: "second small", text: "Git command: " }), el("code", { class: "command", text: rv.command })) : null,
@@ -849,7 +1033,7 @@
   function report() {
     const st = S.state;
     const out = ["Gitbox " + st.version + " · " + st.repo];
-    if (st.trusted) out.push("Mode: Trusted, Git as you on " + st.trusted.path);
+    if (st.trusted) out.push(st.trusted.managed ? "Mode: " + st.trusted.git : "Mode: Trusted, Git as you on " + st.trusted.path);
     out.push("Sandbox: " + (st.sandbox || "none"));
     if (st.contract) {
       out.push("Isolation contract, checked " + when(st.contract.checked) + ":");
@@ -894,12 +1078,15 @@
       el("section", { "aria-labelledby": "diag-h" }, el("h2", { id: "diag-h", text: "This computer, checked again" }),
         diag.childNodes.length ? diag : (diag.append(el("p", { class: "second small", text: "Not checked again in this session." })), diag)));
     let body = tables;
+    // Managed Mode has no sandbox, so there is nothing to list about one.
+    const managed = !!(st.trusted && st.trusted.managed);
+    if (managed) body = null;
     // A Trusted session says what it means before anything else.
     const mode = st.trusted ? el("section", { class: "lines", "aria-labelledby": "mode-h" },
-      el("h2", { id: "mode-h", text: "Trusted Mode, on " + st.trusted.path }),
+      el("h2", { id: "mode-h", text: st.trusted.name + ", on " + st.trusted.path }),
       st.trusted.facts.map((f, i) => el("p", { class: i === st.trusted.facts.length - 1 ? "warn" : "", text: f })),
-      el("p", { text: c ? "Uploads and fetches run in a sandbox (" + st.sandbox + ") that holds only a copy made for them." : "This repository has no GitHub repository, so nothing is uploaded or fetched." })) : null;
-    if (beginner()) {
+      st.trusted.managed ? null : el("p", { text: c ? "Uploads and fetches run in a sandbox (" + st.sandbox + ") that holds only a copy made for them." : "This repository has no GitHub repository, so nothing is uploaded or fetched." })) : null;
+    if (beginner() && !managed) {
       const on = c ? c.rows.filter((r) => r.enforced).length : 0;
       const done = st.teardowns.filter((t) => t.destroyed).length;
       body = el("div", { class: "lines" },
@@ -920,7 +1107,7 @@
     });
     const pane = el("div", { class: "pane" },
       el("header", { class: "actions" },
-        el("h1", { class: "mono", text: "ISOLATION CONTRACT · VERIFIED AT " + (c ? when(c.checked) || "an unrecorded time" : "never") }), rerun),
+        el("h1", { class: "mono", text: managed ? "THIS SESSION" : "ISOLATION CONTRACT · VERIFIED AT " + (c ? when(c.checked) || "an unrecorded time" : "never") }), rerun),
       mode, body,
       el("section", { "aria-labelledby": "log-h", class: "lines" },
         el("h2", { id: "log-h", text: "Session log" }),
@@ -934,13 +1121,14 @@
   async function askEnd() {
     if (S.ending) return;
     S.view = "end";
-    byId("strip").hidden = true;
+    byId("strip").hidden = byId("earlier").hidden = true;
     if (!byId("ledger").hidden) drawLedger();
     const gate = el("div", { class: "gate" }, el("h1", { text: "End this session" }), el("p", { class: "second", role: "status", text: "Reading what is not saved." }));
     setMain(gate);
     focusHeading(gate);
     let r;
     try {
+      if (S.state.editor) S.editor = await api("editor");
       r = await api("end", { confirm: false });
     } catch (e) {
       fill(gate, el("h1", { text: "End this session" }), problem(e), el("div", { class: "actions" }, button("Keep working", keepWorking)));
@@ -948,9 +1136,48 @@
     }
     if (S.view !== "end") return;
     const go = button("End session", confirmEnd, "primary");
-    fill(gate, el("h1", { text: "End this session" }), lines(r.lines),
+    fill(gate, el("h1", { text: "End this session" }), editorNote(askEnd), lines(r.lines),
       el("p", { class: "second", text: "Ending stops this web interface and removes its sign-in file. The workspace and its files stay on this computer." }),
-      el("div", { class: "actions" }, go, button("Keep working", keepWorking)));
+      el("div", { class: "actions" }, go, button("Keep working", keepWorking)),
+      S.state.removable ? el("section", { class: "lines" },
+        el("p", { text: "Finished with this project here? Gitbox can take it off this PC once GitHub has all of it." }),
+        el("div", { class: "actions" }, button("See what would be removed", askRemove))) : null);
+    focusHeading(gate);
+  }
+
+  // ---- Taking the project off this PC (Managed Mode). ----
+
+  async function askRemove() {
+    S.view = "end";
+    const title = "Remove the project from this PC";
+    const gate = el("div", { class: "gate" }, el("h1", { text: title }), el("p", { class: "second", role: "status", text: "Bringing your work to GitHub, and looking at what is only on this PC." }));
+    setMain(gate);
+    focusHeading(gate);
+    let r;
+    try {
+      r = await api("remove", { confirm: false });
+    } catch (e) {
+      fill(gate, el("h1", { text: title }), problem(e),
+        el("div", { class: "actions" }, button("Check again", askRemove), button("Keep the project", askEnd)));
+      focusHeading(gate);
+      return;
+    }
+    if (S.view !== "end" || S.ending) return;
+    const stay = button("Keep the project", askEnd);
+    const go = button(r.risky ? "Remove it and lose these files" : "Remove from this PC", async () => {
+      go.disabled = stay.disabled = true;
+      go.textContent = "Removing";
+      try {
+        await api("remove", { confirm: true });
+      } catch (e) {
+        fill(gate, el("h1", { text: title }), problem(e),
+          el("div", { class: "actions" }, button("Check again", askRemove), button("Keep the project", askEnd)));
+        focusHeading(gate);
+        return;
+      }
+      confirmEnd(true);
+    }, "danger");
+    fill(gate, el("h1", { text: title }), lines(r.lines), el("div", { class: "actions" }, go, stay));
     focusHeading(gate);
   }
 
@@ -963,9 +1190,14 @@
   // The stream's "ending" event usually arrives before the answer to
   // this request; this tab then waits for the answer, which lists the
   // steps, rather than saying another tab ended the session.
-  async function confirmEnd() {
+  async function confirmEnd(removed) {
     let r;
     S.endAsked = true;
+    if (S.state.backup && removed !== true) {
+      const gate = el("div", { class: "gate" }, el("h1", { text: "Ending the session" }), el("p", { role: "status", text: "Making a last copy of your work, and backing it up to GitHub if you are signed in. Leave this page open." }));
+      setMain(gate);
+      focusHeading(gate);
+    }
     try {
       r = await api("end", { confirm: true });
     } catch (e) {
@@ -977,18 +1209,18 @@
       drawEnding(null, true); // no answer: Gitbox may already have stopped
       return;
     }
-    drawEnding(r.steps || null, true);
+    drawEnding(r.steps || null, true, r.last);
   }
 
   // drawEnding shows the last steps as PENDING and marks one done only
   // when the page sees it: when Gitbox stops answering.
-  function drawEnding(steps, mine) {
+  function drawEnding(steps, mine, last) {
     if (S.endingShown) return;
     S.ending = S.endingShown = true;
     clearInterval(S.tick);
     if (S.events) S.events.close();
     byId("ledger").hidden = true;
-    byId("strip").hidden = true;
+    byId("strip").hidden = byId("earlier").hidden = true;
     byId("signin").hidden = true;
     const marks = [];
     const list = steps ? el("ol", { class: "checklist" }, steps.map((s) => {
@@ -999,6 +1231,7 @@
     const said = el("p", { role: "status", class: "second", text: "Waiting for Gitbox to stop answering." });
     const gate = el("div", { class: "gate" }, el("h1", { text: "Ending the session" }),
       steps ? null : el("p", { text: mine ? "This session is ending." : "This session is ending; it was ended from another tab or the terminal." }),
+      last && last.length ? lines(last) : null,
       list, said);
     setMain(gate);
     focusHeading(gate);
@@ -1052,7 +1285,9 @@
     on("signin", (c) => {
       S.signIn = c;
       drawSignIn();
+      if (S.state.backup) gotBackup(S.state.backup);
     });
+    on("backup", gotBackup);
     on("teardown", (t) => {
       S.state.teardowns.push(t);
       if (!t.destroyed) S.state.broken++;
@@ -1070,6 +1305,7 @@
       if (!S.busy) S.lastNote = "";
       drawBusy();
       if (S.view === "workbench") drawActions();
+      drawEarlier();
       if (was && !S.busy && !S.ending) {
         loadRecovery();
         if (S.view === "workbench") loadStatus();
@@ -1107,6 +1343,8 @@
     }
     if (S.state.ending) return drawEnding(null);
     openEvents();
+    // The user comes back from the editor to this page.
+    window.addEventListener("focus", loadEditor);
     window.addEventListener("hashchange", () => {
       if (!S.ending && S.view !== "preflight") route();
     });

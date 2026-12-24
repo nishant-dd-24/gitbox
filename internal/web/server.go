@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 )
 
 // The server (PLAN 16.1, 16.1a; D-032, D-049, D-068). It listens only on
@@ -103,7 +105,7 @@ func Listen(cfg Config) (*Server, error) {
 	}
 	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)))
 	if err != nil {
-		if cfg.Port != 0 && errors.Is(err, syscallEADDRINUSE) {
+		if cfg.Port != 0 && portInUse(err) {
 			return nil, fmt.Errorf("127.0.0.1:%d: %w; no other port is tried", cfg.Port, ErrPortInUse)
 		}
 		return nil, err
@@ -216,7 +218,8 @@ func (s *Server) issue() error {
 }
 
 // writeLaunch writes the page that signs the browser in. The token is
-// in the file (0600, in a 0700 directory), never in a URL or on a
+// in the file (0600, in a 0700 directory; on Windows with the same
+// meaning in its access list), never in a URL or on a
 // command line (D-068).
 func writeLaunch(path, host, token string) error {
 	page := `<!doctype html>
@@ -228,10 +231,18 @@ func writeLaunch(path, host, token string) error {
 </form><script>document.getElementById("f").submit()</script></body></html>
 `
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(page), 0o600); err != nil {
+	f, err := fsafe.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, err = f.WriteString(page)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return fsafe.Replace(tmp, path)
 }
 
 // spend forgets the token and code and removes the launch file.

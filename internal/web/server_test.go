@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
 
 type clock struct {
@@ -101,13 +103,7 @@ var tokenRE = regexp.MustCompile(`name="t" value="([0-9a-f]{64})"`)
 
 func (r *rig) launchToken() string {
 	r.t.Helper()
-	fi, err := os.Stat(r.s.LaunchPath())
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0o600 {
-		r.t.Errorf("launch file mode %v", fi.Mode().Perm())
-	}
+	fsafetest.CheckPrivate(r.t, r.s.LaunchPath())
 	b, _ := os.ReadFile(r.s.LaunchPath())
 	if !strings.Contains(string(b), `action="`+r.base+`/auth"`) {
 		r.t.Errorf("launch file posts elsewhere:\n%s", b)

@@ -70,7 +70,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent-primary
 .gate header { display: grid; gap: var(--space-2); }
 .checklist li { display: grid; grid-template-columns: 6.5rem 1fr; gap: var(--space-3); padding: var(--space-1) 0; border-bottom: var(--border-width) solid var(--border-hairline); }
 .checklist .mark { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: var(--weight-semibold); font-size: var(--text-sm); }
-.problem { border-left: calc(2 * var(--border-width)) solid var(--state-danger); background: var(--bg-danger-subtle); padding: var(--space-3) var(--space-4); display: grid; gap: var(--space-1); }
+.problem { overflow-wrap: anywhere; border-left: calc(2 * var(--border-width)) solid var(--state-danger); background: var(--bg-danger-subtle); padding: var(--space-3) var(--space-4); display: grid; gap: var(--space-1); }
 .problem .what { color: var(--state-danger); font-weight: var(--weight-semibold); }
 .problem .details { font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-secondary); }
 .notice { border-left: calc(2 * var(--border-width)) solid var(--state-warn); background: var(--bg-warn-subtle); padding: var(--space-3) var(--space-4); display: grid; gap: var(--space-1); }
@@ -83,7 +83,7 @@ legend { font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 
 /* Device sign-in (spec B). */
 .signin { border-bottom: var(--border-width) solid var(--border-hairline); background: var(--accent-subtle); }
-.signin .gate { padding-top: var(--space-6); padding-bottom: var(--space-6); gap: var(--space-3); }
+.signin .gate { padding-top: var(--space-6); padding-bottom: var(--space-6); gap: var(--space-3); overflow-wrap: anywhere; }
 .code { font-family: var(--font-mono); font-size: var(--text-xl); font-weight: var(--weight-semibold); letter-spacing: 0.12em; font-variant-numeric: tabular-nums; }
 .code.expired { color: var(--ink-secondary); text-decoration: line-through; }
 .uri { font-family: var(--font-mono); overflow-wrap: anywhere; }
@@ -92,12 +92,15 @@ legend { font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 .strip { background: var(--bg-warn-subtle); border-bottom: var(--border-width) solid var(--border-hairline); padding: var(--space-2) var(--space-4);
   display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; }
 .strip p { flex: 1 1 20rem; }
+.strip-text { flex: 1 1 20rem; max-width: var(--measure-prose); display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
 
 /* Split panes (spec C, D). */
 .split { flex: 1; display: grid; grid-template-columns: var(--rail-width) minmax(0, 1fr); min-height: 0; }
 .rail { background: var(--bg-base); border-right: var(--border-width) solid var(--border-hairline); display: flex; flex-direction: column; min-height: 0; }
 .pane { background: var(--bg-elevated); min-width: 0; overflow: auto; padding: var(--space-4) var(--space-6); display: grid; align-content: start; gap: var(--space-4); }
 .rail-head { padding: var(--space-3) var(--space-4); border-bottom: var(--border-width) solid var(--border-hairline); display: grid; gap: var(--space-1); }
+.editor-note { display: grid; gap: var(--space-2); padding-top: var(--space-2); }
+.editor-note p { overflow-wrap: anywhere; }
 .rail-head .branch { font-family: var(--font-mono); font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
 .rail-section { padding: var(--space-3) var(--space-4); display: grid; gap: var(--space-2); border-bottom: var(--border-width) solid var(--border-hairline); }
 .panes-tabs { display: none; }
@@ -139,7 +142,9 @@ legend { font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 .diff-files .del { color: var(--diff-del-ink); }
 
 /* Reviews and results: lines the API wrote (D-069). */
-.lines { display: grid; gap: var(--space-1); max-width: var(--measure-prose); }
+.lines { display: grid; gap: var(--space-1); max-width: var(--measure-prose); min-width: 0; overflow-wrap: anywhere; }
+/* These can name a folder on Windows, and a browser breaks no line at "\". */
+.lines h2, .gate header p { overflow-wrap: anywhere; }
 .lines .item, .lines .commit, .lines .path { font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap: anywhere; padding-left: var(--space-4); }
 .lines .commit .id { color: var(--ink-secondary); margin-right: var(--space-2); }
 .lines .item .state { color: var(--ink-secondary); margin-right: var(--space-2); font-family: var(--font-sans); }

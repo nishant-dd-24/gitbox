@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -76,6 +78,97 @@ func TestPageDrawsEveryView(t *testing.T) {
 			o.Trusted = &uiview.Trusted{Path: "/home/ada/proj", Facts: []string{"First fact.", "Second fact.", "Third fact."}}
 			o.EditCommand = ""
 		}},
+		{name: "managed", mod: func(o *Options) {
+			o.LevelChosen = false
+			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact.", "Second fact.", "Third fact."}, Managed: true}
+			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
+		}},
+		// What Visual Studio has not saved is said beside the files and in
+		// the review, and one press saves it.
+		{name: "unsaved", mod: func(o *Options) {
+			o.Editor = o.App.(*fakeWS).editor()
+		}, ws: func(ws *fakeWS) {
+			ws.unsaved = app.EditorState{Name: "Visual Studio", Unsaved: []app.UnsavedFile{{Path: "Default.aspx.cs"}, {Path: "plain.css", Why: "it is read-only"}}}
+		}},
+		// The backup: where it stands, the sign-in that starts it, an
+		// earlier one to bring back and one to delete, and the last words.
+		{name: "backup", mod: func(o *Options) {
+			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact.", "Second fact.", "Third fact."}, Managed: true}
+			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
+			o.Backup = backupLink()
+			o.Last = func(context.Context) ([]string, bool) {
+				return []string{"NOT on GitHub: 2 files with changes in no checkpoint. It is only on this PC, in C:\\x.", "The backup did not work: Gitbox cannot reach GitHub."}, false
+			}
+		}, after: func(t *testing.T, r *apiRig) {
+			if got := strings.Join(backupCalls, " "); got != "later signin bring:one bring:one delete:two signout" {
+				t.Errorf("the page asked for %q", got)
+			}
+		}},
+		// Typing that was never saved, in copies on this PC: nobody has to
+		// be signed in for it.
+		{name: "typing", mod: func(o *Options) {
+			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact."}, Managed: true}
+			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
+			o.Backup = backupLink()
+			at := time.Date(2026, 12, 23, 9, 5, 0, 0, time.Local)
+			left := []app.EarlierBackup{{ID: "new", Time: at, Local: true, Unsaved: []string{"Default.aspx.cs", "Site.css"}}, {ID: "old", Time: at.Add(-time.Hour), Local: true, Unsaved: []string{"Site.css"}}}
+			o.Backup.State = func() app.BackupState {
+				return app.BackupState{Repo: "octo/web", Editor: "Visual Studio", Earlier: left}
+			}
+			o.Backup.BringBack = func(context.Context, string) (*gitop.Moved, error) {
+				left = left[1:]
+				return &gitop.Moved{Branch: "main"}, nil
+			}
+			o.Backup.Delete = func(context.Context, string) error { left = left[1:]; return nil }
+		}},
+		{name: "remove", mod: func(o *Options) {
+			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact."}, Managed: true}
+			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
+			o.Backup = backupLink()
+			copied, tries := false, 0
+			o.Databases = &app.DatabaseLink{
+				List: func(context.Context) ([]app.Database, error) {
+					d := app.Database{Path: "App_Data/School.mdf", Copy: "App_Data/School.bak", Here: true}
+					if copied {
+						d.Copied = time.Date(2026, 12, 24, 14, 5, 0, 0, time.Local)
+					}
+					return []app.Database{d, {Path: "App_Data/Old.mdf", Copy: "App_Data/Old.bak"}}, nil
+				},
+				Copy: func(context.Context, string) error {
+					if tries++; tries == 1 {
+						return &app.Problem{What: "There is no new copy of App_Data/School.mdf.", Safe: "The database is as it was.", Next: "Try again."}
+					}
+					copied = true
+					return nil
+				},
+				Make: func(context.Context, string) error { return nil },
+			}
+			looks, removes := 0, 0
+			o.Removal = &app.RemovalLink{
+				Look: func(context.Context) (*app.Removal, error) {
+					if looks++; looks == 1 {
+						return nil, &app.Problem{What: "Visual Studio has changes that are not saved, in Site.css.", Safe: "Nothing was removed.", Next: "Save them, then try again."}
+					}
+					rm := &app.Removal{Repo: "octo/web", Folder: `C:\Users\ada\source\repos\WebShop`, Editor: "Visual Studio", Copies: 3, Made: []string{".vs", "Web/bin"}, Branch: "gitbox/recovery/00/auto-7"}
+					if looks == 2 {
+						rm.Only = []string{"App_Data/Shop.mdf (3.0 MB)"}
+					}
+					return rm, nil
+				},
+				Remove: func(context.Context) error {
+					if removes++; removes == 1 {
+						return &app.Problem{What: "A program still has the project open.", Safe: "Nothing was removed.", Next: "Close Visual Studio, then try again."}
+					}
+					return nil
+				},
+			}
+			o.Last = func(context.Context) ([]string, bool) {
+				if removes != 2 {
+					return []string{"It was not removed."}, false
+				}
+				return []string{"octo/web is no longer on this PC. GitHub has all your work."}, true
+			}
+		}},
 		// A review and a checkpoint fail in the API's words, not with a
 		// bare status number (F-17).
 		{name: "refused", ws: func(ws *fakeWS) {
@@ -129,6 +222,17 @@ func TestPageDrawsEveryView(t *testing.T) {
 				r.api.Teardown(uiview.Teardown{What: "upload", Ended: time.Now(), Destroyed: false,
 					Steps: []uiview.TeardownStep{{Name: "stop processes", State: "done"}, {Name: "remove the session directory", State: "FAILED", Err: "device or resource busy", Tries: 3}}})
 			}
+			if c.name == "backup" {
+				showBackup = func(code bool) {
+					if code {
+						r.api.ShowSignIn(&SignInCode{URI: "github.com/login/device", Code: "ABCD-1234", Expires: time.Now().Add(14 * time.Minute)})
+					} else {
+						r.api.ShowSignIn(nil)
+					}
+					r.api.ShowBackup()
+				}
+				showBackup(true)
+			}
 			cookie := pageSignIn(t, srv, base)
 			cmd := exec.Command(node, script)
 			cmd.Env = append(os.Environ(), "GITBOX_BASE="+base, "GITBOX_COOKIE="+cookie, "GITBOX_ASSETS="+assets, "SCENARIO="+c.name)
@@ -153,6 +257,58 @@ func TestPageDrawsEveryView(t *testing.T) {
 				c.after(t, r)
 			}
 		})
+	}
+}
+
+// What the page did with the backup, for the case above; showBackup tells
+// it that something changed.
+var (
+	backupCalls []string
+	showBackup  func(code bool)
+)
+
+func backupLink() *app.BackupLink {
+	at := time.Date(2026, 12, 23, 9, 5, 0, 0, time.Local)
+	var mu sync.Mutex
+	st := app.BackupState{Repo: "octo/web", Editor: "Visual Studio", CanSign: true}
+	backupCalls = nil
+	did := func(what string) { backupCalls = append(backupCalls, what) }
+	return &app.BackupLink{
+		State: func() app.BackupState { mu.Lock(); defer mu.Unlock(); return st },
+		Later: func() { mu.Lock(); did("later"); mu.Unlock(); showBackup(false) },
+		SignIn: func(context.Context) error {
+			mu.Lock()
+			did("signin")
+			st.Account, st.Time, st.Unsaved = "ada", at, []string{"Site.css"}
+			st.Earlier = []app.EarlierBackup{{ID: "one", Time: at, Branch: "main"}, {ID: "two", Time: at, Here: true, Unsaved: []string{"a.cs"}}}
+			mu.Unlock()
+			showBackup(false)
+			return nil
+		},
+		SignOut: func(context.Context) error {
+			mu.Lock()
+			defer mu.Unlock()
+			did("signout")
+			st.Account, st.Why = "", "Gitbox signed out of GitHub at 09:07."
+			return nil
+		},
+		BringBack: func(_ context.Context, id string) (*gitop.Moved, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			did("bring:" + id)
+			if len(backupCalls) == 3 {
+				return nil, &app.Problem{What: "The project has changes of its own that are in no checkpoint.", Next: "Save a checkpoint of them first, then try again."}
+			}
+			st.Earlier = st.Earlier[1:]
+			return &gitop.Moved{Branch: "main"}, nil
+		},
+		Delete: func(_ context.Context, id string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			did("delete:" + id)
+			st.Earlier = nil
+			return nil
+		},
 	}
 }
 

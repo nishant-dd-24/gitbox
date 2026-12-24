@@ -31,6 +31,19 @@ type fakeWS struct {
 	ctxs    []context.Context
 	planErr func(paths []string) error // when set, PlanCheckpoint asks it
 	saveErr error                      // when set, Checkpoint fails with it
+	unsaved app.EditorState            // what the editor holds
+}
+
+func (f *fakeWS) editor() *app.EditorLink {
+	return &app.EditorLink{Name: "Visual Studio",
+		State: func(context.Context) app.EditorState { f.mu.Lock(); defer f.mu.Unlock(); return f.unsaved },
+		Save: func(context.Context) (app.EditorState, error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.unsaved = app.EditorState{Name: "Visual Studio"}
+			f.st.Files = append(f.st.Files, gitop.File{Path: "Default.aspx.cs", Kind: gitop.KindChanged, Index: ".", Worktree: "M"})
+			return f.unsaved, nil
+		}}
 }
 
 func (f *fakeWS) Status(ctx context.Context) (*gitop.Status, error) {
@@ -54,7 +67,7 @@ func (f *fakeWS) PlanCheckpoint(ctx context.Context, paths []string) (*app.Check
 			return nil, err
 		}
 	}
-	return &app.CheckpointPlan{Branch: "main", Files: f.st.Files, New: []string{"n.txt"}, Suggestion: "Update a.go"}, nil
+	return &app.CheckpointPlan{Branch: "main", Files: f.st.Files, New: []string{"n.txt"}, Suggestion: "Update a.go", Editor: f.unsaved}, nil
 }
 
 func (f *fakeWS) Checkpoint(ctx context.Context, p *app.CheckpointPlan, message string) (*gitop.Saved, error) {

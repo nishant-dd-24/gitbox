@@ -69,6 +69,14 @@ type Options struct {
 	// spaces the looks out.
 	Watch      func() (string, error)
 	WatchEvery time.Duration
+	// Editor, when set, is asked what it has not saved, and to save it.
+	Editor *app.EditorLink
+	// Backup, when set, is the automatic backup to GitHub (Managed Mode).
+	Backup *app.BackupLink
+	// Databases, when set, are the project's (Managed Mode).
+	Databases *app.DatabaseLink
+	// Removal, when set, takes the project off this PC (Managed Mode).
+	Removal *app.RemovalLink
 	// EditCommand is the 'gitbox edit' command for this workspace, ready
 	// for a terminal, to which the page adds a file's path: the page
 	// starts nothing on this computer (D-070). Empty when Blocked.
@@ -82,6 +90,9 @@ type Options struct {
 	Recovery uiview.Recovery
 	Contract *uiview.Contract
 	Diagnose func() ([]string, error)
+	// Last, when set, makes the last copy and backup of a session that
+	// ends (Managed Mode), and says what GitHub has then.
+	Last func(ctx context.Context) (words []string, safe bool)
 	// End stops the web interface (view F); it is called after the
 	// answer that says so has been sent.
 	End func()
@@ -238,6 +249,148 @@ func (a *API) ShowSignIn(c *SignInCode) {
 	a.mu.Unlock()
 }
 
+// ShowBackup tells the page where the backup to GitHub stands now.
+func (a *API) ShowBackup() {
+	if b := a.backupOut(); b != nil {
+		a.publish("backup", b)
+	}
+}
+
+type backupJSON struct {
+	Words   []string      `json:"words"`
+	Safe    bool          `json:"safe"`
+	SignIn  bool          `json:"signIn"` // the user can sign in, and is not
+	SignOut bool          `json:"signOut"`
+	Explain string        `json:"explain"`
+	Earlier []earlierJSON `json:"earlier"`
+}
+
+type earlierJSON struct {
+	ID    string `json:"id"`
+	Words string `json:"words"`
+	Local bool   `json:"local"` // typing that was never saved, on this PC
+}
+
+func (a *API) backupOut() *backupJSON {
+	if a.o.Backup == nil {
+		return nil
+	}
+	s := a.o.Backup.State()
+	out := &backupJSON{Words: []string{}, Safe: s.Safe(), SignIn: s.CanSign && s.Account == "", SignOut: s.Account != "",
+		Explain: textsafe.Line(app.ExplainBackup(s.Repo, s.Editor), 1000), Earlier: []earlierJSON{}}
+	for _, w := range s.Words() {
+		out.Words = append(out.Words, textsafe.Line(w, 1000))
+	}
+	for _, e := range s.Earlier {
+		out.Earlier = append(out.Earlier, earlierJSON{textsafe.Line(e.ID, 80), textsafe.Line(e.Words(s.Editor), 1000), e.Local})
+	}
+	return out
+}
+
+func (a *API) noBackup(w http.ResponseWriter) bool {
+	if a.o.Backup == nil {
+		refuse(w, http.StatusNotFound, "Gitbox does not back this project up to GitHub.", "")
+		return true
+	}
+	return false
+}
+
+// backupSignIn starts a sign-in and answers at once: the code comes with
+// the events, and the other operations go on meanwhile.
+func (a *API) backupSignIn(w http.ResponseWriter, _ *http.Request) {
+	if a.noBackup(w) {
+		return
+	}
+	a.mu.Lock()
+	if a.ending {
+		a.mu.Unlock()
+		refuse(w, http.StatusConflict, "The interface is stopping.", "")
+		return
+	}
+	a.runs.Add(1)
+	a.mu.Unlock()
+	go func() {
+		defer a.runs.Done()
+		if err := a.o.Backup.SignIn(a.ctx); err != nil && a.ctx.Err() == nil {
+			var p *app.Problem
+			if errors.As(err, &p) {
+				a.Note(strings.TrimSpace(p.What + " " + p.Next))
+				return
+			}
+			a.Note(err.Error())
+		}
+	}()
+	writeJSON(w, http.StatusOK, map[string]any{})
+}
+
+// signInLater ends a sign-in that waits for the user.
+func (a *API) signInLater(w http.ResponseWriter, _ *http.Request) {
+	if a.noBackup(w) {
+		return
+	}
+	a.o.Backup.Later()
+	writeJSON(w, http.StatusOK, map[string]any{})
+}
+
+// backupSignOut answers once the user is signed out, after a last backup.
+// The other operations go on meanwhile, but for those that need GitHub.
+func (a *API) backupSignOut(w http.ResponseWriter, _ *http.Request) {
+	if a.noBackup(w) {
+		return
+	}
+	a.mu.Lock()
+	if a.ending {
+		a.mu.Unlock()
+		refuse(w, http.StatusConflict, "The interface is stopping.", "")
+		return
+	}
+	a.runs.Add(1)
+	a.mu.Unlock()
+	defer a.runs.Done()
+	if err := a.o.Backup.SignOut(a.ctx); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"backup": a.backupOut()})
+}
+
+func (a *API) backupBring(w http.ResponseWriter, r *http.Request) {
+	a.earlier(w, r, "bringing back a backup", func(ctx context.Context, id string) (string, error) {
+		m, err := a.o.Backup.BringBack(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		return app.Brought(m), nil
+	})
+}
+
+func (a *API) backupDelete(w http.ResponseWriter, r *http.Request) {
+	a.earlier(w, r, "deleting a backup", func(ctx context.Context, id string) (string, error) {
+		_, done := app.EarlierBackup{}.Drop()
+		if e := a.o.Backup.State().With(id); e != nil {
+			_, done = e.Drop()
+		}
+		return done, a.o.Backup.Delete(ctx, id)
+	})
+}
+
+// earlier does something with one earlier backup.
+func (a *API) earlier(w http.ResponseWriter, r *http.Request, what string, do func(ctx context.Context, id string) (string, error)) {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if a.noBackup(w) || !decode(w, r, &in) || !a.begin(w, what) {
+		return
+	}
+	defer a.finish()
+	said, err := do(a.opContext(), in.ID)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lines": []Line{say("ok", textsafe.Line(said, 400))}, "backup": a.backupOut()})
+}
+
 // Teardown records how a sandbox was taken apart.
 func (a *API) Teardown(t uiview.Teardown) {
 	t = t.Clean()
@@ -316,6 +469,13 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"level":            {"POST", a.setLevel, false},
 		"status":           {"GET", a.status, true},
 		"diff":             {"GET", a.diff, true},
+		"editor":           {"GET", a.editor, true},
+		"editor/save":      {"POST", a.editorSave, true},
+		"backup/signin":    {"POST", a.backupSignIn, true},
+		"backup/later":     {"POST", a.signInLater, true},
+		"backup/signout":   {"POST", a.backupSignOut, true},
+		"backup/bring":     {"POST", a.backupBring, true},
+		"backup/delete":    {"POST", a.backupDelete, true},
 		"history":          {"GET", a.history, true},
 		"branches":         {"GET", a.branches, true},
 		"activity":         {"GET", a.activity, false},
@@ -327,6 +487,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"recovery/discard": {"POST", a.recoveryDiscard, false},
 		"diagnose":         {"POST", a.diagnose, false},
 		"end":              {"POST", a.end, false},
+		"remove":           {"POST", a.remove, true},
+		"databases":        {"GET", a.databases, true},
+		"database":         {"POST", a.database, true},
 	}
 	rt, ok := routes[path]
 	if !ok {
@@ -470,7 +633,11 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 	}
 	var levels []levelJSON
 	for _, l := range config.Levels {
-		levels = append(levels, levelJSON{l, strings.ToUpper(l[:1]) + l[1:], app.LevelSummary[l]})
+		sum := app.LevelSummary[l]
+		if a.managed() {
+			sum = strings.TrimSuffix(sum, " and the sandbox's settings")
+		}
+		levels = append(levels, levelJSON{l, strings.ToUpper(l[:1]) + l[1:], sum})
 	}
 	name := a.o.Repo
 	if name == "" {
@@ -496,7 +663,54 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		"labels":      a.labels(level, a.o.Explain),
 		"canDiagnose": a.o.Diagnose != nil,
 		"edit":        editCommand(a.o.EditCommand),
+		"editor":      a.editorName(),
+		"backup":      a.backupOut(),
+		"removable":   a.o.Removal != nil,
+		"databases":   a.o.Databases != nil,
 	})
+}
+
+func (a *API) editorName() string {
+	if a.o.Editor == nil {
+		return ""
+	}
+	return a.o.Editor.Name
+}
+
+func editorWords(s app.EditorState) []string {
+	out := []string{}
+	for _, w := range s.Words() {
+		out = append(out, textsafe.Line(w, 1000))
+	}
+	return out
+}
+
+// editor is what the user's editor holds unsaved: it asks when the page
+// asks, as typing changes nothing that Gitbox could watch.
+func (a *API) editor(w http.ResponseWriter, r *http.Request) {
+	if a.o.Editor == nil {
+		refuse(w, http.StatusNotFound, "Gitbox knows of no editor here.", "")
+		return
+	}
+	s := a.o.Editor.State(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"words": editorWords(s), "unsaved": len(s.Unsaved)})
+}
+
+func (a *API) editorSave(w http.ResponseWriter, _ *http.Request) {
+	if a.o.Editor == nil {
+		refuse(w, http.StatusNotFound, "Gitbox knows of no editor here.", "")
+		return
+	}
+	if !a.begin(w, "saving in "+a.o.Editor.Name) {
+		return
+	}
+	defer a.finish()
+	s, err := a.o.Editor.Save(a.opContext())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"words": editorWords(s), "unsaved": len(s.Unsaved)})
 }
 
 func (a *API) setLevel(w http.ResponseWriter, r *http.Request) {
@@ -874,6 +1088,9 @@ type review struct {
 	Danger  bool    `json:"danger,omitempty"`
 	Network bool    `json:"network,omitempty"` // may ask the user to sign in to GitHub
 	Command string  `json:"command,omitempty"`
+	// Editor: the editor has unsaved files, which it can be asked to save
+	// before this goes on.
+	Editor bool `json:"editor,omitempty"`
 }
 
 func (a *API) plan(w http.ResponseWriter, r *http.Request) {
@@ -911,6 +1128,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rv.Lines, rv.Yes = saveReview(p), lab.Label
+		rv.Editor = a.o.Editor != nil && len(p.Editor.Unsaved) > 0
 		sug := textsafe.Line(p.Suggestion, 500)
 		rv.Input = &sug
 		run = func(ctx context.Context, text string) ([]Line, error) {
@@ -1018,7 +1236,14 @@ func saveReview(p *app.CheckpointPlan) []Line {
 	if p.Branch != "" {
 		where = "on branch " + textsafe.Line(p.Branch, 200)
 	}
-	r := []Line{say("strong", fmt.Sprintf("It will save %s, %s:", plural(len(p.Files), "file"), where))}
+	var r []Line
+	if words := editorWords(p.Editor); len(words) > 0 {
+		for _, w := range words {
+			r = append(r, say("warn", w))
+		}
+		r = append(r, say("second", app.EditorOnly))
+	}
+	r = append(r, say("strong", fmt.Sprintf("It will save %s, %s:", plural(len(p.Files), "file"), where)))
 	for _, f := range p.Files {
 		r = append(r, Line{Kind: "item", State: app.FileState(f), Text: fileName(f)})
 	}
@@ -1262,12 +1487,20 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 					lines = append(lines, say("strong", plural(s.Ahead, "checkpoint")+" on "+textsafe.Line(s.Branch, 200)+" are not uploaded."))
 				}
 				if len(lines) > 0 {
-					lines = append(lines, say("second", "They stay in the workspace on this computer; ending the interface does not touch them. Each operation's sandbox is already gone."))
+					stay := "They stay in the workspace on this computer; ending the interface does not touch them. Each operation's sandbox is already gone."
+					if a.managed() {
+						stay = "They stay in the project's folder on this computer, and Gitbox makes a last recovery copy of them."
+					}
+					lines = append(lines, say("second", stay))
 				}
 			}
 		}
 		if len(lines) == 0 {
-			lines = append(lines, say("ok", "Nothing is unsaved."))
+			all := "Nothing is unsaved."
+			if a.managed() { // the editor may have more, and GitHub less
+				all = "Every change that is saved in the project's folder is in a checkpoint."
+			}
+			lines = append(lines, say("ok", all))
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
 		return
@@ -1284,13 +1517,31 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	steps := []map[string]string{}
 	if busy != "" {
-		steps = append(steps, map[string]string{"name": "Stop what is running (" + busy + ") and take its sandbox apart", "state": "PENDING"})
+		stop := "Stop what is running (" + busy + ") and take its sandbox apart"
+		if a.managed() {
+			stop = "Let Git finish what is running (" + busy + ")"
+		}
+		steps = append(steps, map[string]string{"name": stop, "state": "PENDING"})
 	}
 	steps = append(steps,
 		map[string]string{"name": "Stop answering on this address", "state": "PENDING"},
 		map[string]string{"name": "Remove the sign-in file and the interface's private directory", "state": "PENDING"},
 	)
-	writeJSON(w, http.StatusOK, map[string]any{"ending": true, "steps": steps})
+	last := []Line{}
+	if a.o.Last != nil {
+		words, safe := a.o.Last(a.ctx)
+		for i, l := range words {
+			kind := "plain"
+			switch {
+			case i == 0 && safe:
+				kind = "ok"
+			case i == 0:
+				kind = "danger"
+			}
+			last = append(last, say(kind, textsafe.Line(l, 1000)))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ending": true, "steps": steps, "last": last})
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
 	}
@@ -1298,6 +1549,115 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 		go a.o.End()
 	}
 }
+
+type databaseJSON struct {
+	Path  string `json:"path"`
+	Words string `json:"words"`
+	Do    string `json:"do"` // the button's words
+	Here  bool   `json:"here"`
+}
+
+// databases lists the project's databases.
+func (a *API) databases(w http.ResponseWriter, r *http.Request) {
+	out := []databaseJSON{}
+	if a.o.Databases != nil {
+		all, err := a.o.Databases.List(r.Context())
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		for _, d := range all {
+			// A name that cannot be shown as it is would not be the
+			// one that comes back.
+			if textsafe.Line(d.Path, 0) == d.Path {
+				out = append(out, databaseJSON{Path: d.Path, Words: textsafe.Line(d.Words(), 1000), Do: textsafe.Line(d.Do(), 200), Here: d.Here})
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"databases": out})
+}
+
+// database copies one, or makes one from its copy.
+func (a *API) database(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Path string `json:"path"`
+		Make bool   `json:"make"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if a.o.Databases == nil {
+		refuse(w, http.StatusNotFound, "This project has no databases that Gitbox can copy.", "")
+		return
+	}
+	what, do := "copying a database", a.o.Databases.Copy
+	if in.Make {
+		what, do = "making a database", a.o.Databases.Make
+	}
+	if !a.begin(w, what) {
+		return
+	}
+	defer a.finish()
+	if err := do(a.opContext(), in.Path); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{})
+}
+
+// remove says what taking the project off this PC means, or does it. The
+// page then ends the session.
+func (a *API) remove(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Confirm bool `json:"confirm"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if a.o.Removal == nil {
+		refuse(w, http.StatusNotFound, "Gitbox cannot remove this project.", "")
+		return
+	}
+	what := "looking at what a removal takes away"
+	if in.Confirm {
+		what = "removing the project"
+	}
+	if !a.begin(w, what) {
+		return
+	}
+	defer a.finish()
+	if in.Confirm {
+		if err := a.o.Removal.Remove(a.opContext()); err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"removed": true})
+		return
+	}
+	rm, err := a.o.Removal.Look(a.opContext())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	lines := []Line{}
+	for i, p := range rm.Parts() {
+		kind := "plain"
+		switch {
+		case p.Lost:
+			kind = "warn"
+		case i == 0:
+			kind = "ok"
+		}
+		lines = append(lines, say(kind, textsafe.Line(p.Text, 1000)))
+		for _, it := range p.Items {
+			lines = append(lines, say("path", textsafe.Line(it, 500)))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lines": lines, "risky": rm.Risky()})
+}
+
+// managed is Managed Mode on Windows, which has no sandbox.
+func (a *API) managed() bool { return a.o.Trusted != nil && a.o.Trusted.Managed }
 
 // editCommand is shown only as it is: a command the page had to change
 // to show safely would not be the command.
@@ -1309,7 +1669,7 @@ func trustedOut(t *uiview.Trusted) any {
 	for _, f := range t.Facts {
 		facts = append(facts, textsafe.Line(f, 300))
 	}
-	return map[string]any{"path": textsafe.Line(t.Path, 500), "facts": facts}
+	return map[string]any{"path": textsafe.Line(t.Path, 500), "facts": facts, "name": t.Name(), "git": t.GitRuns(), "managed": t.Managed}
 }
 
 func editCommand(c string) string {

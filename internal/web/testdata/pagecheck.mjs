@@ -789,6 +789,142 @@ const scenarios = {
     audit("ended elsewhere");
   },
 
+  // A Managed session on Windows has no sandbox: no view speaks of one,
+  // but for the facts and the report, which say that there is none.
+  async managed() {
+    const speaks = () => /sandbox/i.test(shown());
+    expect(has("Gitbox is ready to work on") && has("C:\\Users\\ada\\source\\repos\\WebShop"), "the first page says where it works");
+    expect(!speaks(), "a sandbox on the first page");
+    audit("managed, first page");
+    await press("Continue to the workbench");
+    for (const v of ["#workbench", "#activity", "#inspector"]) {
+      await go(v);
+      expect(doc.getElementById("isolation").textContent === "Managed Mode · your own folder", v + ": the bar names the mode");
+      expect(!speaks(), "a sandbox in " + v);
+      audit("managed, " + v);
+    }
+    expect(has("Managed Mode, on C:") && has("Third fact."), "the Inspector's statements");
+    await press("Copy report");
+    expect(clip.some((c) => c.includes("Mode: Managed: Gitbox's own Git on C:")), "the report names the mode");
+  },
+
+  async typing() {
+    expect(has("When Gitbox ended here on 23 Dec 2026, 09:05, Default.aspx.cs, Site.css had typing that was not saved in Visual Studio."), "what was never saved is named");
+    expect(buttonNamed("Bring it back") && buttonNamed("Keep the saved version") && !buttonNamed("Delete the backup"), "the two ways on");
+    audit("typing, offered");
+    await press("Bring it back");
+    expect(has("The work is back, on main."), "it is back");
+    await press("Close");
+    expect(has("on 23 Dec 2026, 08:05, Site.css had typing"), "the one before");
+    await press("Keep the saved version");
+    expect(has("The files stay as they were saved. The text is still in the recovery copy from 23 Dec 2026, 08:05."), "declined");
+    audit("typing, declined");
+    await press("Close");
+    expect(doc.getElementById("earlier").hidden, "nothing more to offer");
+  },
+
+  async backup() {
+    expect(has("ABCD-1234") && has("Everyone who can see octo/web on GitHub can see it") && !has("The operation that is running"), "the code, and who can see a backup");
+    expect(has("nobody is signed in to GitHub"), "nothing is backed up yet");
+    audit("backup, sign-in");
+    await press("Not now");
+    for (let i = 0; i < 40 && has("ABCD-1234"); i++) await sleep(50);
+    expect(!has("ABCD-1234"), "the code is gone once it is put off");
+    audit("backup, not now");
+    await press("Sign in to GitHub");
+    for (let i = 0; i < 40 && !has("Backed up to GitHub"); i++) await sleep(50);
+    expect(has("Backed up to GitHub at 09:05, with what is not saved in Visual Studio (Site.css).") && !buttonNamed("Sign in to GitHub"), "where the backup stands");
+    expect(has("It was made on another PC, or in another folder, on main.") && has("1 older backup after this one."), "the earlier backup");
+    audit("backup, earlier");
+    await press("Bring it back");
+    expect(has("changes of its own that are in no checkpoint") && buttonNamed("Bring it back"), "why it cannot be brought back now");
+    audit("backup, refused");
+    await press("Bring it back");
+    expect(has("The work is back, on main."), "it is back");
+    audit("backup, back");
+    await press("Close");
+    expect(has("Gitbox was cut off here after 23 Dec 2026, 09:05, while a.cs had typing"), "the next one");
+    await press("Delete the backup");
+    expect(has("Nobody can bring it back after that") && buttonNamed("Keep it"), "deleting asks first");
+    audit("backup, sure");
+    await press("Keep it");
+    expect(!has("Nobody can bring it back after that"), "kept");
+    await press("Delete the backup");
+    await press("Delete it for good");
+    expect(has("The backup is deleted on GitHub."), "deleted");
+    await press("Close");
+    expect(doc.getElementById("earlier").hidden, "no more earlier backups");
+    await press("Sign out of GitHub");
+    for (let i = 0; i < 40 && !buttonNamed("Sign in to GitHub"); i++) await sleep(50);
+    expect(has("Gitbox signed out of GitHub at 09:07. GitHub has your work as it was at 09:05; what came later is only on this PC.") && !buttonNamed("Sign out of GitHub") && !buttonNamed("Signing out"), "signed out");
+    audit("backup, signed out");
+    await press("End session");
+    const end = doc.body.querySelectorAll("main button").find((b) => b.textContent === "End session");
+    end.click();
+    for (let i = 0; i < 40 && !has("NOT on GitHub"); i++) await sleep(50);
+    expect(has("NOT on GitHub: 2 files") && has("The backup did not work") && has("PENDING"), "what stays on this PC is said at the end");
+    audit("backup, end");
+  },
+
+  async remove() {
+    for (let i = 0; i < 40 && !buttonNamed("Copy it to School.bak"); i++) await sleep(50);
+    expect(has("The database School.mdf is only on this PC.") && has("Old.bak is the copy of a database, and Old.mdf is not on this PC.") && buttonNamed("Make Old.mdf from it"), "the databases");
+    audit("databases");
+    await press("Copy it to School.bak");
+    expect(has("There is no new copy of App_Data/School.mdf."), "why there is no copy");
+    await press("Copy it to School.bak");
+    for (let i = 0; i < 40 && !buttonNamed("Copy it again"); i++) await sleep(50);
+    expect(has("Its copy School.bak has it as it was on 24 Dec, 14:05.") && !has("There is no new copy"), "the copy is there");
+    await press("End session");
+    for (let i = 0; i < 40 && !buttonNamed("See what would be removed"); i++) await sleep(50);
+    audit("remove, offered");
+    await press("See what would be removed");
+    expect(has("changes that are not saved, in Site.css") && has("Nothing was removed.") && buttonNamed("Keep the project"), "why the project stays");
+    audit("remove, refused");
+    await press("Check again");
+    expect(has("on the branch gitbox/recovery/00/auto-7") && has("would be lost. Copy what you need first:") && has("App_Data/Shop.mdf (3.0 MB)") && has("3 recovery copies"), "what would go");
+    expect(buttonNamed("Remove it and lose these files") && !buttonNamed("Remove from this PC"), "the button says what it does");
+    audit("remove, risky");
+    await press("Keep the project");
+    for (let i = 0; i < 40 && !buttonNamed("Keep working"); i++) await sleep(50);
+    expect(has("End this session"), "back at the end of the session");
+    await press("See what would be removed");
+    await press("Remove from this PC");
+    expect(has("A program still has the project open."), "a program is in the way");
+    await press("Check again");
+    await press("Remove from this PC");
+    for (let i = 0; i < 40 && !has("is no longer on this PC"); i++) await sleep(50);
+    expect(has("octo/web is no longer on this PC. GitHub has all your work.") && has("PENDING"), "it is gone, and the session ends");
+    audit("remove, done");
+  },
+
+  async unsaved() {
+    for (let i = 0; i < 40 && !has("Not saved in Visual Studio"); i++) await sleep(50);
+    expect(has("Not saved in Visual Studio: Default.aspx.cs, plain.css.") && has("plain.css was not saved: it is read-only."), "the files are named beside the changes");
+    audit("unsaved, workbench");
+    await press("End session");
+    for (let i = 0; i < 40 && !buttonNamed("Keep working"); i++) await sleep(50);
+    expect(has("End this session") && has("Not saved in Visual Studio: Default.aspx.cs, plain.css.") && buttonNamed("Save in Visual Studio"), "the end names what is not saved");
+    audit("unsaved, ending");
+    await press("Keep working");
+    for (let i = 0; i < 40 && !buttonNamed("Save checkpoint"); i++) await sleep(50);
+    await press("Save checkpoint");
+    expect(has("Not saved in Visual Studio") && has("A checkpoint holds only what is saved."), "the review says what the checkpoint lacks");
+    audit("unsaved, review");
+    let saves = [];
+    for (let i = 0; i < 40 && !(saves.length === 2 && saves.every((b) => !b.disabled)); i++) {
+      if (i) await sleep(50);
+      saves = doc.body.querySelectorAll("button").filter((b) => b.textContent === "Save in Visual Studio");
+    }
+    expect(saves.length === 2, "one button beside the files and one in the review: " + saves.length);
+    saves[1].click();
+    for (let i = 0; i < 40 && has("Not saved in Visual Studio"); i++) await sleep(50);
+    await sleep(100);
+    expect(!has("Not saved in Visual Studio") && !has("A checkpoint holds only"), "nothing is unsaved any more");
+    expect(has("Default.aspx.cs") && has("It will save"), "the review is read again, with the file that was saved");
+    audit("unsaved, saved");
+  },
+
   // A Trusted session: the bar says so on every view, the Inspector gives
   // the addendum's three statements, the report names the mode.
   async trusted() {
