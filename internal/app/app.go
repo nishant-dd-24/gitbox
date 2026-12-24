@@ -173,6 +173,22 @@ func FileState(f gitop.File) string {
 	return words[f.Worktree]
 }
 
+// OnGitHub is whether the branch the user is on has a copy on GitHub to
+// compare it with, as last fetched.
+func OnGitHub(s *gitop.Status) bool { return s.Upstream != "" && !s.Missing }
+
+// Sync says how the branch the user is on compares with GitHub's copy, as
+// last fetched.
+func Sync(s *gitop.Status) string {
+	switch {
+	case s.Branch != "" && s.Head != "" && s.Upstream == "":
+		return "not uploaded yet"
+	case s.Missing:
+		return "not on GitHub, as last fetched"
+	}
+	return AheadBehind(s.Ahead, s.Behind)
+}
+
 // AheadBehind says how a branch compares with GitHub's copy, as last
 // fetched.
 func AheadBehind(ahead, behind int) string {

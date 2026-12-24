@@ -367,8 +367,9 @@ func parseStatus(out []byte) (*Status, error) {
 					s.Branch = f[2]
 				}
 			case "branch.upstream":
-				s.Upstream = f[2]
-			case "branch.ab":
+				s.Upstream, s.Missing = f[2], true
+			case "branch.ab": // only when there is something to compare with
+				s.Missing = false
 				if _, err := fmt.Sscanf(f[2], "+%d -%d", &s.Ahead, &s.Behind); err != nil {
 					return nil, errors.New("bad ahead/behind")
 				}
@@ -399,6 +400,9 @@ func parseStatus(out []byte) (*Status, error) {
 		default:
 			return nil, fmt.Errorf("unknown entry %q", rec[:1])
 		}
+	}
+	if s.Head == "" { // nothing here to compare either
+		s.Missing = false
 	}
 	return s, nil
 }

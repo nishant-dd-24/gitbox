@@ -660,6 +660,24 @@ func TestSwitchAndDeleteBranch(t *testing.T) {
 	if _, err := do(t, dir, Request{Op: OpDeleteBranch, Branch: "gone"}); !isKind(err, ErrBadRevision) {
 		t.Fatalf("delete missing: %v", err)
 	}
+
+	// A branch that is deleted on GitHub is no longer up to date with
+	// anything.
+	if _, err := do(t, dir, Request{Op: OpSwitch, Branch: "theirs"}); err != nil {
+		t.Fatal(err)
+	}
+	r, err = do(t, dir, Request{Op: OpStatus})
+	if err != nil || r.Status.Upstream != "origin/theirs" || r.Status.Missing {
+		t.Fatalf("status on theirs: %+v %v", r, err)
+	}
+	git(t, other, "push", "-q", "origin", "--delete", "theirs")
+	if _, err := doAt(t, dir, remote, Request{Op: OpFetch}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = do(t, dir, Request{Op: OpStatus}); err != nil || r.Status.Upstream != "origin/theirs" || !r.Status.Missing {
+		t.Fatalf("status once theirs is gone: %+v %v", r, err)
+	}
+
 	for _, r := range []Request{
 		{Op: OpSwitch, Branch: "x", Rev: "HEAD"},
 		{Op: OpSwitch, Branch: "x", Force: true},

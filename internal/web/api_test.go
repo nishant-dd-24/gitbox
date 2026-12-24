@@ -221,7 +221,7 @@ type apiRig struct {
 
 func newAPIRig(t *testing.T, mod func(*Options)) *apiRig {
 	t.Helper()
-	ws := &fakeWS{st: gitop.Status{Branch: "main", Head: "abc", Ahead: 2, Files: []gitop.File{
+	ws := &fakeWS{st: gitop.Status{Branch: "main", Head: "abc", Upstream: "origin/main", Ahead: 2, Files: []gitop.File{
 		{Path: "a.go", Kind: gitop.KindChanged, Index: ".", Worktree: "M"},
 		{Path: "dir/new.txt", Kind: gitop.KindUntracked, Index: "?", Worktree: "?"},
 		{Path: "b.go", Orig: "old.go", Kind: gitop.KindRenamed, Index: "R", Worktree: "."},

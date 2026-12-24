@@ -773,6 +773,17 @@ const scenarios = {
     audit("upload review");
   },
 
+  async branch() {
+    expect(has("not uploaded yet") && !has("up to date"), "a branch that GitHub does not have: " + shown().slice(0, 400));
+    const up = buttonNamed("Upload this branch");
+    expect(up && up.className === "primary", "Upload this branch is not the primary action");
+    audit("new branch");
+    await press("End session");
+    for (let i = 0; i < 40 && !buttonNamed("Keep working"); i++) await sleep(50);
+    expect(has("The branch contact-form is not uploaded.") && has("It stays in the workspace") && !has("Nothing is unsaved"), "the end names the branch");
+    audit("new branch, end");
+  },
+
   async teardown() {
     expect(has("1 sandbox not fully taken apart."), "the ledger does not say a sandbox was left");
     audit("teardown, workbench");

@@ -910,7 +910,7 @@ func (m *Model) workBody() []string {
 		b = append(b, m.text(s(stPlain, "On branch "), s(stStrong, st.Branch)))
 	}
 	if st.Upstream != "" {
-		b = append(b, m.prose(stSecond, "Uploads go to "+st.Upstream+": "+app.AheadBehind(st.Ahead, st.Behind)+".")...)
+		b = append(b, m.prose(stSecond, "Uploads go to "+st.Upstream+": "+app.Sync(st)+".")...)
 	}
 	b = append(b, m.backupLines()...)
 	if m.loading {

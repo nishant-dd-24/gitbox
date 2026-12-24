@@ -395,6 +395,7 @@ type Status struct {
 	Head      string `json:"head,omitempty"`      // commit id; "" before the first commit
 	Branch    string `json:"branch,omitempty"`    // "" when detached
 	Upstream  string `json:"upstream,omitempty"`  // e.g. origin/main
+	Missing   bool   `json:"missing,omitempty"`   // GitHub did not have Upstream when last fetched
 	Merging   string `json:"merging,omitempty"`   // the commit being combined in, mid-merge
 	Reverting string `json:"reverting,omitempty"` // the commit being undone, mid-revert
 	Copying   string `json:"copying,omitempty"`   // the commit being copied, mid-cherry-pick
@@ -938,7 +939,7 @@ func checkStatus(s *Status) error {
 	if s.Rearranging != "" && !ValidRefName(s.Rearranging) || s.Placing != "" && (s.Rearranging == "" || !ValidID(s.Placing)) {
 		return errors.New("bad rebase state")
 	}
-	if s.Ahead < 0 || s.Behind < 0 || (s.Upstream == "" && (s.Ahead != 0 || s.Behind != 0)) {
+	if s.Ahead < 0 || s.Behind < 0 || ((s.Upstream == "" || s.Missing) && (s.Ahead != 0 || s.Behind != 0)) || s.Missing && s.Upstream == "" {
 		return errors.New("bad ahead/behind")
 	}
 	if len(s.Files) > MaxFiles {

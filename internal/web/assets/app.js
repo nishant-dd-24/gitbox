@@ -754,7 +754,7 @@
     let primary = "";
     if (n > 0) primary = "save";
     else if (both) primary = "combine";
-    else if (st.ahead > 0) primary = "upload";
+    else if (st.ahead > 0 || st.fresh) primary = "upload";
     if (n > 0) {
       const msg = el("textarea", { id: "msg", rows: 3, maxlength: 2000, placeholder: "Optional here; the review suggests one" });
       msg.value = S.message;
@@ -762,14 +762,15 @@
       kids.push(el("label", { for: "msg", text: beginner() ? "Checkpoint message" : "Commit message" }), msg);
     }
     const acts = el("div", { class: "actions" });
+    const upload = lab("upload") + " " + (st.fresh ? "this branch" : plural(st.ahead, "checkpoint"));
     if (primary === "save") {
       acts.append(el("button", { type: "button", class: "primary", disabled: off || sel === 0, onclick: () => startOp("save") }, lab("save")));
     } else if (primary === "upload") {
-      acts.append(el("button", { type: "button", class: "primary", disabled: off, onclick: () => startOp("upload") }, lab("upload") + " " + plural(st.ahead, "checkpoint")));
+      acts.append(el("button", { type: "button", class: "primary", disabled: off, onclick: () => startOp("upload") }, upload));
     }
     if (both) {
       acts.append(el("button", { type: "button", class: primary === "combine" ? "primary" : null, disabled: off, onclick: () => startOp("combine") }, lab("combine")));
-    } else if (n > 0 && st.ahead > 0) acts.append(el("button", { type: "button", disabled: off, onclick: () => startOp("upload") }, lab("upload") + " " + plural(st.ahead, "checkpoint")));
+    } else if (n > 0 && (st.ahead > 0 || st.fresh)) acts.append(el("button", { type: "button", disabled: off, onclick: () => startOp("upload") }, upload));
     acts.append(el("button", { type: "button", disabled: off, onclick: () => startOp("get") }, lab("get")));
     if (n > 0) acts.append(el("button", { type: "button", class: "danger", disabled: off || sel === 0, onclick: () => startOp("discard") }, lab("discard")));
     kids.push(acts);

@@ -863,10 +863,14 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"branch": textsafe.Line(s.Branch, 200), "head": s.Head, "upstream": textsafe.Line(s.Upstream, 200),
-		"ahead": s.Ahead, "behind": s.Behind, "sync": app.AheadBehind(s.Ahead, s.Behind),
+		"ahead": s.Ahead, "behind": s.Behind, "sync": app.Sync(s), "fresh": fresh(s),
 		"files": files, "middle": middle, "combining": a.combining(r.Context(), s),
 	})
 }
+
+// fresh is whether the branch is still to be uploaded for the first time,
+// or again: there is no copy on GitHub to count checkpoints against.
+func fresh(s *gitop.Status) bool { return s.Branch != "" && s.Head != "" && !app.OnGitHub(s) }
 
 // diffLine is one line of a patch, classified for the page.
 type diffLine struct {
@@ -1577,8 +1581,13 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 				if s.Ahead > 0 {
 					lines = append(lines, say("strong", plural(s.Ahead, "checkpoint")+" on "+textsafe.Line(s.Branch, 200)+verb(s.Ahead, " is", " are")+" not uploaded."))
 				}
+				whole := 0
+				if fresh(s) {
+					whole = 1
+					lines = append(lines, say("strong", "The branch "+textsafe.Line(s.Branch, 200)+" is not uploaded."))
+				}
 				if len(lines) > 0 {
-					one := len(s.Files)+s.Ahead == 1
+					one := len(s.Files)+s.Ahead+whole == 1
 					stay := "They stay in the workspace on this computer; ending the interface does not touch them. Each operation's sandbox is already gone."
 					if a.managed() {
 						stay = "They stay in the project's folder on this computer, and Gitbox makes a last recovery copy of them."

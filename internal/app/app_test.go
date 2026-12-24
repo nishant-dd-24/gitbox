@@ -975,3 +975,21 @@ func TestJourneyRearrange(t *testing.T) {
 		t.Fatalf("plan after upload: %+v %v", p, err)
 	}
 }
+
+// Only a branch that has a copy on GitHub can be up to date.
+func TestSyncWords(t *testing.T) {
+	for _, c := range []struct {
+		s    gitop.Status
+		want string
+		on   bool
+	}{
+		{gitop.Status{Branch: "main", Head: "a", Upstream: "origin/main"}, "up to date, as last fetched", true},
+		{gitop.Status{Branch: "main", Head: "a", Upstream: "origin/main", Ahead: 2, Behind: 1}, "2 checkpoints not uploaded, 1 checkpoint to get", true},
+		{gitop.Status{Branch: "new", Head: "a"}, "not uploaded yet", false},
+		{gitop.Status{Branch: "old", Head: "a", Upstream: "origin/old", Missing: true}, "not on GitHub, as last fetched", false},
+	} {
+		if got := Sync(&c.s); got != c.want || OnGitHub(&c.s) != c.on {
+			t.Errorf("%+v: %q, on GitHub: %v", c.s, got, OnGitHub(&c.s))
+		}
+	}
+}

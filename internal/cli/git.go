@@ -241,7 +241,7 @@ func showStatus(w io.Writer, s *gitop.Status) {
 		sayf(w, "On branch %s.\n", oneLine(s.Branch))
 	}
 	if s.Upstream != "" {
-		sayf(w, "Uploads go to %s: %s.\n", oneLine(s.Upstream), app.AheadBehind(s.Ahead, s.Behind))
+		sayf(w, "Uploads go to %s: %s.\n", oneLine(s.Upstream), app.Sync(s))
 	}
 	if len(s.Files) == 0 {
 		sayln(w, "No changes since the last checkpoint.")

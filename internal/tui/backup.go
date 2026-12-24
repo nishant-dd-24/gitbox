@@ -103,7 +103,11 @@ func (m *Model) backupLines() []string {
 	case n > 0 && s.Earlier[0].Local:
 		b = append(b, m.prose(stWarn, "Typing that was never saved in "+s.Editor+" is still here: s shows it.")...)
 	case n > 0:
-		b = append(b, m.prose(stWarn, plural(n, "earlier backup")+" of your work on GitHub: s shows them.")...)
+		them := "them"
+		if n == 1 {
+			them = "it"
+		}
+		b = append(b, m.prose(stWarn, plural(n, "earlier backup")+" of your work on GitHub: s shows "+them+".")...)
 	case s.Account == "" && s.CanSign:
 		b = append(b, m.prose(stSecond, "s signs in.")...)
 	}
