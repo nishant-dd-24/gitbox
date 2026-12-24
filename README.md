@@ -81,19 +81,19 @@ list is in [PROGRESS.md](docs/PROGRESS.md).
 | Network allowlist, loopback/private targets refused | Verified |
 | Fresh terminal, signals, terminal close ends session | Verified |
 | Cleanup leaves no processes or temporary state | Verified |
-| Git through the credential broker | Verified against a test GitHub server; anonymous clone, fetch and pull verified against real GitHub |
-| GitHub device sign-in | Verified against a test server, and against real GitHub with a GitHub App through Managed Mode on Windows. **Unverified** against real GitHub on Linux, and with an OAuth App |
+| Git through the credential broker | Verified against a test GitHub server, and against real GitHub: anonymous clone, fetch and pull of a public repository, and clone, fetch, pull and push of a private one |
+| GitHub device sign-in | Verified against a test server, and against real GitHub: with a GitHub App on Linux and Windows, and with an OAuth App on Linux. A network dropout while you type the code does not end it |
 | Memory, process and CPU limits (cgroup v2) | Memory and process limits verified in CI by exceeding them, on Bubblewrap under a delegated cgroup and on rootless Podman; the CPU limit is checked as set, not measured. The strict profile refuses to start without them |
-| Remote token revocation | At the end of each signed-in session Gitbox asks GitHub to revoke the credential (`POST /credentials/revoke`, which needs no client secret; GitHub emails you each time) and calls it confirmed only when GitHub then refuses it. Verified against a test GitHub server, and against real GitHub through Managed Mode on Windows; **Unverified** against real GitHub on Linux. If GitHub does not confirm, Gitbox says so and when the credential stops working |
+| Remote token revocation | At the end of each signed-in session Gitbox asks GitHub to revoke the credential (`POST /credentials/revoke`, which needs no client secret; GitHub emails you each time) and calls it confirmed only when GitHub then refuses it. Verified against a test GitHub server, and against real GitHub on Linux and Windows. With a GitHub App, GitHub ends all of your Gitbox sign-ins together, on every computer; a session that is still open says so. If GitHub does not confirm, Gitbox says so and when the credential stops working |
 | Podman backend (rootless) | Verified in CI: the whole session conformance suite passes, including a killed supervisor (its container is removed at the next start) |
 | Docker backend (rootless) | The whole session conformance suite passes on rootless Docker in a virtual machine (Ubuntu 24.04); it is not run in CI |
 | System call filter (seccomp, amd64 and arm64) | Verified on amd64 for both backends: every refused call is tried each session and the filter's hash is checked. arm64 tables are checked at build time only |
-| Push policy in the broker | Verified against a test server: deletions, tag changes and other namespaces refused. **Not enforced**: force pushes of a branch |
+| Push policy in the broker | Verified against a test server: deletions, tag changes and other namespaces refused; the first two also in a session with real GitHub. **Not enforced**: force pushes of a branch. Only branch protection on GitHub stops those, and GitHub Free does not enforce it for private repositories |
 | Recovery snapshots and `gitbox recover` | Verified: snapshots at session end and every 5 minutes, kept through a closed terminal, a crashed sandbox, a killed supervisor and a refused push; restore writes a verified copy into a new directory. **Unverified**: power loss |
-| `gitbox recover upload` | Verified against a test GitHub server: after review, creates a new `gitbox/recovery/...` branch holding exactly the planned commit, without sensitive files, and never moves an existing branch. **Unverified** against real GitHub |
+| `gitbox recover upload` | Verified against a test GitHub server: after review, creates a new `gitbox/recovery/...` branch holding exactly the planned commit, without sensitive files, and never moves an existing branch. An upload to a private repository on real GitHub is verified too |
 | `--panic` | Verified: stops every running session at once, keeps workspaces and recovery data |
-| Trusted Mode | Verified as an unprivileged user on Bubblewrap, and in CI on Bubblewrap and rootless Podman: a hostile repository's hooks, helpers and transports never run where the credential is, the credential is in no process's arguments or environment, outside changes refuse a reviewed plan, crashes and signals leave the repository as it was. One sign-in per session on Bubblewrap; one per operation on Podman. **Unverified**: real GitHub, Docker, real desktop editors |
-| Managed Mode on Windows 11 | Verified in a virtual machine (24H2) with real Git, Visual Studio 2022 and 2026 and LocalDB, against a stand-in for GitHub: download, checkpoints, upload, backups with unsaved typing, signing out by itself, removal, installation. Against real GitHub, with a public repository: sign-in and its end, download, upload, combining with a teammate's work, a merged pull request, a backup brought back under another account. **Unverified**: a private repository on real GitHub, sleep on PCs with Modern Standby |
+| Trusted Mode | Verified as an unprivileged user on Bubblewrap, and in CI on Bubblewrap and rootless Podman: a hostile repository's hooks, helpers and transports never run where the credential is, the credential is in no process's arguments or environment, outside changes refuse a reviewed plan, crashes and signals leave the repository as it was. One sign-in per session on Bubblewrap; one per operation on Podman. Get latest and upload with one sign-in are verified against a private repository on real GitHub, on Bubblewrap. **Unverified**: Docker, real desktop editors |
+| Managed Mode on Windows 11 | Verified in a virtual machine (24H2) with real Git, Visual Studio 2022 and 2026 and LocalDB, against a stand-in for GitHub: download, checkpoints, upload, backups with unsaved typing, signing out by itself, removal, installation. Against real GitHub, with a public and a private repository: sign-in and its end, download, upload, combining with a teammate's work, a merged pull request, a backup brought back under another account. **Unverified**: sleep on PCs with Modern Standby |
 | `--list`, `--destroy` | Unit-tested: `--destroy` asks for the repository name, refuses a workspace in use and keeps its recovery snapshots |
 
 ## Requirements
@@ -214,7 +214,7 @@ gitbox git OWNER/REPO kept | forget-kept N...|--older-than AGE|--all
   credential that reaches that repository only, and for any repository it
   asks GitHub afterwards what the credential reaches and tells you, with
   the time it stops working. An OAuth App also works, as a fallback: its
-  credential reaches every repository your account can reach and does not
+  credential reaches every repository your account can reach and may not
   expire on its own, and Gitbox says so when you sign in.
 
 Configuration (`~/.config/gitbox/config.json`, optional; credentials are
@@ -311,12 +311,12 @@ owner.
 | 10 | Emergency protocols: `--panic`, time limits | Done |
 | 11 | Installer, signed releases, documentation | Done; first signed release pending |
 | 12 | Recovery review, compare and upload (`recover diff`, `recover upload`) | Done |
-| 13 | Guided Git operations (`gitbox git`) | Done (unverified against real GitHub) |
+| 13 | Guided Git operations (`gitbox git`) | Done (against real GitHub only in Trusted Mode) |
 | 14 | Experience levels | Done |
 | 15 | Terminal UI (Bubbletea) | Done |
 | 16 | Local web UI | Done (looked at in Chromium with Managed Mode; not yet in other browsers) |
 | 17 | Terminal editors inside the sandbox | Done; graphical editors not planned |
-| 18 | Trusted Mode: a native repository with your own tools, Gitbox for Git, recovery and sign-in | Done (unverified against real GitHub and on Docker) |
+| 18 | Trusted Mode: a native repository with your own tools, Gitbox for Git, recovery and sign-in | Done (unverified on Docker) |
 | 19 | Windows: Managed Mode for Visual Studio on shared PCs | Done; first signed release pending |
 
 ## Contributing
