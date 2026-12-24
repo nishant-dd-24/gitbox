@@ -5,58 +5,39 @@
 package runtimedir
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
-	"syscall"
-)
 
-const (
-	tmpfsMagic = 0x01021994
-	ramfsMagic = 0x858458f6
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 )
-
-// shmParent and memoryBacked are replaced in tests.
-var (
-	shmParent    = "/dev/shm"
-	memoryBacked = IsMemoryBacked
-)
-
-// IsMemoryBacked reports whether path lives on tmpfs or ramfs.
-func IsMemoryBacked(path string) (bool, error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
-		return false, err
-	}
-	return st.Type == tmpfsMagic || st.Type == ramfsMagic, nil
-}
 
 // checkPrivateDir verifies path is a real directory (not a symlink) owned
 // by the caller with no group/other permissions.
 func checkPrivateDir(path string) error {
-	fi, err := os.Lstat(path)
+	fi, err := fsafe.Lstat(path)
 	if err != nil {
 		return err
 	}
 	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
 		return fmt.Errorf("%s is not a directory", path)
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok || int(st.Uid) != os.Getuid() {
-		return fmt.Errorf("%s is not owned by uid %d", path, os.Getuid())
+	if !fi.Mine {
+		return fmt.Errorf("%s is not owned by %s", path, fsafe.Me())
 	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("%s has mode %o; want 0700", path, fi.Mode().Perm())
+	if fi.Others != 0 {
+		return fmt.Errorf("%s has %s%s", path, fi.Note(), fsafe.Hint("; want 0700"))
 	}
 	return nil
 }
 
 // ensurePrivateDir creates path with mode 0700 if missing and verifies it.
 func ensurePrivateDir(path string) error {
-	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+	if err := fsafe.Mkdir(path); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
 	return checkPrivateDir(path)
@@ -68,56 +49,19 @@ type Candidate struct {
 	Reason string // empty if usable
 }
 
-// Base returns the base directory for session runtime dirs, creating it if
-// needed. Order: $XDG_RUNTIME_DIR/gitbox, then /dev/shm/gitbox-<uid>. Each
-// candidate must be memory-backed and private; otherwise Base fails closed.
-// The returned candidates explain the choice.
-func Base() (string, []Candidate, error) {
-	var cands []Candidate
-	try := func(parent, name string, parentMustBePrivate bool) (string, bool) {
-		if parent == "" {
-			return "", false
-		}
-		if parentMustBePrivate {
-			if err := checkPrivateDir(parent); err != nil {
-				cands = append(cands, Candidate{parent, err.Error()})
-				return "", false
-			}
-		}
-		mem, err := memoryBacked(parent)
-		if err != nil {
-			cands = append(cands, Candidate{parent, err.Error()})
-			return "", false
-		}
-		if !mem {
-			cands = append(cands, Candidate{parent, "not on tmpfs/ramfs"})
-			return "", false
-		}
-		p := filepath.Join(parent, name)
-		if err := ensurePrivateDir(p); err != nil {
-			cands = append(cands, Candidate{p, err.Error()})
-			return "", false
-		}
-		cands = append(cands, Candidate{p, ""})
-		return p, true
-	}
-	if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" && filepath.IsAbs(x) {
-		if p, ok := try(x, "gitbox", true); ok {
-			return p, cands, nil
-		}
-	} else {
-		cands = append(cands, Candidate{"$XDG_RUNTIME_DIR", "not set"})
-	}
-	if p, ok := try(shmParent, "gitbox-"+strconv.Itoa(os.Getuid()), false); ok {
-		return p, cands, nil
-	}
-	return "", cands, errors.New("no private memory-backed directory available for session state")
-}
-
 var sessionIDRe = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
 // ValidSessionID reports whether id has the expected form.
 func ValidSessionID(id string) bool { return sessionIDRe.MatchString(id) }
+
+// NewSessionID returns a random session id: 16 hex digits.
+func NewSessionID() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
 
 // Dir is one session's runtime directory.
 type Dir struct {
@@ -133,15 +77,15 @@ func Create(base, id string) (*Dir, error) {
 		return nil, err
 	}
 	p := filepath.Join(base, id)
-	if err := os.Mkdir(p, 0o700); err != nil {
+	if err := fsafe.Mkdir(p); err != nil {
 		return nil, err
 	}
 	if err := checkPrivateDir(p); err != nil {
 		return nil, err
 	}
-	if mem, err := IsMemoryBacked(p); err != nil || !mem {
+	if err := checkMemory(p); err != nil {
 		_ = os.RemoveAll(p)
-		return nil, fmt.Errorf("%s is not memory-backed", p)
+		return nil, err
 	}
 	return &Dir{Path: p}, nil
 }

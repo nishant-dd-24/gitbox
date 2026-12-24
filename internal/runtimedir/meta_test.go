@@ -8,6 +8,8 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
 
 func mkSession(t *testing.T, base, id string) *Dir {
@@ -19,11 +21,29 @@ func mkSession(t *testing.T, base, id string) *Dir {
 	return &Dir{Path: p}
 }
 
+// helper runs this test program as a process that exits at once or waits.
+func helper(what string) *exec.Cmd {
+	c := exec.Command(os.Args[0], "-test.run=^$")
+	c.Env = append(os.Environ(), "GITBOX_TEST_HELPER="+what)
+	return c
+}
+
+func TestMain(m *testing.M) {
+	switch os.Getenv("GITBOX_TEST_HELPER") {
+	case "exit":
+		os.Exit(0)
+	case "wait":
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
 func deadPID(t *testing.T) int {
 	t.Helper()
-	c := exec.Command("true")
+	c := helper("exit")
 	if err := c.Run(); err != nil {
-		t.Skip("cannot run true:", err)
+		t.Fatal(err)
 	}
 	return c.Process.Pid
 }
@@ -45,9 +65,7 @@ func TestMetaRoundTripAndLiveness(t *testing.T) {
 	if err := d.WriteMeta(m); err == nil {
 		t.Fatal("metadata overwritten")
 	}
-	if fi, _ := os.Stat(d.Join(MetaFile)); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %o", fi.Mode().Perm())
-	}
+	fsafetest.CheckPrivate(t, d.Join(MetaFile))
 	got, err := ReadMeta(base, "0123456789abcdef")
 	if err != nil || got.SupervisorPID != os.Getpid() || got.Workspace != "octo/x" || got.SupervisorStart == 0 || got.ModeName() != ModeTrusted || got.SignIn != "every-operation" {
 		t.Fatalf("%+v %v", got, err)
@@ -69,7 +87,7 @@ func TestMetaRoundTripAndLiveness(t *testing.T) {
 
 func TestSweep(t *testing.T) {
 	base := t.TempDir()
-	os.Chmod(base, 0o700)
+	fsafetest.Allow(t, base, 0)
 	live := mkSession(t, base, "aaaaaaaaaaaaaaaa")
 	m, _ := NewMeta("aaaaaaaaaaaaaaaa", "", "bwrap")
 	live.WriteMeta(m)
@@ -121,7 +139,7 @@ func TestSweep(t *testing.T) {
 // running) is reported with the reason and kept for the next sweep.
 func TestSweepUnless(t *testing.T) {
 	base := t.TempDir()
-	os.Chmod(base, 0o700)
+	fsafetest.Allow(t, base, 0)
 	for _, id := range []string{"bbbbbbbbbbbbbbbb", "eeeeeeeeeeeeeeee"} {
 		d := mkSession(t, base, id)
 		d.WriteMeta(Meta{SessionID: id, SupervisorPID: deadPID(t), SupervisorStart: 1})
@@ -144,7 +162,7 @@ func TestSweepUnless(t *testing.T) {
 // A supervisor that has exited but not been collected by its parent is
 // dead, or the sweep would keep its state.
 func TestProcessRunningZombie(t *testing.T) {
-	c := exec.Command("sleep", "60")
+	c := helper("wait")
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}

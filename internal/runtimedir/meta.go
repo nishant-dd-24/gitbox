@@ -2,12 +2,9 @@ package runtimedir
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -17,7 +14,7 @@ const MetaFile = "session.json"
 // Meta identifies the supervisor that owns a runtime directory, so a later
 // Gitbox can tell a live session from one whose supervisor died (DESIGN §7).
 // A PID alone is not enough: PIDs are reused, so the process start time
-// (clock ticks since boot, /proc/<pid>/stat field 22) is recorded too.
+// (see ProcessStart) is recorded too.
 type Meta struct {
 	SessionID       string    `json:"session_id"`
 	SupervisorPID   int       `json:"supervisor_pid"`
@@ -51,6 +48,7 @@ type Meta struct {
 const (
 	ModeIsolated = "isolated"
 	ModeTrusted  = "trusted"
+	ModeManaged  = "managed"
 )
 
 // ModeName is the session's mode, Isolated when none was recorded.
@@ -111,51 +109,10 @@ func ReadMeta(base, id string) (Meta, error) {
 	return m, nil
 }
 
-// ProcessStart returns the start time of pid in clock ticks since boot.
-func ProcessStart(pid int) (uint64, error) {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return 0, err
-	}
-	// The command name (field 2) may contain spaces and parentheses; the
-	// remaining fields follow the last ')'.
-	s := string(b)
-	i := strings.LastIndexByte(s, ')')
-	if i < 0 {
-		return 0, errors.New("malformed /proc stat")
-	}
-	f := strings.Fields(s[i+1:])
-	if len(f) < 20 {
-		return 0, errors.New("malformed /proc stat")
-	}
-	return strconv.ParseUint(f[19], 10, 64) // field 22
-}
-
 // SupervisorAlive reports whether the process recorded in m still runs.
 // A reused PID has a different start time and counts as dead.
 func (m Meta) SupervisorAlive() bool {
 	return ProcessRunning(m.SupervisorPID, m.SupervisorStart)
-}
-
-// ProcessRunning reports whether pid is still the process that started at
-// start and has not exited. A zombie has exited: only its parent has yet
-// to collect its status.
-func ProcessRunning(pid int, start uint64) bool {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return false
-	}
-	s := string(b)
-	i := strings.LastIndexByte(s, ')')
-	if i < 0 {
-		return false
-	}
-	f := strings.Fields(s[i+1:])
-	if len(f) < 20 {
-		return false
-	}
-	got, err := strconv.ParseUint(f[19], 10, 64)
-	return err == nil && got == start && f[0] != "Z" && f[0] != "X"
 }
 
 // Stale describes a runtime directory left by a dead supervisor.
