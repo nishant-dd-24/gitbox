@@ -543,10 +543,14 @@ func TestCourierFromAnyFolder(t *testing.T) {
 			t.Fatalf("icacls: %v %s", err, out)
 		}
 	}
+	// Some PCs give a new file entries of its own, which are not inherited:
+	// with one for the administrators, an administrator may change it.
+	icacls("/reset")
 	icacls("/inheritance:r", "/grant", "*S-1-1-0:(RX,D)", "/grant", "*S-1-3-4:(RX,D)")
 	first := start()
 	if len(first) != 1 {
-		t.Fatalf("copies: %v", first)
+		rights, _ := exec.Command(filepath.Join(winsys.SystemDirectory(), "icacls.exe"), exe).CombinedOutput()
+		t.Fatalf("copies: %v, with %s", first, rights)
 	}
 	if again := start(); len(again) != 1 || again[0] != first[0] {
 		t.Errorf("then: %v", again)
