@@ -152,9 +152,10 @@ func TestManagedCommands(t *testing.T) {
 			break // the newest: discard's session began with it
 		}
 	}
-	// One for each state of the files, not one for each command.
-	if n := strings.Count(out, "best-effort"); n != 3 {
-		t.Errorf("%d copies, want 3: %s", n, out)
+	// One for each state of the files, not one for each command, and one that
+	// belongs to the discard.
+	if n := strings.Count(out, "best-effort"); n != 4 || strings.Count(out, "before-git-op") != 1 {
+		t.Errorf("%d copies, want 4: %s", n, out)
 	}
 	out, _ = p.run(true, "", "recover", "show", id)
 	p.has("show", out, "octo/WebShop", "Default.aspx")
