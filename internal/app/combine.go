@@ -18,6 +18,9 @@ type CombinePlan struct {
 	Commits  []gitop.Commit // checkpoints coming in, newest first
 	More     bool
 	Unsaved  int // changed files that are not in a checkpoint
+	// Message is what the checkpoint is called, for whoever reviews the plan
+	// to set; "" is Git's own sentence.
+	Message string
 }
 
 func inProgressProblem(what string) *Problem {
@@ -69,7 +72,11 @@ func (a *App) Combine(ctx context.Context, p *CombinePlan) (*gitop.Combined, err
 	if err := a.unchanged(ctx, p.Reviewed); err != nil {
 		return nil, err
 	}
-	req := gitop.Request{Op: gitop.OpMerge, Rev: p.From}
+	req := gitop.Request{Op: gitop.OpMerge, Rev: p.From, Message: p.Message}
+	if p.Message != "" {
+		// What was looked at, and not what the branch has by now.
+		req.Rev = p.Commits[0].ID
+	}
 	if who := a.identity(); who != nil && who.Valid() {
 		req.Identity = who
 	}

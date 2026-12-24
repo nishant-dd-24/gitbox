@@ -40,18 +40,27 @@ type fakeWS struct {
 	apart   []string // files of a chosen page that are left out
 	stErr   error    // when set, Status fails with it
 	getErr  error    // when set, GetLatestNow fails with it
+	upErr   []error  // the first tries of Upload fail with these
+	fetched error    // PlanUpload after looking at GitHub fails with it
+	called  []string // the messages of combinations
+	clean   bool     // Combine finds nothing to choose
 }
 
 // What stands in for a combination: st.Files has the conflicts.
 func (f *fakeWS) PlanCombine(ctx context.Context, from string) (*app.CombinePlan, error) {
-	return &app.CombinePlan{Into: "main", From: from, Commits: []gitop.Commit{{ID: "eeeeeeeeee", Subject: "Teammate's page"}}, Unsaved: 1}, nil
+	return &app.CombinePlan{Into: "main", From: from, Commits: []gitop.Commit{{ID: "feedfeedfeed", Subject: "Teammate's page", Author: "Rohan Iyer"}}, Unsaved: 1}, nil
 }
 
 func (f *fakeWS) Combine(ctx context.Context, p *app.CombinePlan) (*gitop.Combined, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.st.Merging, f.st.Files = "feedfeedfeed", nil
+	f.called = append(f.called, p.Message)
 	c := &gitop.Combined{Branch: "main"}
+	if f.clean {
+		f.st.Ahead, f.st.Behind = 3, 0
+		return c, nil
+	}
+	f.st.Merging, f.st.Files = "feedfeedfeed", nil
 	for _, n := range []string{"StudentWeb/StudentWeb.csproj", "StudentWeb/Site.css", "logo.png", "Old.aspx"} {
 		c.Conflicts = append(c.Conflicts, n)
 		f.st.Files = append(f.st.Files, gitop.File{Path: n, Kind: gitop.KindConflict, Index: "U", Worktree: "U"})
@@ -123,6 +132,10 @@ func (f *fakeWS) UndoCheckpoint(ctx context.Context, id string) (string, error) 
 	return m, nil
 }
 
+func (f *fakeWS) Coming(ctx context.Context, rev string) ([]gitop.Commit, error) {
+	return []gitop.Commit{{ID: "eeeeeeeeee", Subject: "Teammate's page", Author: "Rohan Iyer"}}, nil
+}
+
 func (f *fakeWS) NotUploaded(ctx context.Context) ([]gitop.Commit, error) {
 	var out []gitop.Commit
 	if f.hist != nil {
@@ -192,13 +205,21 @@ func (f *fakeWS) Checkpoint(ctx context.Context, p *app.CheckpointPlan, message 
 }
 
 func (f *fakeWS) PlanUpload(ctx context.Context, fetch bool) (*app.SyncPlan, error) {
+	if fetch && f.fetched != nil {
+		return nil, f.fetched
+	}
 	return &app.SyncPlan{Branch: "main", Commits: []gitop.Commit{{ID: "aaaaaaaaaaaa", Subject: "First"}, {ID: "bbbbbbbbbbbb", Subject: "Second"}}, Unsaved: 1}, nil
 }
 
 func (f *fakeWS) Upload(ctx context.Context, p *app.SyncPlan) (*gitop.Moved, error) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.upErr) > 0 {
+		err := f.upErr[0]
+		f.upErr = f.upErr[1:]
+		return nil, err
+	}
 	f.uploads++
-	f.mu.Unlock()
 	return &gitop.Moved{Branch: "main", Old: "aaaa", New: "bbbbbbbbbbbb"}, nil
 }
 
@@ -210,7 +231,7 @@ func (f *fakeWS) GetLatestNow(ctx context.Context) (*gitop.Moved, *gitop.Log, er
 	if err != nil {
 		return nil, nil, err
 	}
-	return &gitop.Moved{Branch: "main", Old: "a", New: "b"}, &gitop.Log{Commits: []gitop.Commit{{ID: "cccccccccc", Subject: "Theirs"}}}, nil
+	return &gitop.Moved{Branch: "main", Old: "a", New: "b"}, &gitop.Log{Commits: []gitop.Commit{{ID: "cccccccccc", Subject: "Theirs", Author: "Rohan Iyer"}}}, nil
 }
 
 func (f *fakeWS) Branches(ctx context.Context) (*gitop.Branches, error) {
@@ -545,7 +566,7 @@ func TestAPIUploadGetDiscard(t *testing.T) {
 	if r.ws.gets != 0 {
 		t.Fatal("reviewing got the latest")
 	}
-	if code, out := r.call("POST", "/api/run", map[string]string{"id": rv["id"].(string)}); code != 200 || !strings.Contains(text(out), "Got 1 new checkpoint") {
+	if code, out := r.call("POST", "/api/run", map[string]string{"id": rv["id"].(string)}); code != 200 || !strings.Contains(text(out), "Got 1 checkpoint from Rohan Iyer") {
 		t.Fatalf("%d %v", code, out)
 	}
 	_, rv = r.call("POST", "/api/plan", map[string]any{"op": "discard", "paths": []string{"a.go"}})

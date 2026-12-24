@@ -32,6 +32,7 @@ type seen struct {
 	later   bool
 	team    int // how often Gitbox itself had found news, when last told
 	second  *app.SecondHistory
+	other   side // whose work is combined with what is here
 }
 
 // paused is the other history that stops the work, nil if none does.
@@ -60,7 +61,10 @@ func (a *API) next(ctx context.Context, s *gitop.Status, c *combiningJSON, pause
 		a.seen.key, a.seen.last, a.seen.news = key, last, news
 		a.mu.Unlock()
 	}
-	w := &uiview.Work{Status: s, Paused: paused, Combining: c != nil, Theirs: c != nil && c.Theirs == "GitHub", Combines: a.managed()}
+	w := &uiview.Work{Status: s, Paused: paused, Combining: c != nil, Combines: a.managed()}
+	if c != nil {
+		w.Other = c.who
+	}
 	if i := strings.LastIndexByte(a.o.Repo, '/'); i >= 0 {
 		w.Project = a.o.Repo[i+1:]
 	}

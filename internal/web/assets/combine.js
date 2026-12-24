@@ -34,7 +34,7 @@ export async function drawSettle() {
   const path = S.settle;
   let v;
   try {
-    v = await api("conflict?theirs=" + encodeURIComponent(c.theirs) + "&path=" + encodeURIComponent(path));
+    v = await api("conflict?path=" + encodeURIComponent(path));
   } catch (e) {
     fill(open, problem(e), el("div", { class: "actions" }, button("Try again", drawSettle)));
     return;

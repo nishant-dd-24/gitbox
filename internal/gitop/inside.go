@@ -153,7 +153,7 @@ func run(open func() (*gitRunner, *Result), remote string, local bool, in io.Rea
 	case OpDeleteBranch:
 		r.Moved, oerr = g.deleteBranch(req.Branch, req.Force)
 	case OpMerge:
-		r.Combined, oerr = g.merge(req.Rev, req.Identity)
+		r.Combined, oerr = g.merge(req.Rev, req.Message, req.Identity)
 	case OpConflict:
 		r.Conflict, oerr = g.conflict(req.Paths[0])
 	case OpResolve:
@@ -1306,8 +1306,9 @@ func (g *gitRunner) conflicts() ([]string, *Error) {
 
 // merge combines rev into the current branch. When files conflict it
 // stops there, with the conflicts listed and nothing recorded; the
-// combination is then finished or aborted.
-func (g *gitRunner) merge(rev string, id *Identity) (*Combined, *Error) {
+// combination is then finished or aborted. message is the checkpoint's; ""
+// is Git's own.
+func (g *gitRunner) merge(rev, message string, id *Identity) (*Combined, *Error) {
 	if err := g.idle(); err != nil {
 		return nil, err
 	}
@@ -1331,8 +1332,11 @@ func (g *gitRunner) merge(rev string, id *Identity) (*Combined, *Error) {
 		return nil, err
 	}
 	args := append(g.identity(id), "-c", "submodule.recurse=false", "merge", "--quiet", "--no-edit", "--no-stat", "--no-verify-signatures")
-	if msg := g.mergeMessage(rev, theirs, c.Branch); msg != "" {
-		args = append(args, "-m", msg)
+	if message == "" {
+		message = g.mergeMessage(rev, theirs, c.Branch)
+	}
+	if message != "" {
+		args = append(args, "-m", message)
 	}
 	args = append(args, theirs)
 	if _, merr := g.run(MaxDetailBytes, args...); merr != nil {
@@ -1618,7 +1622,8 @@ func (g *gitRunner) finish(id *Identity) (*Saved, *Error) {
 	} else if len(c) > 0 {
 		return nil, &Error{Kind: ErrConflict}
 	}
-	args := append(g.identity(id), "commit", "--quiet", "--no-edit")
+	// Git lists the files it stopped at below the message, as comments.
+	args := append(g.identity(id), "commit", "--quiet", "--no-edit", "--cleanup=strip")
 	if k == "revert" || k == "cherry-pick" || k == "rebase" {
 		args = append(g.identity(id), k, "--continue")
 	}

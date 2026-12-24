@@ -50,6 +50,7 @@ type Workspace interface {
 	FinishCombine(ctx context.Context) (*gitop.Saved, error)
 	AbortCombine(ctx context.Context) (*gitop.Saved, error)
 	Around(ctx context.Context, st *gitop.Status) (last *gitop.Commit, news []gitop.Commit, err error)
+	Coming(ctx context.Context, rev string) ([]gitop.Commit, error)
 	NotUploaded(ctx context.Context) ([]gitop.Commit, error)
 	Me() string
 	UndoCheckpoint(ctx context.Context, id string) (message string, err error)
@@ -1390,6 +1391,11 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 		}
 	case "upload":
 		p, err := a.o.App.PlanUpload(ctx, false)
+		if a.managed() && isKind(err, app.ProblemBehind) { // known already
+			rv.Yes, rv.Network = lab.Label, true
+			run = func(ctx context.Context, _ string) (*result, error) { return a.upload(ctx, nil) }
+			break
+		}
 		if err != nil {
 			a.fail(w, err)
 			return
@@ -1400,30 +1406,14 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 		}
 		rv.Lines, rv.Network = uploadReview(p, a.o.Backup), true
 		rv.Yes = fmt.Sprintf("%s %s", lab.Label, plural(len(p.Commits), "checkpoint"))
-		run = func(ctx context.Context, _ string) (*result, error) {
-			mv, err := a.o.App.Upload(ctx, p)
-			if err != nil {
-				return nil, err
-			}
-			r := &result{Said: "Uploaded " + plural(len(p.Commits), "checkpoint")}
-			if !a.plain() {
-				r.Said += "; GitHub now has " + textsafe.Line(mv.Branch, 200) + " at " + short(mv.New)
-			}
-			return r, nil
-		}
+		run = func(ctx context.Context, _ string) (*result, error) { return a.upload(ctx, p) }
 	case "get":
 		rv.Lines = []Line{
 			say("strong", "Gets new checkpoints from GitHub onto the current branch."),
 			say("second", "It only moves forward: when both sides have new work, or files have unsaved changes it would touch, it stops and changes nothing. A recovery snapshot of how things are now is kept first."),
 		}
 		rv.Yes, rv.Network = lab.Label, true
-		run = func(ctx context.Context, _ string) (*result, error) {
-			mv, l, err := a.o.App.GetLatestNow(ctx)
-			if err != nil {
-				return nil, err
-			}
-			return a.got(mv, l), nil
-		}
+		run = func(ctx context.Context, _ string) (*result, error) { return a.get(ctx) }
 	case "discard":
 		p, err := a.o.App.PlanDiscard(ctx, in.Paths)
 		if err != nil {

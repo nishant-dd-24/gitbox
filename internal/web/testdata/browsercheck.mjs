@@ -405,14 +405,10 @@ const checks = {
     await p.go();
     await p.until(() => !!document.querySelector(".facts"), 5000);
     await p.press("Get latest", "#where");
-    await p.until(() => /Combine with GitHub/.test(document.getElementById("task").innerText), 5000);
-    await p.still();
-    await look("clash");
-    await p.press("Combine with GitHub");
     await p.until(() => !!document.querySelector(".versions"), 5000);
     await p.still();
     await look("combine");
-    for (const what of ["Keep both", "Keep GitHub's version", "Keep your version", "Keep GitHub's version"]) {
+    for (const what of ["Keep both", "Keep Rohan Iyer's version", "Keep your version", "Keep Rohan Iyer's version"]) {
       await p.press(what);
       await p.still();
     }

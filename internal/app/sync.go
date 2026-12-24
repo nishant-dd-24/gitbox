@@ -98,6 +98,16 @@ func (a *App) Around(ctx context.Context, st *gitop.Status) (last *gitop.Commit,
 	return last, news, nil
 }
 
+// Coming lists the checkpoints of rev that are not in the current branch,
+// newest first.
+func (a *App) Coming(ctx context.Context, rev string) ([]gitop.Commit, error) {
+	l, err := a.between(ctx, rev, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	return l.Commits, nil
+}
+
 // NotUploaded lists the checkpoints of the current branch that GitHub does
 // not have, as last fetched, in whatever order two histories were combined.
 // It is empty for a branch that GitHub has no copy of.

@@ -1058,11 +1058,8 @@ const scenarios = {
 
   async combine() {
     await press("Get latest");
-    expect(headline() === "Nothing new was brought in" && has("Both you and GitHub have new checkpoints on main.") && mainAct() === "Combine with GitHub", "the refusal, with the way on: " + shown().slice(0, 600));
-    audit("combine, refused");
-    await press("Combine with GitHub");
     expect(headline() === "Choose what to keep in 4 files" && mainAct() === "Choose", "one thing to do first: " + headline() + ", " + mainAct());
-    expect(has("4 files with two versions") && has("Yours") && has('<Content Include="Contact.aspx" />') && has("open the file in Visual Studio"), "both versions of the first file");
+    expect(has("4 files with two versions") && has("Yours") && has("Rohan Iyer's") && has('<Content Include="Contact.aspx" />') && has("open the file in Visual Studio"), "both versions of the first file");
     expect(has("-- mine") && has("-- theirs \\x1b[31m") && !has("index 1..2"), "the lines without Git's own");
     expect(!buttonNamed("Save checkpoint") && !buttonNamed("Get latest") && !doc.body.querySelector("button.row"), "nothing else while it is not finished: " + shown().slice(0, 600));
     expect(has("Keeping one version keeps that whole file"), "what keeping one version means");
@@ -1082,20 +1079,19 @@ const scenarios = {
     expect(has("Everything is as it was before combining."), "gone back");
     audit("combine, gone back");
     await press("Get latest");
-    await press("Combine with GitHub");
     await press("Keep both");
     expect(has("3 files with two versions") && headline() === "Choose what to keep in 3 files", "one settled: " + shown().slice(0, 300));
-    await press("Keep GitHub's version");
+    await press("Keep Rohan Iyer's version");
     expect(has("logo.png") && has("This file is not text") && !buttonNamed("Keep both"), "a picture");
     audit("combine, a picture");
     await press("Keep your version");
-    expect(has("You deleted this file, and GitHub's version has changes in it.") && buttonNamed("Leave it deleted"), "a deleted file");
-    await press("Keep GitHub's version");
-    expect(headline() === "Everything is chosen" && has("Finishing saves GitHub's work and yours together as a checkpoint."), "all settled");
+    expect(has("You deleted this file, and Rohan Iyer's version has changes in it.") && buttonNamed("Leave it deleted"), "a deleted file");
+    await press("Keep Rohan Iyer's version");
+    expect(headline() === "Everything is chosen" && has("Finishing saves Rohan Iyer's work and yours together as a checkpoint."), "all settled");
     expect(mainAct() === "Finish combining", "finishing is next: " + mainAct());
     audit("combine, settled");
     await press("Finish combining");
-    expect(has("Combined: the project here has GitHub's work and yours now.") && has("Run the project once") && mainAct() === "Upload 2 checkpoints", "done, and what is next: " + shown().slice(0, 500));
+    expect(has("Combined: the project here has Rohan Iyer's work and yours now.") && has("Run the project once") && mainAct() === "Upload 2 checkpoints", "done, and what is next: " + shown().slice(0, 500));
     audit("combine, done");
   },
 

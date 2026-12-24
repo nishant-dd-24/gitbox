@@ -18,21 +18,48 @@ type combiningJSON struct {
 	Words     []string `json:"words"`
 	Theirs    string   `json:"theirs"` // whose the other version is
 	Conflicts []string `json:"conflicts"`
+	who       string
+}
+
+// other is whose work is being combined with what is here.
+func (a *API) other(ctx context.Context, s *gitop.Status) side {
+	a.mu.Lock()
+	known := a.seen.other
+	a.mu.Unlock()
+	if known.of == s.Merging {
+		return known
+	}
+	// Begun by another program, or before Gitbox was opened.
+	o := side{of: s.Merging, work: "another branch", version: "their version", column: "Theirs"}
+	b, err := a.o.App.Branches(ctx)
+	if err != nil {
+		return o // asked again the next time
+	}
+	for _, x := range b.Branches {
+		if x.Remote && x.Name == s.Upstream && x.Head == s.Merging {
+			cs, err := a.o.App.Coming(ctx, s.Merging)
+			if err != nil {
+				return o
+			}
+			o = sideOf(s.Merging, a.people(cs))
+		}
+	}
+	a.know(o)
+	return o
+}
+
+func (a *API) know(o side) {
+	a.mu.Lock()
+	a.seen.other = o
+	a.mu.Unlock()
 }
 
 func (a *API) combining(ctx context.Context, s *gitop.Status) *combiningJSON {
 	if s.Merging == "" || !a.managed() {
 		return nil
 	}
-	c := &combiningJSON{Theirs: "Theirs", Conflicts: []string{}}
-	from := "another branch"
-	if b, err := a.o.App.Branches(ctx); err == nil {
-		for _, x := range b.Branches {
-			if x.Remote && x.Name == s.Upstream && x.Head == s.Merging {
-				from, c.Theirs = "GitHub's work", "GitHub"
-			}
-		}
-	}
+	other := a.other(ctx, s)
+	c := &combiningJSON{Theirs: other.column, Conflicts: []string{}, who: other.who}
 	for _, f := range s.Files {
 		if f.Kind == gitop.KindConflict {
 			c.Conflicts = append(c.Conflicts, textsafe.Line(f.Path, 0))
@@ -40,7 +67,7 @@ func (a *API) combining(ctx context.Context, s *gitop.Status) *combiningJSON {
 	}
 	branch := textsafe.Line(s.Branch, 200)
 	if len(c.Conflicts) == 0 {
-		c.Words = []string{a.words("Finishing saves " + from + " and yours together as a checkpoint" + map[bool]string{false: " on " + branch}[a.plain()] + ".")}
+		c.Words = []string{a.words("Finishing saves " + other.both() + " together as a checkpoint" + map[bool]string{false: " on " + branch}[a.plain()] + ".")}
 		return c
 	}
 	edit := "in your editor"
@@ -66,7 +93,17 @@ func (a *API) planCombine(ctx context.Context) (*app.CombinePlan, error) {
 	if s.Upstream == "" {
 		return nil, &app.Problem{Kind: app.ProblemInput, What: "This branch is not on GitHub yet, so there is nothing to combine it with.", Step: app.StepUpload}
 	}
-	return a.o.App.PlanCombine(ctx, s.Upstream)
+	p, err := a.o.App.PlanCombine(ctx, s.Upstream)
+	if err != nil {
+		return nil, err
+	}
+	o := sideOf("", a.people(p.Commits))
+	if len(p.Commits) > 0 {
+		o.of = p.Commits[0].ID
+	}
+	p.Message = o.message()
+	a.know(o)
+	return p, nil
 }
 
 func combineReview(p *app.CombinePlan, plain bool) []Line {
@@ -109,8 +146,18 @@ func (a *API) combined(branch string) *result {
 	if a.plain() {
 		what = "the project here"
 	}
-	return &result{Said: "Combined: " + what + " has GitHub's work and yours now",
+	return &result{Said: "Combined: " + what + " has " + a.lastOther().both() + " now",
 		Lines: []Line{say("second", "Run the project once before you upload it.")}}
+}
+
+// lastOther is whose work was combined last.
+func (a *API) lastOther() side {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.seen.other.of == "" {
+		return sideOf("", "")
+	}
+	return a.seen.other
 }
 
 func abortReview() []Line {
@@ -146,10 +193,7 @@ func (a *API) conflict(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	theirs := "their version"
-	if r.URL.Query().Get("theirs") == "GitHub" {
-		theirs = "GitHub's version"
-	}
+	theirs := a.lastOther().version
 	words, lines, more := []string{}, []diffLine{}, c.Cut
 	var choices []choice
 	switch {

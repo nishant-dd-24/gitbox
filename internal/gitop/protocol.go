@@ -577,8 +577,8 @@ func (r *Request) Check() error {
 	}
 	switch r.Op {
 	case OpMerge, OpFinish, OpAbort:
-		if r.Branch != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" {
-			return fmt.Errorf("%s takes no arguments but a revision and an identity", r.Op)
+		if r.Branch != "" || r.Limit != 0 || r.Staged || len(r.Paths) > 0 || r.Message != "" && r.Op != OpMerge || !validText(r.Message) {
+			return fmt.Errorf("%s takes no arguments but a revision, a message and an identity", r.Op)
 		}
 		if (r.Op == OpMerge) != (r.Rev != "") || (r.Rev != "" && !ValidRev(r.Rev)) {
 			return errors.New("merge takes a revision")

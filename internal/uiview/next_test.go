@@ -69,7 +69,7 @@ func TestNextStates(t *testing.T) {
 		{"done", func(w *Work) {}, "done | Everything is saved and uploaded | The last one was \u201cEvent list with dates\u201d, today at 13:05. | | CampusEvents"},
 		{"paused", func(w *Work) { w.Paused, w.Second = true, &app.SecondHistory{Steps: 2, Newest: at} }, "paused | Saving is paused | Another program made a history of its own in this folder. Until that is out of the way, Gitbox cannot save or back up. Your files are not affected. | [[Repair the folder]] [Look again] | Saving is paused, CampusEvents"},
 		{"choose", func(w *Work) {
-			w.Combining, w.Theirs, w.Status.Merging, w.New = true, true, "feed", []gitop.Commit{{Author: "Rohan Iyer"}}
+			w.Combining, w.Other, w.Status.Merging = true, "Rohan Iyer", "feed"
 			w.Status.Files = []gitop.File{{Path: "Events.aspx", Kind: gitop.KindConflict}, {Path: "Site.css", Kind: gitop.KindConflict}, {Path: "a.aspx", Kind: gitop.KindChanged}}
 		}, "choose | Choose what to keep in 2 files | You and Rohan Iyer changed the same lines. Nothing is final until you finish. | [[Choose]] [Go back to before combining] | 2 choices, CampusEvents"},
 		{"chosen", func(w *Work) { w.Combining, w.Status.Merging, w.Status.Files = true, "feed", changed(1) }, "chosen | Everything is chosen | Look at the result, then finish. | [[Finish combining]] [Go back to before combining] | Finish combining, CampusEvents"},

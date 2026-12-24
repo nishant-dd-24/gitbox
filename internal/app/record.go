@@ -96,7 +96,11 @@ func entryFor(req gitop.Request, r *gitop.Result) (activity.Entry, bool) {
 		}
 	case gitop.OpMerge:
 		e.Op = "combine"
-		combined("Combining "+rev(req.Rev), fmt.Sprintf("Combined %s into this branch.", rev(req.Rev)))
+		from := rev(req.Rev)
+		if req.Message != "" {
+			from = "GitHub's work"
+		}
+		combined("Combining "+from, fmt.Sprintf("Combined %s into this branch.", from))
 	case gitop.OpResolve:
 		e.Op, e.Summary = "resolve", fmt.Sprintf("Settled %s by keeping %s.", count(len(req.Paths), "file"), takeName(req.Take))
 		e.Reversible = activity.Partly

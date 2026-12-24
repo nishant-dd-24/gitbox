@@ -28,9 +28,9 @@ type Work struct {
 	Checked time.Time      // when GitHub was asked last
 	// Combining that Gitbox can lead through it.
 	Combining bool
-	Theirs    bool // it is GitHub's work, which New has
-	Combines  bool // two sides with new work can be combined here
-	Paused    bool // a second history in the folder stops saving
+	Other     string // who made what is being combined, as People says it
+	Combines  bool   // two sides with new work can be combined here
+	Paused    bool   // a second history in the folder stops saving
 	Second    *app.SecondHistory
 	Untouched bool             // nothing was done with the project here yet
 	Backup    *app.BackupState // nil where there is none
@@ -195,7 +195,10 @@ func Next(w Work) Step {
 		title("Saving is paused")
 	case w.Combining && conflicts > 0:
 		s.State, s.Headline = StateChoose, "Choose what to keep in "+count(conflicts, "file")
-		s.Sentence = both(theirs(w)) + " changed the same lines. Nothing is final until you finish."
+		s.Sentence = both(w.Other) + " changed the same lines. Nothing is final until you finish."
+		if w.Other == "You" {
+			s.Sentence = "You changed the same lines here and on another PC. Nothing is final until you finish."
+		}
 		s.Main, s.Other = &Action{app.StepSettle, "Choose"}, []Action{{DoAbort, "Go back to before combining"}}
 		title(count(conflicts, "choice"))
 	case w.Combining:
@@ -253,7 +256,10 @@ func Next(w Work) Step {
 		}
 		title(count(n, "file") + " to save")
 	case st.Ahead > 0 && st.Behind > 0:
-		s.State, s.Headline = StateBoth, both(people(w.New, w.Me))+" both have new work"
+		s.State, s.Headline = StateBoth, both(People(w.New, w.Me))+" both have new work"
+		if People(w.New, w.Me) == "You" {
+			s.Headline = "You have new work here and from another PC"
+		}
 		title("New work on both sides")
 		if !w.Combines {
 			s.Sentence = "'gitbox git' in the terminal can combine it. Gitbox does not do that without asking."
@@ -262,7 +268,7 @@ func Next(w Work) Step {
 		s.Sentence = "Gitbox puts it together. Where both changed the same lines, you choose."
 		s.Main = &Action{app.StepCombine, w.name(app.StepCombine, "Combine")}
 	case st.Behind > 0:
-		who := people(w.New, w.Me)
+		who := People(w.New, w.Me)
 		s.State, s.Main = StateBehind, &Action{app.StepGet, w.name(app.StepGet, wordGet)}
 		s.Headline = who + " uploaded " + count(st.Behind, "checkpoint")
 		switch who {
@@ -411,7 +417,7 @@ func facts(w Work, s Step, fresh bool) []Fact {
 	}
 	switch {
 	case st.Behind > 0:
-		who := people(w.New, w.Me)
+		who := People(w.New, w.Me)
 		if who != "" && who != "You" {
 			who = " from " + who
 		} else {
@@ -487,9 +493,9 @@ func last(w Work) string {
 	return "The last one was \u201c" + short(c.Subject, 80) + "\u201d" + who + ", " + Clock(w.Now, time.Unix(c.When, 0)) + "."
 }
 
-// people names who made cs: "You", "Rohan Iyer", "Rohan Iyer and Meera Nair"
+// People names who made cs: "You", "Rohan Iyer", "Rohan Iyer and Meera Nair"
 // or "3 people". Nobody is "".
-func people(cs []gitop.Commit, me string) string {
+func People(cs []gitop.Commit, me string) string {
 	var names []string
 	seen := map[string]bool{}
 	for _, c := range cs {
@@ -509,13 +515,6 @@ func people(cs []gitop.Commit, me string) string {
 		return names[1] + " and " + names[0]
 	}
 	return fmt.Sprintf("%d people", len(names))
-}
-
-func theirs(w Work) string {
-	if !w.Theirs {
-		return ""
-	}
-	return people(w.New, w.Me)
 }
 
 func both(who string) string {

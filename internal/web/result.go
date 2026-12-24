@@ -81,26 +81,6 @@ func (a *API) saved(ctx context.Context, s *gitop.Saved, text string) *result {
 	return r
 }
 
-// got is the result of getting the latest.
-func (a *API) got(mv *gitop.Moved, l *gitop.Log) *result {
-	if mv.Old == mv.New || l == nil || len(l.Commits) == 0 {
-		return &result{Said: "You have the newest version"}
-	}
-	n := plural(len(l.Commits), "new checkpoint")
-	if l.More {
-		n = "more than " + n
-	}
-	r := &result{Said: "Got " + n}
-	const most = 5
-	for _, c := range l.Commits[:min(most, len(l.Commits))] {
-		r.Lines = append(r.Lines, commitLine(c))
-	}
-	if len(l.Commits) > most || l.More {
-		r.Lines = append(r.Lines, say("second", "And older ones."))
-	}
-	return r
-}
-
 // undo takes back the checkpoint that was just saved. Its message goes back
 // into the page's box.
 func (a *API) undo(w http.ResponseWriter, r *http.Request) {
