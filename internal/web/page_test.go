@@ -136,6 +136,15 @@ func TestPageDrawsEveryView(t *testing.T) {
 			}
 			o.Backup.Delete = func(context.Context, string) error { left = left[1:]; return nil }
 		}},
+		// Gitbox stops, or only seems to.
+		{name: "lost", mod: func(o *Options) {
+			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact."}, Managed: true}
+			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
+			o.Backup = backupLink()
+			o.Backup.State = func() app.BackupState {
+				return app.BackupState{Repo: "octo/web", Editor: "Visual Studio", CanSign: true, Account: "ada", Time: time.Date(2026, 12, 23, 9, 5, 0, 0, time.Local)}
+			}
+		}},
 		{name: "remove", mod: func(o *Options) {
 			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact."}, Managed: true}
 			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil

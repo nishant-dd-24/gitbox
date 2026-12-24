@@ -50,7 +50,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent-primary
 /* Top ledger bar: what lasts only this session (spec §1). */
 .ledger { background: var(--bg-recessed); border-bottom: var(--border-width) solid var(--border-hairline); min-height: var(--topbar-height);
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--space-4); box-sizing: border-box; }
-.ledger, .signin, .strip { flex: none; }
+.ledger, .signin, .strip, .closed { flex: none; }
 .ledger .repo { font-family: var(--font-mono); font-weight: var(--weight-semibold); font-size: var(--text-sm); }
 .ledger nav ul { display: flex; gap: var(--space-1); }
 .ledger nav a { display: block; padding: var(--space-1) var(--space-3); border-radius: var(--radius-control); color: var(--ink-secondary);
@@ -65,6 +65,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent-primary
 .ledger .busy { font-size: var(--text-sm); }
 .ledger .spacer { flex: 1; }
 .ledger label { font-size: var(--text-sm); color: var(--ink-secondary); display: flex; gap: var(--space-1); align-items: center; }
+
+/* Gitbox no longer answers: said above everything, and what is below can
+   neither be used nor read as if it were still true (F-03). */
+.closed { background: var(--bg-warn-subtle); border-bottom: var(--border-width) solid var(--border-strong); padding: var(--space-4); display: grid; gap: var(--space-1); }
+.closed h2 { color: var(--ink-primary); }
+.closed .typed { overflow-wrap: anywhere; }
+[inert] { opacity: 0.45; }
 
 /* One entrance per view, opacity and transform only (spec §1). */
 .view { flex: 1 0 auto; height: 0; min-height: 20rem; overflow: auto; display: flex; flex-direction: column; animation: enter var(--duration-view) var(--ease-out); }

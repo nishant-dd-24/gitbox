@@ -197,6 +197,18 @@ func (s BackupState) Words() []string {
 	return w
 }
 
+// AfterStop says what GitHub has once Gitbox no longer runs: the page shows
+// it when Gitbox does not answer any more, and cannot ask then.
+func (s BackupState) AfterStop() string {
+	switch {
+	case !s.Time.IsZero():
+		return "The last backup to GitHub was at " + s.Time.Local().Format(backupClock) + ". What you did after that is only on this PC."
+	case !s.Before.IsZero():
+		return "The last backup to GitHub was on " + s.Before.Local().Format(backupDay) + ". What you did after that is only on this PC."
+	}
+	return "Nothing was backed up to GitHub in this session, so your work is only on this PC."
+}
+
 // Words describe an earlier backup.
 func (e EarlierBackup) Words(editor string) string {
 	when := e.Time.Local().Format(backupDay)

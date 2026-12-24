@@ -78,3 +78,18 @@ func TestWordsWithABackup(t *testing.T) {
 		t.Errorf("%q %q", none.NotUploaded(), none.LeftOut("1 changed file"))
 	}
 }
+
+// What the page says when Gitbox no longer answers names the last backup,
+// and never claims one that was not made (F-03).
+func TestBackupAfterStop(t *testing.T) {
+	at := time.Date(2026, 12, 24, 13, 23, 0, 0, time.Local)
+	for want, s := range map[string]BackupState{
+		"The last backup to GitHub was at 13:23.":                                           {Time: at, Before: at.Add(-time.Hour)},
+		"The last backup to GitHub was on 24 Dec 2026, 13:23.":                              {Before: at},
+		"Nothing was backed up to GitHub in this session, so your work is only on this PC.": {},
+	} {
+		if got := s.AfterStop(); !strings.HasPrefix(got, want) || !strings.Contains(got, "only on this PC") {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}

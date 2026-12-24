@@ -244,7 +244,10 @@ const clip = [];
 // fetch goes to the real server, with the cookie a browser would send
 // and, for a POST, the page's own Origin.
 let inflight = 0;
+let dead = false; // Gitbox does not answer
+let fast = false; // waits of a second and more are cut to a twentieth
 async function pageFetch(p, opt = {}) {
+  if (dead) throw new TypeError("Failed to fetch");
   const headers = { ...(opt.headers || {}), Cookie: cookie };
   if (opt.method === "POST") headers.Origin = base;
   inflight++;
@@ -301,7 +304,7 @@ FakeEventSource.CLOSED = 2;
 const win = {
   document: doc, location: loc, navigator: { clipboard: { writeText: async (t) => { clip.push(t); } } },
   fetch: pageFetch, EventSource: FakeEventSource, console,
-  setTimeout, clearTimeout, setInterval, clearInterval, Date, Promise, JSON, Math, Set, Map, Array, Object, String, Number, Error, encodeURIComponent, isNaN,
+  setTimeout: (f, ms) => setTimeout(f, fast && ms >= 1000 ? ms / 20 : ms), clearTimeout, AbortController, setInterval, clearInterval, Date, Promise, JSON, Math, Set, Map, Array, Object, String, Number, Error, encodeURIComponent, isNaN,
   addEventListener: (k, f) => { (winListeners[k] ||= []).push(f); },
   Node,
 };
@@ -1039,6 +1042,38 @@ const scenarios = {
     for (const f of FakeEventSource.last.listeners.changed) f({ data: "true" });
     await settle();
     expect(doc.body.querySelectorAll("li.file")[1] === row && !row.querySelector("input").checked && has("2 of 3 files chosen"), "what was left out is chosen again");
+  },
+
+  // The stream breaks. While Gitbox answers, nothing is said; when it does
+  // not, the page says that it is closed; and it takes that back (UX-03).
+  async lost() {
+    fast = true;
+    const main = () => doc.getElementById("main");
+    const closed = () => doc.getElementById("closed");
+    const breaks = (state) => { const es = FakeEventSource.last; es.readyState = state; es.onerror({}); return es; };
+    expect(closed().hidden, "closed, at the start");
+    const es = breaks(0);
+    await sleep(600);
+    expect(closed().hidden && !main().hasAttribute("inert"), "a Gitbox that answers is said to be closed");
+    expect(FakeEventSource.last === es, "a second stream beside one that connects by itself");
+    breaks(2);
+    await sleep(600);
+    await settle();
+    expect(FakeEventSource.last !== es && closed().hidden, "a stream that was given up is not opened again");
+    const box = doc.getElementById("msg");
+    box.value = "Registration page"; box.dispatch("input");
+    dead = true;
+    breaks(0);
+    for (let i = 0; i < 40 && closed().hidden; i++) await sleep(50);
+    expect(!closed().hidden && has("Gitbox is closed") && has("Your files are on this PC. The last backup to GitHub was at 09:05. What you did after that is only on this PC.") && has("open Gitbox from the Start menu") && has("The message you were writing: Registration page"), "the closed band: " + shown().slice(0, 500));
+    expect(main().hasAttribute("inert") && doc.getElementById("ledger").hasAttribute("inert") && closed().getAttribute("role") === "alert", "what is below can still be used");
+    audit("closed");
+    dead = false;
+    for (let i = 0; i < 40 && !closed().hidden; i++) await sleep(50);
+    await settle();
+    expect(closed().hidden && !main().hasAttribute("inert") && !doc.getElementById("ledger").hasAttribute("inert") && has("3 files chosen"), "Gitbox answers again, and the page does not say so");
+    expect(doc.getElementById("msg").value === "Registration page", "the message is gone after the break");
+    audit("closed, and back");
   },
 
   // Refusals say what happened, what is safe and what to do next, in the

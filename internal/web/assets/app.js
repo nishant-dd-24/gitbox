@@ -99,7 +99,8 @@
     try {
       res = await fetch("/api/" + path, opt);
     } catch (e) {
-      throw { what: "Gitbox did not answer.", next: "It may have stopped; the terminal where it runs says why.", gone: true };
+      lostContact(0);
+      throw { what: "Gitbox did not answer.", next: "If it has stopped, this page says so in a moment.", gone: true };
     }
     if (res.status === 401) {
       location.assign("/login");
@@ -165,7 +166,7 @@
   }
 
   function setMain(...kids) {
-    const m = el("main", { id: "main", class: "view" }, kids);
+    const m = el("main", { id: "main", class: "view", inert: !!S.closed }, kids);
     byId("main").replaceWith(m);
     return m;
   }
@@ -240,8 +241,6 @@
     } else if (S.state && S.state.broken > 0) {
       b.append(el("span", { class: "danger", text: plural(S.state.broken, "sandbox") + " not fully taken apart. " }),
         el("a", { href: "#inspector", text: "See the Inspector" }));
-    } else if (S.lost) {
-      b.append(el("span", { class: "danger", text: "Lost contact with Gitbox; reload the page to reconnect." }));
     }
   }
 
@@ -1400,6 +1399,7 @@
   function drawEnding(steps, mine, last) {
     if (S.endingShown) return;
     S.ending = S.endingShown = true;
+    if (S.closed) hideClosed();
     clearInterval(S.tick);
     if (S.events) S.events.close();
     byId("ledger").hidden = true;
@@ -1446,6 +1446,79 @@
 
   // ---- Events (SSE): sign-in codes, notes, teardowns, the level,
   // what is running, and the end. ----
+
+  // lostContact is called when the stream of events breaks. A browser goes on
+  // trying by itself and says nothing, so the page asks Gitbox directly: after
+  // three seconds and after six. Without an answer it says that Gitbox is
+  // closed, and goes on asking, as it may have been only the PC that slept.
+  async function lostContact(wait) {
+    if (S.asking || S.ending) return;
+    S.asking = true;
+    const later = (ms) => new Promise((done) => setTimeout(done, ms));
+    await later(wait);
+    let there = await answers();
+    if (!there && wait) {
+      await later(wait);
+      there = await answers();
+    }
+    while (!there && !S.ending) {
+      showClosed();
+      await later(3000);
+      there = await answers();
+    }
+    S.asking = false;
+    if (S.ending) return;
+    if (S.events && S.events.readyState === EventSource.CLOSED) openEvents();
+    if (S.closed) {
+      hideClosed();
+      try {
+        await refreshState(); // or to the sign-in page, for another Gitbox
+        if (S.view !== "end") route();
+      } catch (e) {
+        lostContact(3000);
+      }
+    }
+  }
+
+  // answers asks once, for at most two seconds.
+  async function answers() {
+    const stop = new AbortController();
+    const t = setTimeout(() => stop.abort(), 2000);
+    try {
+      const r = await fetch("/api/state", { credentials: "same-origin", cache: "no-store", signal: stop.signal });
+      return r.ok || r.status === 401;
+    } catch (e) {
+      return false;
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
+  const below = () => [...document.body.children].filter((e) => e.id !== "closed" && e.tagName !== "SCRIPT");
+
+  function showClosed() {
+    if (S.closed) return;
+    S.closed = true;
+    clearInterval(S.tick);
+    const w = S.state.stopped;
+    const b = S.state.backup;
+    const typed = S.message.trim();
+    fill(byId("closed"), el("h2", { text: w.what }),
+      el("p", { text: w.safe + (b ? " " + b.stopped : "") }),
+      el("p", { text: w.next }),
+      typed ? el("p", { class: "typed second" }, "The message you were writing: ", el("span", { text: typed })) : null);
+    byId("closed").hidden = false;
+    for (const e of below()) e.setAttribute("inert", "");
+    document.title = w.what;
+  }
+
+  function hideClosed() {
+    S.closed = false;
+    byId("closed").hidden = true;
+    fill(byId("closed"));
+    for (const e of below()) e.removeAttribute("inert");
+    document.title = "Gitbox";
+  }
 
   function openEvents() {
     const es = new EventSource("/api/events");
@@ -1500,19 +1573,7 @@
       if (S.view === "workbench" && !S.busy && !S.ending) loadStatus();
     });
     on("ending", () => { if (!S.endAsked) drawEnding(null, false); });
-    es.onopen = () => {
-      if (S.lost) {
-        S.lost = false;
-        drawBusy();
-      }
-    };
-    es.onerror = () => {
-      if (S.ending) return;
-      if (es.readyState === EventSource.CLOSED) {
-        S.lost = true;
-        drawBusy();
-      }
-    };
+    es.onerror = () => lostContact(3000);
   }
 
   async function start() {

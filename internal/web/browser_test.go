@@ -24,9 +24,7 @@ import (
 // openIssues are defects of docs/product-ux/UX_AUDIT.md that the browser
 // check sees and that are not repaired yet, each with the task that will.
 // One that is gone must be taken off, so that it cannot come back unseen.
-var openIssues = map[string]string{
-	"UX-03": "F-03",
-}
+var openIssues = map[string]string{}
 
 // findBrowser is an installed Chrome, Edge or Chromium. GITBOX_BROWSER
 // names another one.

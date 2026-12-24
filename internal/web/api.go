@@ -270,6 +270,7 @@ type backupJSON struct {
 	SignOut bool          `json:"signOut"`
 	Explain string        `json:"explain"`
 	Earlier []earlierJSON `json:"earlier"`
+	Stopped string        `json:"stopped"` // shown once Gitbox no longer answers
 }
 
 type earlierJSON struct {
@@ -284,7 +285,7 @@ func (a *API) backupOut() *backupJSON {
 	}
 	s := a.o.Backup.State()
 	out := &backupJSON{Words: []string{}, Safe: s.Safe(), SignIn: s.CanSign && s.Account == "", SignOut: s.Account != "",
-		Explain: textsafe.Line(app.ExplainBackup(s.Repo, s.Editor), 1000), Earlier: []earlierJSON{}}
+		Explain: textsafe.Line(app.ExplainBackup(s.Repo, s.Editor), 1000), Earlier: []earlierJSON{}, Stopped: s.AfterStop()}
 	for _, w := range s.Words() {
 		out.Words = append(out.Words, textsafe.Line(w, 1000))
 	}
@@ -684,7 +685,17 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		"removable":   a.o.Removal != nil,
 		"databases":   a.o.Databases != nil,
 		"combines":    a.managed(),
+		"stopped":     a.stopped(),
 	})
+}
+
+// stopped is what the page says when Gitbox does not answer any more. It
+// has to know it beforehand.
+func (a *API) stopped() problemJSON {
+	if a.managed() {
+		return problemJSON{What: "Gitbox is closed", Safe: "Your files are on this PC.", Next: "To go on, open Gitbox from the Start menu. It opens a new page."}
+	}
+	return problemJSON{What: "Gitbox is closed", Safe: "Your files are on this computer.", Next: "To go on, start Gitbox again in the terminal. It opens a new page."}
 }
 
 func (a *API) editorName() string {
