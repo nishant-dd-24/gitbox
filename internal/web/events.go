@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -226,8 +227,12 @@ func (a *API) happened(e activity.Entry, cs []gitop.Commit, at map[string]int) s
 		}
 	}
 	said := app.Student(onGitHub.ReplaceAllString(e.Summary, "GitHub's work"))
+	said = theCopy.ReplaceAllString(said, "a copy")
 	return textsafe.Line(strings.TrimSuffix(said, "."), 400)
 }
+
+// theCopy is a copy named by its id, which says nothing to a student.
+var theCopy = regexp.MustCompile(`the copy [0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}`)
 
 // span are the checkpoints that came between two, as far as cs has all of
 // them; nil if it has not.

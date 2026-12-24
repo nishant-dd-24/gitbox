@@ -175,6 +175,8 @@ The views of section 3 stay as they are until the tasks of [`docs/product-ux/IMP
 - **Task (left):** the result of the last action with its `Undo`, one headline, one sentence, one main button. With changed files, the message box is the only raised box of the page and holds that button. Its words come from `internal/uiview/next.go`.
 - **Where your work is (right, `--side-width`; below the task under 960px):** four facts (saved, backed up, uploaded, from the team), each with a sign, words, and the button that solves it.
 - **Paused:** when another program made a history in the folder, "Saving is paused" is the headline and `Repair the folder` the main button. The four facts say what does not happen meanwhile.
+- **After an undo** the line that says so has `Bring them back`. Files that were changed since are asked about below the headline, one group with two choices for each file; what is there now is chosen at first. The button has the number: "Bring back 1 file".
+- **Two versions of a file:** the lines of both, with the person's name instead of "GitHub", in two quiet tints and never by colour alone. A file that is settled stays in a list below, with `Look at the result` and `Choose again` until `Finish combining`.
 - **To Visual Studio:** `Open in Visual Studio` and `Show the folder` stand below the four facts. With several solutions the page asks which one.
 - **What changed (below the task):** one row for each page as Visual Studio knows it, 40 at first, opening in place: "Before" and "Now" for a student, a diff with line numbers from the advanced level up and on Linux.
 - **Single Primary Action Rule:** the state decides it, and it stands in the same place in every state. A button under the pointer never becomes another one.
@@ -182,8 +184,9 @@ The views of section 3 stay as they are until the tasks of [`docs/product-ux/IMP
 
 ### D. History
 - One list by day (`Today`, `Yesterday`, `23 Dec`): time, person, what happened, and at the right what can be done. Checkpoints are medium, everything else regular. Hairline under the day, none between events. "Everything" or "Only checkpoints".
-- A message over 160 characters is shortened, with "Show all".
-- **At the right:** copies on this PC; in the Linux modes also work areas or branches with ahead/behind counts.
+- A line opens in place, with a chevron at the left of its text: the pages that it changed, whether it is on GitHub, and "Undo with a new checkpoint" where that is the only way. A message over 160 characters is shortened until its line is open.
+- `Undo` and `Bring them back` stand at the right of what they act on, and only there where they work now. The copy made before a line is in the opened line.
+- **At the right:** copies on this PC, 8 at first, each with its time and what it was made before; in the Linux modes also work areas or branches with ahead/behind counts.
 - **Reversibility honesty (Linux modes):** every row labels `LOCAL · REVERSIBLE` or `REMOTE · PUBLISHED`. Published items never offer a casual `Undo`.
 
 ### E. Details, and Help

@@ -125,7 +125,7 @@ function row(e) {
 function parts(e, draw) {
   const x = !plain() && e.entry;
   const r = x && reach(x);
-  const can = !!(e.id || e.rows.length);
+  const can = !!(e.id || e.rows.length || e.copy);
   const open = can && S.opened.has(keyOf(e));
   const text = long(e) && !open ? e.what.slice(0, 120).trimEnd() + "\u2026" : e.what;
   const act = (word, f) => {
@@ -144,8 +144,7 @@ function parts(e, draw) {
       : el("span", { class: "what", dir: "auto", text }),
     el("span", { class: "do" }, e.shared === "no" ? el("span", { class: "second small", text: "Not uploaded yet" }) : null,
       e.undo ? act("Undo", (ev) => takeBack(ev.currentTarget, { id: e.undo })) : null,
-      e.bring ? act(bringWord(e.rows.reduce((n, p) => n + p.files.length, e.more || 0)), () => bringBack(e.bring)) : null,
-      e.copy && !e.bring ? button("Look at the copy", () => showSnapshot(e.copy, "restore"), "small") : null),
+      e.bring ? act(bringWord(e.rows.reduce((n, p) => n + p.files.length, e.more || 0)), () => bringBack(e.bring)) : null),
     open ? el("div", { class: "opened", "data-key": "opened" }, opened(e, draw)) : null,
     x || !plain() && e.short ? el("div", { class: "more", "data-key": "more" },
       el("p", {}, e.short ? el("span", { class: "mono", text: e.short }) : null, r ? el("span", { class: "tag " + r.cls, text: r.text }) : null,
@@ -173,13 +172,15 @@ function opened(e, draw) {
   const rest = d.rows.length - some.length + (e.more || 0);
   const fresh = e.new ? button("Undo with a new checkpoint", (ev) => takeBack(ev.currentTarget, { id: e.id, new: true }), "small") : null;
   if (fresh) fresh.disabled = !!S.busy || S.ending;
+  const copy = e.copy ? button("Look at the copy", () => showSnapshot(e.copy, "restore"), "small") : null;
   return [
     d.first ? el("p", { class: "second", text: "This is the first checkpoint. It has every file of the project." }) : null,
     some.length ? el("ul", { class: "touched" }, some.map((p) => el("li", {}, el("span", { dir: "auto", text: p.name }), p.short ? el("span", { class: "second small", dir: "auto", text: p.short }) : null))) : null,
     rest > 0 ? el("p", { class: "second small", text: "And " + rest + " more." }) : null,
-    !d.first && !some.length ? el("p", { class: "second", text: "It changed no file." }) : null,
+    e.id && !d.first && !some.length ? el("p", { class: "second", text: "It changed no file." }) : null,
     e.shared === "yes" ? el("p", { class: "second small", text: "On GitHub." }) : null,
-    fresh ? el("div", { class: "actions" }, fresh) : null];
+    !e.id && copy ? el("p", { class: "second small", text: "Gitbox kept a copy of your files from just before." }) : null,
+    fresh || copy ? el("div", { class: "actions" }, fresh, copy) : null];
 }
 
 // takeBack undoes a line. What that leaves is on Work then.

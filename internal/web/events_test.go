@@ -46,6 +46,7 @@ func TestAPIHistory(t *testing.T) {
 		entry(39, "reset", "Moved main back to 4444444 (mixed).", "9", "4"),
 		entry(38, "save", "Saved a checkpoint.", "", "9"),
 		entry(30, "get", "Got the latest checkpoints from GitHub.", "2", "4"),
+		entry(12, "restore", `Restored recovery snapshot 20261224T092751Z-e099bcfc into a new folder, C:\Users\asha\CampusEvents-2.`, "", ""),
 		entry(10, "upload", "Uploaded main to GitHub.", "1", "2"),
 		entry(6, "save", "Saved a checkpoint.", "", "2"),
 	}
@@ -79,6 +80,7 @@ Rohan Iyer: Contact page shared=yes new=true
 This PC: Got 2 checkpoints from Rohan Iyer copy=copy-get
 Rohan Iyer: Footer shared=yes new=true
 Rohan Iyer: Colours shared=yes new=true
+This PC: Restored a copy into a new folder, C:\Users\asha\CampusEvents-2 copy=copy-rest
 This PC: Uploaded 1 checkpoint
 You: Start page shared=yes new=true
 You: Combined two versions shared=yes`

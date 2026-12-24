@@ -1367,7 +1367,7 @@ const scenarios = {
     const events = [did(60, "You", "Registration page", { checkpoint: true, id: "1111aaaa", shared: "no", undo: "1111aaaa" }),
       did(100, "This PC", "Undid the changes to 2 files", { bring: "20270105-abc", rows: [{ id: "a", name: "Register page", files: ["Register.aspx", "Register.aspx.cs"], short: "Register.aspx, Register.aspx.cs" }] }),
       did(120, "Rohan Iyer", "Contact page", { checkpoint: true, id: "2222aaaa", shared: "yes", new: true }),
-      did(130, "This PC", "Got 1 checkpoint from Rohan Iyer"),
+      did(130, "This PC", "Got 1 checkpoint from Rohan Iyer", { copy: "20270105-abc" }),
       did(90000, "Rohan Iyer", "x".repeat(300), { checkpoint: true, id: "3333aaaa", shared: "yes" })];
     let reads = 0;
     answer = (p) => (p.startsWith("/api/history") ? says({ events, failed: [], unreadable: 0, more: false })
@@ -1387,6 +1387,10 @@ const scenarios = {
     line("Undid the changes to 2 files").click();
     await settle();
     expect(has("Register.aspx, Register.aspx.cs"), "an open action");
+    expect(!buttonNamed("Look at the copy"), "the copy is offered before its line is open");
+    line("Got 1 checkpoint from Rohan Iyer").click();
+    await settle();
+    expect(has("Gitbox kept a copy of your files from just before.") && buttonNamed("Look at the copy"), "the copy of a line");
     audit("history, open");
     line("Contact page").click();
     await settle();
