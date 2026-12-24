@@ -76,6 +76,14 @@ class Element extends Node {
   }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   hasAttribute(k) { return this.attrs.has(k); }
+  getAttributeNames() { return [...this.attrs.keys()]; }
+  insertBefore(n, ref) {
+    n.remove();
+    const at = ref ? this.childNodes.indexOf(ref) : this.childNodes.length;
+    if (at < 0) throw new Error("insertBefore: not a child");
+    n.parentNode = this;
+    this.childNodes.splice(at, 0, n);
+  }
   removeAttribute(k) { this.attrs.delete(k); }
   get hidden() { return this.attrs.has("hidden"); }
   set hidden(v) { if (v) this.attrs.set("hidden", ""); else this.attrs.delete("hidden"); }
@@ -122,7 +130,7 @@ class Element extends Node {
   set onclick(f) { this._onclick = f; }
   get onclick() { return this._onclick; }
   dispatch(type) {
-    const ev = { type, target: this, preventDefault() {} };
+    const ev = { type, target: this, currentTarget: this, preventDefault() {} };
     for (const f of this.listeners[type] || []) f.call(this, ev);
     if (type === "click" && this._onclick) this._onclick(ev);
   }
@@ -1014,6 +1022,23 @@ const scenarios = {
     audit("trusted, inspector");
     await go("#workbench");
     audit("trusted, workbench");
+    expect(doc.activeElement && doc.activeElement.tagName === "H1", "the keyboard goes to the new view's heading");
+    // Another program changes files while somebody types: the same box is
+    // there, with the keyboard and the text (UX-02).
+    const box = doc.getElementById("msg");
+    box.focus();
+    box.value = "Registration page";
+    box.dispatch("input");
+    const save = buttonNamed("Save checkpoint");
+    for (const f of FakeEventSource.last.listeners.changed) f({ data: "true" });
+    await settle();
+    expect(doc.getElementById("msg") === box && doc.activeElement === box && box.value === "Registration page", "the message box was made anew while somebody typed");
+    expect(buttonNamed("Save checkpoint") === save, "the Save button was made anew");
+    const row = doc.body.querySelectorAll("li.file")[1];
+    row.querySelector("input").click();
+    for (const f of FakeEventSource.last.listeners.changed) f({ data: "true" });
+    await settle();
+    expect(doc.body.querySelectorAll("li.file")[1] === row && !row.querySelector("input").checked && has("2 of 3 files chosen"), "what was left out is chosen again");
   },
 
   // Refusals say what happened, what is safe and what to do next, in the

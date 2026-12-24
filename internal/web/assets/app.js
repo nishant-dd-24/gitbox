@@ -18,7 +18,7 @@
       if (v === null || v === undefined || v === false) continue;
       if (k === "class") e.className = v;
       else if (k === "text") e.textContent = v;
-      else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+      else if (k.startsWith("on")) listen(e, k.slice(2), v);
       else e.setAttribute(k, v === true ? "" : String(v));
     }
     for (const c of kids.flat(Infinity)) {
@@ -27,10 +27,61 @@
     }
     return e;
   }
+  // listen keeps the handler on the element, so that update can give it a
+  // newer one. A handler that changes its own button takes it from the
+  // event: the one that was drawn last may not be the one on the page.
+  function listen(e, type, f) {
+    if (!e.handlers) e.handlers = {};
+    if (!e.handlers[type]) e.addEventListener(type, (ev) => e.handlers[type].call(e, ev));
+    e.handlers[type] = f;
+  }
   const byId = (id) => document.getElementById(id);
   // fill replaces a node's children; empty parts are left out (the DOM
   // itself would show null as text).
   const fill = (node, ...kids) => node.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
+  // update makes a node's children what is given, like fill, but keeps every
+  // element that is there already and changes only what is different: the
+  // keyboard, the cursor and what is being typed stay (UX-02). Elements are
+  // known by data-key or id, others by their place.
+  function update(node, ...kids) {
+    const next = document.createElement(node.tagName);
+    fill(next, ...kids);
+    morphKids(node, next);
+  }
+  const keyOf = (n) => (n.nodeType === 1 ? n.getAttribute("data-key") || n.getAttribute("id") || "" : "");
+  const alike = (a, b) => a.nodeType === b.nodeType && (a.nodeType === 3 || (a.tagName === b.tagName && keyOf(a) === keyOf(b)));
+  function morphKids(old, next) {
+    const want = [...next.childNodes];
+    const keys = new Set(want.map(keyOf).filter(Boolean));
+    for (const n of [...old.childNodes]) if (keyOf(n) && !keys.has(keyOf(n))) n.remove();
+    const known = new Map([...old.childNodes].filter(keyOf).map((n) => [keyOf(n), n]));
+    want.forEach((w, i) => {
+      let at = old.childNodes[i];
+      if (!at || !alike(at, w)) {
+        const there = known.get(keyOf(w));
+        at = there && alike(there, w) ? there : null;
+        old.insertBefore(at || w, old.childNodes[i] || null);
+        if (!at) return;
+      }
+      if (at.nodeType === 3) {
+        if (at.data !== w.data) at.data = w.data;
+      } else morph(at, w);
+    });
+    while (old.childNodes.length > want.length) old.childNodes[old.childNodes.length - 1].remove();
+  }
+  function morph(old, next) {
+    for (const k of old.getAttributeNames()) if (!next.hasAttribute(k)) old.removeAttribute(k);
+    for (const k of next.getAttributeNames()) if (old.getAttribute(k) !== next.getAttribute(k)) old.setAttribute(k, next.getAttribute(k));
+    for (const [type, f] of Object.entries(next.handlers || {})) listen(old, type, f);
+    if (next.tagName === "INPUT") {
+      old.checked = next.checked;
+      old.indeterminate = next.indeterminate;
+    } else if (next.tagName === "TEXTAREA") {
+      if (old.value !== next.value) old.value = next.value;
+      return; // its children are only what it held at first
+    }
+    morphKids(old, next);
+  }
   const button = (text, onclick, cls) => el("button", { type: "button", class: cls, onclick }, text);
 
   // api calls /api/<path>; a body makes it a POST with the CSRF header.
@@ -358,12 +409,13 @@
   function backupNote() {
     const b = S.state && S.state.backup;
     if (!b) return null;
-    const sign = button("Sign in to GitHub", async () => {
-      sign.disabled = true;
+    const sign = button("Sign in to GitHub", async (ev) => {
+      const pressed = ev.currentTarget;
+      pressed.disabled = true;
       try {
         await api("backup/signin", {});
       } catch (e) {
-        sign.disabled = false;
+        pressed.disabled = false;
       }
     });
     sign.disabled = !!S.signIn || S.ending;
@@ -460,7 +512,7 @@
       drawEarlier();
     };
     if (told.lines) {
-      fill(box, el("div", { class: "strip-text", role: "status" }, lines(told.lines)), el("div", { class: "actions" }, button("Close", set(null))));
+      update(box, el("div", { class: "strip-text", role: "status" }, lines(told.lines)), el("div", { class: "actions" }, button("Close", set(null))));
       box.hidden = false;
       return;
     }
@@ -470,7 +522,7 @@
     const del = e.local ? button("Keep the saved version", act("backup/delete")) : button("Delete the backup", set({ id: e.id, sure: true }));
     const sure = button("Delete it for good", act("backup/delete"), "danger");
     for (const x of [bring, del, sure]) x.disabled = !!mine.working || !!S.busy;
-    fill(box,
+    update(box,
       el("div", { class: "strip-text" },
         el("p", {}, e.words, others > 0 ? el("span", { class: "second", text: " " + plural(others, "older backup") + " after this one." }) : null),
         mine.sure ? el("p", { class: "danger", text: "This deletes the backup on GitHub. Nobody can bring it back after that." }) : null,
@@ -510,7 +562,7 @@
       const which = s && s.why === "kept from an interrupted session" ? "the one from an interrupted session" : "the newest usable one";
       text += s && when(s.when) ? "; " + which + " is from " + when(s.when) + "." : ".";
     }
-    fill(box, 
+    update(box,
       el("p", {}, text, r.interrupted.map((l) => el("span", { class: "second", text: " " + l }))),
       s ? el("div", { class: "actions" },
         button("Review changes", () => showSnapshot(s.id)),
@@ -646,9 +698,9 @@
   }
 
   function editorButton(then) {
-    const b = button("Save in " + S.state.editor, async () => {
-      b.disabled = true;
-      b.textContent = "Saving in " + S.state.editor;
+    const b = button("Save in " + S.state.editor, async (ev) => {
+      ev.currentTarget.disabled = true;
+      ev.currentTarget.textContent = "Saving in " + S.state.editor;
       try {
         S.editor = await api("editor/save", {});
         S.editorProblem = null;
@@ -678,7 +730,7 @@
     const st = S.status;
     const head = byId("rail-head");
     if (!head) return;
-    fill(head, 
+    update(head,
       el("p", { class: "branch", text: st.branch || "Not on a branch" }),
       el("p", { class: "second small", text: st.sync }),
       st.middle ? el("p", { class: "warn small", text: st.middle }) : null,
@@ -688,37 +740,29 @@
     if (tab) tab.textContent = "Files (" + st.files.length + ")";
     const box = byId("files");
     if (!st.files.length) {
-      fill(box, el("p", { class: "second small rail-section", text: "No changes since the last checkpoint." }));
+      update(box, el("p", { class: "second small rail-section", text: "No changes since the last checkpoint." }));
       return;
     }
-    const all = el("input", { type: "checkbox", id: "pick-all", checked: S.selected.size === st.files.length });
-    all.indeterminate = S.selected.size > 0 && S.selected.size < st.files.length;
-    const count = el("label", { for: "pick-all" });
-    const counted = () => {
-      count.textContent = S.selected.size + " of " + plural(st.files.length, "file") + " chosen";
-      all.checked = S.selected.size === st.files.length;
-      all.indeterminate = S.selected.size > 0 && !all.checked;
-    };
-    counted();
-    all.addEventListener("change", () => {
-      S.selected = all.checked ? new Set(st.files.map((f) => f.path)) : new Set();
-      for (const c of box.querySelectorAll("input[data-path]")) c.checked = all.checked;
-      counted();
+    const all = el("input", { type: "checkbox", id: "pick-all", onchange: (ev) => {
+      const on = ev.currentTarget.checked;
+      S.selected = on ? new Set(S.status.files.map((f) => f.path)) : new Set();
+      for (const c of byId("files").querySelectorAll("input[data-path]")) c.checked = on;
+      countChosen();
       drawActions();
-    });
+    } });
     const list = el("ul", { "aria-label": "Changed files" }, st.files.map((f) => {
       const i = f.path.lastIndexOf("/");
       const name = f.path.slice(i + 1);
       const dir = f.orig ? "from " + f.orig : i >= 0 ? f.path.slice(0, i) : "";
-      const pick = el("input", { type: "checkbox", "data-path": f.path, checked: S.selected.has(f.path), "aria-label": "Include " + f.path });
-      pick.addEventListener("change", () => {
-        if (pick.checked) S.selected.add(f.path);
+      const pick = el("input", { type: "checkbox", "data-path": f.path, "aria-label": "Include " + f.path, onchange: (ev) => {
+        if (ev.currentTarget.checked) S.selected.add(f.path);
         else S.selected.delete(f.path);
-        counted();
+        countChosen();
         drawActions();
-      });
+      } });
+      pick.checked = S.selected.has(f.path);
       const code = f.code === "?" ? "Q" : f.code;
-      return el("li", { class: "file" + (S.shown === f.path ? " shown" : ""), "data-file": f.path },
+      return el("li", { class: "file" + (S.shown === f.path ? " shown" : ""), "data-file": f.path, "data-key": f.path },
         st.combining ? el("span") : el("label", { class: "pick" }, pick),
         el("button", { type: "button", class: "open", title: f.path, "aria-label": "Show changes to " + f.path + ", " + f.state,
           onclick: () => { S.shown = f.path; S.pane = "diff"; syncPaneTabs(); markShown(); backToChanges(); } },
@@ -726,9 +770,20 @@
           dir ? el("span", { class: "dir", text: middle(dir, 44) }) : null),
         el("span", { class: "st st-" + code, title: f.state, "aria-hidden": "true", text: f.code }));
     }));
-    fill(box, 
-      st.combining ? null : el("div", { class: "all" }, all, count),
+    update(box,
+      st.combining ? null : el("div", { class: "all", "data-key": "all" }, all, el("label", { for: "pick-all", id: "pick-count" })),
       list);
+    countChosen();
+  }
+
+  // countChosen writes how many files are chosen, beside the box for all.
+  function countChosen() {
+    const all = byId("pick-all");
+    if (!all) return;
+    const n = S.status.files.length;
+    byId("pick-count").textContent = S.selected.size + " of " + plural(n, "file") + " chosen";
+    all.checked = S.selected.size === n;
+    all.indeterminate = S.selected.size > 0 && S.selected.size < n;
   }
 
   function markShown() {
@@ -745,7 +800,7 @@
     const off = !!S.busy || S.ending;
     if (st.combining) {
       const left = st.combining.conflicts.length;
-      return fill(box, el("div", { class: "actions" }, left
+      return update(box, el("div", { class: "actions" }, left
         ? el("button", { type: "button", class: "primary", onclick: goSettle }, "Settle " + plural(left, "file"))
         : el("button", { type: "button", class: "primary", disabled: off, onclick: finishCombining }, lab("finish"))));
     }
@@ -756,27 +811,25 @@
     else if (both) primary = "combine";
     else if (st.ahead > 0 || st.fresh) primary = "upload";
     if (n > 0) {
-      const msg = el("textarea", { id: "msg", rows: 2, maxlength: 2000, placeholder: "Optional here; the review suggests one" });
+      const msg = el("textarea", { id: "msg", rows: 2, maxlength: 2000, placeholder: "Optional here; the review suggests one",
+        oninput: (ev) => { S.message = ev.currentTarget.value; } });
       msg.value = S.message;
-      msg.addEventListener("input", () => { S.message = msg.value; });
-      kids.push(el("label", { for: "msg", text: beginner() ? "Checkpoint message" : "Commit message" }), msg);
+      kids.push(el("label", { for: "msg", "data-key": "msg-label", text: beginner() ? "Checkpoint message" : "Commit message" }), msg);
     }
-    const acts = el("div", { class: "actions" });
+    const acts = el("div", { class: "actions", "data-key": "acts" });
     const upload = lab("upload") + " " + (st.fresh ? "this branch" : plural(st.ahead, "checkpoint"));
-    if (primary === "save") {
-      acts.append(el("button", { type: "button", class: "primary", disabled: off || sel === 0, onclick: () => startOp("save") }, lab("save")));
-    } else if (primary === "upload") {
-      acts.append(el("button", { type: "button", class: "primary", disabled: off, onclick: () => startOp("upload") }, upload));
-    }
-    if (both) {
-      acts.append(el("button", { type: "button", class: primary === "combine" ? "primary" : null, disabled: off, onclick: () => startOp("combine") }, lab("combine")));
-    } else if (n > 0 && (st.ahead > 0 || st.fresh)) acts.append(el("button", { type: "button", disabled: off, onclick: () => startOp("upload") }, upload));
-    acts.append(el("button", { type: "button", disabled: off, onclick: () => startOp("get") }, lab("get")));
-    if (n > 0) acts.append(el("button", { type: "button", class: "danger", disabled: off || sel === 0, onclick: () => startOp("discard") }, lab("discard")));
+    // Each button is known by what it does, so it stays while others come and go.
+    const act = (op, text, more) => acts.append(el("button", { type: "button", "data-key": op, class: op === primary ? "primary" : null, onclick: () => startOp(op), ...more }, text));
+    const none = sel === 0;
+    if (primary === "save") act("save", lab("save"), { disabled: off || none });
+    if (both) act("combine", lab("combine"), { disabled: off });
+    else if (st.ahead > 0 || st.fresh) act("upload", upload, { disabled: off });
+    act("get", lab("get"), { disabled: off });
+    if (n > 0) act("discard", lab("discard"), { disabled: off || none, class: "danger" });
     kids.push(acts);
     if (n > 0 && sel === 0) kids.push(el("p", { class: "second small", text: "Choose at least one file to save or undo." }));
     if (S.state.explain && primary) kids.push(el("p", { class: "second small", text: S.state.labels[primary].explain }));
-    fill(box, ...kids);
+    update(box, ...kids);
   }
 
   async function startOp(op) {
@@ -992,7 +1045,7 @@
     if (S.shown && !st.files.some((f) => f.path === S.shown)) S.shown = "";
     markShown();
     const seq = ++S.diffSeq;
-    if (!pane.querySelector(".diff")) fill(pane, el("p", { class: "second", text: "Reading the changes." }));
+    if (!pane.querySelector("#diff-h")) fill(pane, el("p", { class: "second", text: "Reading the changes." }));
     let d;
     try {
       d = await api(S.shown ? "diff?path=" + encodeURIComponent(S.shown) : "diff");
@@ -1001,8 +1054,11 @@
       return;
     }
     if (seq !== S.diffSeq || S.paneMode !== "diff") return;
+    const same = JSON.stringify([S.shown, d]);
+    if (S.drawnDiff === same && pane.querySelector("#diff-h")) return;
+    S.drawnDiff = same;
     const f = st.files.find((x) => x.path === S.shown);
-    const kids = [el("h2", { class: S.shown ? "mono" : "", text: S.shown || "All changes since the last checkpoint" })];
+    const kids = [el("h2", { id: "diff-h", class: S.shown ? "mono" : "", text: S.shown || "All changes since the last checkpoint" })];
     if (S.shown) kids.push(el("div", { class: "actions" }, button("Show all changes", () => { S.shown = ""; markShown(); loadDiff(); })));
     if (f) kids.push(editHint(f.edit, "To edit this file, run this in a terminal. The editor runs in a sandbox of its own."));
     if (d.files.length) {
@@ -1028,7 +1084,7 @@
     if (d.more > 0 || d.truncated) {
       kids.push(el("p", { class: "second small", text: (d.more > 0 ? "And " + plural(d.more, "more line") + ". " : "Gitbox stopped reading this diff early. ") + "'gitbox git diff' in the terminal shows all of it." }));
     }
-    fill(pane, ...kids);
+    update(pane, ...kids);
   }
 
   // ---- D. Activity and work areas (spec D). ----
@@ -1474,7 +1530,10 @@
     // The user comes back from the editor to this page.
     window.addEventListener("focus", loadEditor);
     window.addEventListener("hashchange", () => {
-      if (!S.ending && S.view !== "preflight") route();
+      if (S.ending || S.view === "preflight") return;
+      route();
+      // The menu keeps the keyboard otherwise, two stops before the new view.
+      focusHeading(byId("main"));
     });
     route();
   }

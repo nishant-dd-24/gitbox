@@ -292,13 +292,13 @@ const checks = {
       if (now.value !== text || !now.here || now.at !== text.length) fail("UX-02", where + ': of "' + text + '" the box has "' + now.value + '"' + (now.here ? "" : ", and the keyboard is elsewhere"));
     };
     await typeInto("msg", "the message box, while files change");
-    // The keyboard on a row of the list.
-    await p.eval(() => document.querySelectorAll("li.file button.open")[2].focus());
-    await p.tell("changed");
-    await sleep(200);
+    // The keyboard on a row of the list, while a new file comes above it.
+    const row = await p.eval(() => { const b = document.querySelectorAll("li.file button.open")[2]; b.focus(); return b.closest("li").dataset.file; });
+    await p.tell("add");
+    if (!(await p.until(() => /About\.aspx/.test(document.getElementById("files").innerText), 5000))) fail("UX-02", "the list does not show a new file");
     await p.still();
-    const row = await p.eval(() => { const li = document.activeElement && document.activeElement.closest("li.file"); return li && li.dataset.file; });
-    if (row !== (await p.eval(() => document.querySelectorAll("li.file")[2].dataset.file))) fail("UX-02", "the list, after a file changed: the keyboard is no longer on its row");
+    const now = await p.eval(() => { const li = document.activeElement && document.activeElement.closest("li.file"); return li && li.dataset.file; });
+    if (now !== row) fail("UX-02", "the list, after a new file came: the keyboard is on " + now + ", not on " + row);
     await p.press("Save checkpoint");
     if (await p.until(() => !!document.getElementById("review-msg"), 5000)) await typeInto("review-msg", "the review's box, while files change");
     await p.shot("typing");

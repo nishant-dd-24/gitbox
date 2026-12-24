@@ -25,7 +25,6 @@ import (
 // check sees and that are not repaired yet, each with the task that will.
 // One that is gone must be taken off, so that it cannot come back unseen.
 var openIssues = map[string]string{
-	"UX-02": "F-02",
 	"UX-03": "F-03",
 }
 
@@ -131,6 +130,12 @@ func TestPageInABrowser(t *testing.T) {
 		t.Cleanup(func() { srv.Close() })
 		base := "http://127.0.0.1:" + strconv.Itoa(srv.Port())
 		control.HandleFunc("/"+name+"/changed", func(http.ResponseWriter, *http.Request) { r.api.publish("changed", true) })
+		control.HandleFunc("/"+name+"/add", func(http.ResponseWriter, *http.Request) {
+			r.ws.mu.Lock()
+			r.ws.st.Files = append([]gitop.File{{Path: "CampusEvents/About.aspx", Kind: gitop.KindUntracked, Index: "?", Worktree: "?"}}, r.ws.st.Files...)
+			r.ws.mu.Unlock()
+			r.api.publish("changed", true)
+		})
 		control.HandleFunc("/"+name+"/stop", func(http.ResponseWriter, *http.Request) { srv.Close() })
 		scenes = append(scenes, scene{name, check, base, pageSignIn(t, srv, base), ctl.URL + "/" + name})
 	}
