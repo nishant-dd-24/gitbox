@@ -53,6 +53,23 @@ On the page, the changed files are on the left:
 Each one first shows what it will do and waits for your yes. If something
 is not saved in Visual Studio, Gitbox offers to have it saved first.
 
+**When a teammate uploaded too.** GitHub then refuses your upload until you
+have their work. Choose **Get latest**; if both of you have new
+checkpoints, the page offers **Combine with GitHub**. Usually that is all.
+Where both of you changed the same lines, it shows both versions of each
+file:
+
+- **Keep both** when each of you added something, for example a page in the
+  project file (`.csproj`).
+- **Keep your version** or **Keep GitHub's version** keeps that whole file
+  and leaves out what only the other one has.
+- To mix them yourself, open the file in Visual Studio. Leave only the
+  lines you want, delete the ones with `<<<<<<<`, `=======` and `>>>>>>>`,
+  save, and choose **Use the file as I edited it**.
+
+Then **Finish combining**, run the site to see that it works, and
+**Upload**. Until you finish, **Go back to before combining** undoes it.
+
 **Your database is a special case.** The `.mdf` file in `App_Data` does not
 go to GitHub, because it is in use while your page runs. The page names it
 and offers **Copy it to School.bak**. That copy goes to GitHub like any

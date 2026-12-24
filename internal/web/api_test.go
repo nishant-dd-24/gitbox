@@ -32,6 +32,67 @@ type fakeWS struct {
 	planErr func(paths []string) error // when set, PlanCheckpoint asks it
 	saveErr error                      // when set, Checkpoint fails with it
 	unsaved app.EditorState            // what the editor holds
+	took    []string                   // conflicted files settled, and how
+	getErr  error                      // when set, GetLatestNow fails with it
+}
+
+// What stands in for a combination: st.Files has the conflicts.
+func (f *fakeWS) PlanCombine(ctx context.Context, from string) (*app.CombinePlan, error) {
+	return &app.CombinePlan{Into: "main", From: from, Commits: []gitop.Commit{{ID: "eeeeeeeeee", Subject: "Teammate's page"}}, Unsaved: 1}, nil
+}
+
+func (f *fakeWS) Combine(ctx context.Context, p *app.CombinePlan) (*gitop.Combined, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.st.Merging, f.st.Files = "feedfeedfeed", nil
+	c := &gitop.Combined{Branch: "main"}
+	for _, n := range []string{"StudentWeb/StudentWeb.csproj", "StudentWeb/Site.css", "logo.png", "Old.aspx"} {
+		c.Conflicts = append(c.Conflicts, n)
+		f.st.Files = append(f.st.Files, gitop.File{Path: n, Kind: gitop.KindConflict, Index: "U", Worktree: "U"})
+	}
+	return c, nil
+}
+
+func (f *fakeWS) ConflictVersions(ctx context.Context, path string) (*gitop.Conflict, error) {
+	switch path {
+	case "logo.png":
+		return &gitop.Conflict{Path: path, Binary: true, HasOurs: true, HasTheirs: true}, nil
+	case "Old.aspx":
+		return &gitop.Conflict{Path: path, HasTheirs: true}, nil
+	}
+	return &gitop.Conflict{Path: path, HasOurs: true, HasTheirs: true,
+		Patch: "diff --git a/1 b/2\nindex 1..2 100644\n--- a/1\n+++ b/2\n@@ -3,3 +3,3 @@ x\n <ItemGroup>\n-  <Content Include=\"About.aspx\" />\n+  <Content Include=\"Contact.aspx\" />\n </ItemGroup>\n@@ -9 +9 @@\n--- mine\n+-- theirs \x1b[31m\n"}, nil
+}
+
+func (f *fakeWS) Resolve(ctx context.Context, paths []string, take string) (*gitop.Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if take == gitop.TakeEdited {
+		return nil, &app.Problem{Kind: app.ProblemConflict, What: "A file still holds the conflict markers.", Safe: "Nothing was settled.", Next: "Edit it."}
+	}
+	f.took = append(f.took, paths[0]+":"+take)
+	for i := range f.st.Files {
+		if f.st.Files[i].Path == paths[0] {
+			f.st.Files[i] = gitop.File{Path: paths[0], Kind: gitop.KindChanged, Index: "M", Worktree: "."}
+		}
+	}
+	return &f.st, nil
+}
+
+func (f *fakeWS) FinishCombine(ctx context.Context) (*gitop.Saved, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.st.Merging, f.st.Files, f.st.Ahead, f.st.Behind = "", nil, 2, 0
+	f.took = append(f.took, "finish")
+	return &gitop.Saved{ID: "0123456789abcdef0123456789abcdef01234567", Branch: "main"}, nil
+}
+
+func (f *fakeWS) AbortCombine(ctx context.Context) (*gitop.Saved, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.st.Merging, f.st.Files = "", nil
+	f.took = append(f.took, "abort")
+	return &gitop.Saved{ID: "0123456789abcdef0123456789abcdef01234567", Branch: "main"}, nil
 }
 
 func (f *fakeWS) editor() *app.EditorLink {
@@ -98,12 +159,16 @@ func (f *fakeWS) Upload(ctx context.Context, p *app.SyncPlan) (*gitop.Moved, err
 func (f *fakeWS) GetLatestNow(ctx context.Context) (*gitop.Moved, *gitop.Log, error) {
 	f.mu.Lock()
 	f.gets++
+	err := f.getErr
 	f.mu.Unlock()
+	if err != nil {
+		return nil, nil, err
+	}
 	return &gitop.Moved{Branch: "main", Old: "a", New: "b"}, &gitop.Log{Commits: []gitop.Commit{{ID: "cccccccccc", Subject: "Theirs"}}}, nil
 }
 
 func (f *fakeWS) Branches(ctx context.Context) (*gitop.Branches, error) {
-	return &gitop.Branches{Branches: []gitop.Branch{{Name: "origin/main", Remote: true}, {Name: "feature"}, {Name: "main", Current: true, Ahead: 2}}}, nil
+	return &gitop.Branches{Branches: []gitop.Branch{{Name: "origin/main", Remote: true, Head: "feedfeedfeed"}, {Name: "feature"}, {Name: "main", Current: true, Ahead: 2}}}, nil
 }
 
 func (f *fakeWS) History(ctx context.Context, rev string, limit int) (*gitop.Log, error) {
@@ -413,6 +478,35 @@ func TestSplitPatch(t *testing.T) {
 	ls, _ = splitPatch(head + "@@ -1 +1 @@\n-b\r\n+b\n")
 	if l := ls[len(ls)-2]; l.Text != `-b\x0d` {
 		t.Errorf("only the line ending changed: %+v", ls)
+	}
+}
+
+// Combining on the page is for Managed Mode; elsewhere nothing changes.
+func TestAPICombineElsewhere(t *testing.T) {
+	r := newAPIRig(t, nil)
+	r.ws.st.Merging = "feedfeedfeed"
+	if _, st := r.call("GET", "/api/status", nil); st["combining"] != nil || !strings.Contains(text(st["middle"]), "Stopped part-way through combining another branch") {
+		t.Errorf("status: %v", st)
+	}
+	if _, st := r.call("GET", "/api/state", nil); st["combines"] != false {
+		t.Errorf("state: %v", st["combines"])
+	}
+	for _, op := range []string{"combine", "abort"} {
+		if code, _ := r.call("POST", "/api/plan", map[string]any{"op": op}); code != 400 {
+			t.Errorf("%s: %d", op, code)
+		}
+	}
+	for _, c := range []struct{ method, path string }{{"GET", "conflict?path=a.go"}, {"POST", "settle"}, {"POST", "finish"}} {
+		var body any
+		if c.method == "POST" {
+			body = map[string]string{}
+		}
+		if code, _ := r.call(c.method, "/api/"+c.path, body); code != 404 && code != 400 {
+			t.Errorf("%s: %d", c.path, code)
+		}
+	}
+	if len(r.ws.took) != 0 {
+		t.Errorf("done: %v", r.ws.took)
 	}
 }
 

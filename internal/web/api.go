@@ -42,6 +42,12 @@ type Workspace interface {
 	History(ctx context.Context, rev string, limit int) (*gitop.Log, error)
 	PlanDiscard(ctx context.Context, paths []string) (*app.DiscardPlan, error)
 	Discard(ctx context.Context, p *app.DiscardPlan) (*gitop.Status, error)
+	PlanCombine(ctx context.Context, from string) (*app.CombinePlan, error)
+	Combine(ctx context.Context, p *app.CombinePlan) (*gitop.Combined, error)
+	ConflictVersions(ctx context.Context, path string) (*gitop.Conflict, error)
+	Resolve(ctx context.Context, paths []string, take string) (*gitop.Status, error)
+	FinishCombine(ctx context.Context) (*gitop.Saved, error)
+	AbortCombine(ctx context.Context) (*gitop.Saved, error)
 }
 
 // Options are what the command line hands the web interface.
@@ -425,6 +431,9 @@ type problemJSON struct {
 	Safe    string `json:"safe,omitempty"`
 	Next    string `json:"next,omitempty"`
 	Details string `json:"details,omitempty"`
+	// Kind is one of app's Problem values: the page offers the next step
+	// for some.
+	Kind string `json:"kind,omitempty"`
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -440,7 +449,7 @@ func fail(w http.ResponseWriter, err error) {
 	if errors.As(err, &p) {
 		writeJSON(w, http.StatusConflict, map[string]any{"problem": problemJSON{
 			What: textsafe.Line(p.What, 400), Safe: textsafe.Line(p.Safe, 400),
-			Next: textsafe.Line(p.Next, 400), Details: textsafe.Text(p.Details, 2000, ""),
+			Next: textsafe.Line(p.Next, 400), Details: textsafe.Text(p.Details, 2000, ""), Kind: p.Kind,
 		}})
 		return
 	}
@@ -482,6 +491,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"activity":         {"GET", a.activity, false},
 		"plan":             {"POST", a.plan, true},
 		"run":              {"POST", a.run, true},
+		"conflict":         {"GET", a.conflict, true},
+		"settle":           {"POST", a.settle, true},
+		"finish":           {"POST", a.finishCombine, true},
 		"recovery":         {"GET", a.recovery, false},
 		"recovery/details": {"GET", a.recoveryDetails, false},
 		"recovery/restore": {"POST", a.recoveryRestore, false},
@@ -536,11 +548,11 @@ type opLabel struct {
 }
 
 var gitLabels = map[string]string{
-	"save": "Commit", "upload": "Push", "get": "Pull", "discard": "Discard changes", "branches": "Branches",
+	"save": "Commit", "upload": "Push", "get": "Pull", "discard": "Discard changes", "branches": "Branches", "combine": "Merge", "finish": "Finish merging",
 }
 
 var plainLabels = map[string]string{
-	"save": "Save checkpoint", "upload": "Upload", "get": "Get latest", "discard": "Undo changes", "branches": "Work areas",
+	"save": "Save checkpoint", "upload": "Upload", "get": "Get latest", "discard": "Undo changes", "branches": "Work areas", "combine": "Combine with GitHub", "finish": "Finish combining",
 }
 
 func (a *API) labels(level string, explain bool) map[string]opLabel {
@@ -553,6 +565,9 @@ func (a *API) labels(level string, explain bool) map[string]opLabel {
 		}
 		if o.CommandShownAt(level) {
 			l.Command = o.Command
+		}
+		if id == "combine" && l.Explain != "" { // here it is always GitHub's work
+			l.Explain = "Combining puts GitHub's new checkpoints and yours together on this computer. Where both changed the same lines, you choose which to keep."
 		}
 		out[id] = l
 	}
@@ -668,6 +683,7 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		"backup":      a.backupOut(),
 		"removable":   a.o.Removal != nil,
 		"databases":   a.o.Databases != nil,
+		"combines":    a.managed(),
 	})
 }
 
@@ -840,7 +856,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		{s.Merging, "combining another branch"}, {s.Reverting, "undoing a checkpoint"},
 		{s.Copying, "copying a checkpoint"}, {s.Rearranging, "rearranging " + s.Rearranging},
 	} {
-		if x.v != "" {
+		if x.v != "" && (x.v != s.Merging || !a.managed()) {
 			middle = "Stopped part-way through " + x.w + "; the terminal interface or 'gitbox git' can finish or stop it."
 			break
 		}
@@ -848,7 +864,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"branch": textsafe.Line(s.Branch, 200), "head": s.Head, "upstream": textsafe.Line(s.Upstream, 200),
 		"ahead": s.Ahead, "behind": s.Behind, "sync": app.AheadBehind(s.Ahead, s.Behind),
-		"files": files, "middle": middle,
+		"files": files, "middle": middle, "combining": a.combining(r.Context(), s),
 	})
 }
 
@@ -1119,12 +1135,14 @@ func (a *API) opContext() context.Context { return a.ctx }
 var opTitles = map[string]string{
 	"save": "Save a checkpoint", "upload": "Upload to GitHub", "get": "Get the latest from GitHub",
 	"discard": "Undo changes since the last checkpoint",
+	"combine": "Combine your work with GitHub's", "abort": "Go back to before combining",
 }
 
 // planBusy says what is running while a review is read.
 var planBusy = map[string]string{
 	"save": "reading what the checkpoint would save", "upload": "reading what would be uploaded",
 	"get": "getting ready to get the latest", "discard": "reading what would be undone",
+	"combine": "reading what would be combined", "abort": "reading what would be undone",
 }
 
 // review is what the page shows before the user says yes.
@@ -1153,7 +1171,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	if _, ok := opTitles[in.Op]; !ok {
+	if _, ok := opTitles[in.Op]; !ok || (in.Op == "combine" || in.Op == "abort") && !a.managed() {
 		refuse(w, http.StatusBadRequest, "Gitbox has no such operation here.", "")
 		return
 	}
@@ -1251,6 +1269,20 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 			return []Line{say("ok", fmt.Sprintf("Undid the changes to %s.", plural(len(p.Files), "file"))),
 				say("second", "A recovery snapshot of them is kept; the recovery strip can bring them back.")}, nil
 		}
+	case "combine":
+		p, err := a.planCombine(ctx)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		rv.Lines, rv.Yes = combineReview(p), lab.Label
+		if lab.Explain != "" {
+			rv.Explain = "Both you and GitHub have new checkpoints on " + textsafe.Line(p.Into, 200) + ". Combining puts them together on this computer; nothing is uploaded yet."
+		}
+		run = func(ctx context.Context, _ string) ([]Line, error) { return a.combine(ctx, p) }
+	case "abort":
+		rv.Lines, rv.Yes, rv.Danger = abortReview(), "Go back to before", true
+		run = a.abort
 	}
 	rv.ID = secret(16)
 	a.mu.Lock()

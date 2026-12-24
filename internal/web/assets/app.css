@@ -137,6 +137,18 @@ legend { font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 .dl.hunk { background: var(--bg-recessed); color: var(--ink-secondary); }
 .dl.file { background: var(--bg-recessed); font-weight: var(--weight-semibold); }
 .dl.meta { color: var(--ink-secondary); }
+.versions .dl { grid-template-columns: 4rem minmax(0, 1fr); }
+.versions .who { font-family: var(--font-sans); font-weight: var(--weight-medium); color: var(--ink-secondary); padding: 0 var(--space-2);
+  border-right: var(--border-width) solid var(--border-hairline); user-select: none; }
+.versions .t { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Whose a line is, not good or bad; so not the colours of a diff. */
+.versions .mine { background: var(--accent-subtle); }
+.versions .theirs { background: var(--bg-warn-subtle); }
+.versions .gap { background: var(--bg-recessed); color: var(--ink-secondary); }
+.settle { display: grid; gap: var(--space-4); min-width: 0; }
+.settle .rows > li { gap: var(--space-3); padding: var(--space-3) 0; min-width: 0; }
+.settle h3 { overflow-wrap: anywhere; }
+.versions-of { display: grid; gap: var(--space-3); min-width: 0; }
 .diff-files li { display: flex; gap: var(--space-3); font-size: var(--text-sm); }
 .diff-files .add { color: var(--diff-add-ink); }
 .diff-files .del { color: var(--diff-del-ink); }

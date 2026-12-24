@@ -898,6 +898,61 @@ const scenarios = {
     audit("remove, done");
   },
 
+  async combine() {
+    const primary = () => doc.body.querySelectorAll("button.primary").filter(visible).map((b) => b.textContent.trim()).join("|");
+    await press("Get latest");
+    const inPane = async (text) => {
+      const b = doc.body.querySelectorAll("#pane button").find((x) => x.textContent.trim() === text);
+      expect(b, "no button " + text + " in the pane: " + shown().slice(0, 600));
+      if (b) b.click();
+      await settle();
+    };
+    await inPane("Get latest");
+    expect(has("Both you and GitHub have new checkpoints on main."), "the refusal");
+    audit("combine, refused");
+    await inPane("Combine with GitHub");
+    expect(has("Combine your work with GitHub's") && has("Brings 1 checkpoint from GitHub into main:") && has("Teammate's page") && has("1 changed file not in a checkpoint will stay as they are."), "the review");
+    audit("combine, review");
+    await inPane("Combine with GitHub");
+    expect(has("4 files to settle") && has("Yours") && has('<Content Include="Contact.aspx" />') && has("open the file in Visual Studio"), "both versions of the first file");
+    expect(has("-- mine") && has("-- theirs \\x1b[31m") && !has("index 1..2"), "the lines without Git's own");
+    expect(primary() === "Settle 4 files", "one thing to do first: " + primary());
+    expect(!buttonNamed("Save checkpoint") && !buttonNamed("Get latest") && !doc.getElementById("pick-all"), "nothing else while it is not finished");
+    expect(has("Keeping one version keeps that whole file"), "what keeping one version means");
+    audit("combine, settle");
+    await press("Use the file as I edited it");
+    expect(has("A file still holds the conflict markers.") && !buttonNamed("Keep both").disabled, "a refusal, and another try");
+    audit("combine, markers left");
+    await press("Go back to before combining");
+    expect(has("What you chose for each file goes too."), "what going back does");
+    await press("Go back");
+    expect(has("4 files to settle"), "back at the files");
+    await press("Go back to before combining");
+    await press("Go back to before");
+    expect(has("Back at 01234567, as before combining."), "gone back");
+    audit("combine, gone back");
+    await press("Back to changes");
+    // Once GitHub's checkpoint is known, combining is the thing to do.
+    await press("Get latest");
+    await inPane("Get latest");
+    await inPane("Combine with GitHub");
+    await inPane("Combine with GitHub");
+    await press("Keep both");
+    expect(has("3 files to settle"), "one settled: " + shown().slice(0, 300));
+    await press("Keep GitHub's version");
+    expect(has("logo.png") && has("This file is not text") && !buttonNamed("Keep both"), "a picture");
+    audit("combine, a picture");
+    await press("Keep your version");
+    expect(has("You deleted this file, and GitHub's version has changes in it.") && buttonNamed("Leave it deleted"), "a deleted file");
+    await press("Keep GitHub's version");
+    expect(has("Every file is settled") && has("Finishing saves GitHub's work and yours together as a checkpoint on main."), "all settled");
+    expect(primary() === "Finish combining|Finish combining", "finishing is next: " + primary());
+    audit("combine, settled");
+    await press("Finish combining");
+    expect(has("Combined: main has GitHub's work and yours now.") && has("only until you upload it") && buttonNamed("Upload 2 checkpoints"), "done, and what is next");
+    audit("combine, done");
+  },
+
   async unsaved() {
     for (let i = 0; i < 40 && !has("Not saved in Visual Studio"); i++) await sleep(50);
     expect(has("Not saved in Visual Studio: Default.aspx.cs, plain.css.") && has("plain.css was not saved: it is read-only."), "the files are named beside the changes");

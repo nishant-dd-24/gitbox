@@ -623,7 +623,13 @@
     if (S.view !== "workbench") return;
     drawRail();
     drawActions();
-    if (S.paneMode === "diff") loadDiff();
+    if (S.paneMode === "settle" && !st.combining) S.paneMode = "diff"; // finished elsewhere
+    if (S.paneMode === "settle") {
+      if (S.settling !== st.combining.conflicts.join("\n")) drawSettle();
+    } else if (S.paneMode === "diff") {
+      if (st.combining && !S.shown) drawSettle();
+      else loadDiff();
+    }
     loadDatabases();
   }
 
@@ -710,7 +716,7 @@
       });
       const code = f.code === "?" ? "Q" : f.code;
       return el("li", { class: "file" + (S.shown === f.path ? " shown" : ""), "data-file": f.path },
-        pick,
+        st.combining ? el("span") : pick,
         el("button", { type: "button", class: "open", title: f.path, "aria-label": "Show changes to " + f.path + ", " + f.state,
           onclick: () => { S.shown = f.path; S.pane = "diff"; syncPaneTabs(); markShown(); backToChanges(); } },
           el("span", { class: "name", text: name }),
@@ -718,7 +724,7 @@
         el("span", { class: "st st-" + code, title: f.state, "aria-hidden": "true", text: f.code }));
     }));
     fill(box, 
-      el("div", { class: "all" }, all, count),
+      st.combining ? null : el("div", { class: "all" }, all, count),
       list);
   }
 
@@ -734,9 +740,17 @@
     const n = st.files.length;
     const sel = S.selected.size;
     const off = !!S.busy || S.ending;
+    if (st.combining) {
+      const left = st.combining.conflicts.length;
+      return fill(box, el("div", { class: "actions" }, left
+        ? el("button", { type: "button", class: "primary", onclick: goSettle }, "Settle " + plural(left, "file"))
+        : el("button", { type: "button", class: "primary", disabled: off, onclick: finishCombining }, lab("finish"))));
+    }
     const kids = [];
+    const both = S.state.combines && st.ahead > 0 && st.behind > 0;
     let primary = "";
     if (n > 0) primary = "save";
+    else if (both) primary = "combine";
     else if (st.ahead > 0) primary = "upload";
     if (n > 0) {
       const msg = el("textarea", { id: "msg", rows: 3, maxlength: 2000, placeholder: "Optional here; the review suggests one" });
@@ -750,7 +764,9 @@
     } else if (primary === "upload") {
       acts.append(el("button", { type: "button", class: "primary", disabled: off, onclick: () => startOp("upload") }, lab("upload") + " " + plural(st.ahead, "checkpoint")));
     }
-    if (n > 0 && st.ahead > 0) acts.append(el("button", { type: "button", disabled: off, onclick: () => startOp("upload") }, lab("upload") + " " + plural(st.ahead, "checkpoint")));
+    if (both) {
+      acts.append(el("button", { type: "button", class: primary === "combine" ? "primary" : null, disabled: off, onclick: () => startOp("combine") }, lab("combine")));
+    } else if (n > 0 && st.ahead > 0) acts.append(el("button", { type: "button", disabled: off, onclick: () => startOp("upload") }, lab("upload") + " " + plural(st.ahead, "checkpoint")));
     acts.append(el("button", { type: "button", disabled: off, onclick: () => startOp("get") }, lab("get")));
     if (n > 0) acts.append(el("button", { type: "button", class: "danger", disabled: off || sel === 0, onclick: () => startOp("discard") }, lab("discard")));
     kids.push(acts);
@@ -776,8 +792,14 @@
       drawReview();
     } catch (e) {
       S.review = null;
-      fill(pane, problem(e), el("div", { class: "actions" }, button("Back to changes", backToChanges)));
+      fill(pane, problem(e), el("div", { class: "actions" }, nextStep(e), button("Back to changes", backToChanges)));
     }
+  }
+
+  // What helps after a refusal: a button for the step it names.
+  function nextStep(e) {
+    const op = S.state.combines && { behind: "get", diverged: "combine" }[e.kind];
+    return op ? button(lab(op), () => startOp(op), "primary") : null;
   }
 
   function drawReview() {
@@ -793,6 +815,7 @@
     const slot = el("div", { role: "status" });
     const yes = button(rv.yes, null, rv.danger ? "danger" : "primary");
     const back = button("Go back", backToChanges);
+    const acts = el("div", { class: "actions" }, yes, back);
     yes.addEventListener("click", async () => {
       yes.disabled = back.disabled = true;
       fill(slot, el("p", { class: "second", text: S.state.trusted && S.state.trusted.managed ? "Running. Git finishes what it has begun, even if this page is closed." : S.state.trusted ? "Running. Git runs as you; an upload or fetch gets a sandbox of its own." : "Running. Each operation gets its own sandbox, taken apart when it ends." }));
@@ -800,7 +823,8 @@
         const r = await api("run", { id: rv.id, text: msg ? msg.value : "" });
         S.review = null;
         S.message = "";
-        showResult(rv.title, r.lines);
+        if (r.lines.length) showResult(rv.title, r.lines);
+        else backToChanges(); // files to settle: the page shows them
       } catch (e) {
         fill(slot, problem(e));
         back.disabled = false;
@@ -811,6 +835,7 @@
           S.review = null; // a review is used once
           yes.hidden = true;
           back.textContent = "Back to changes";
+          fill(acts, nextStep(e), back);
           loadStatus();
         }
       }
@@ -823,7 +848,7 @@
       msg ? el("div", {}, el("label", { for: "review-msg", text: beginner() ? "Checkpoint message" : "Commit message" }), msg) : null,
       rv.network ? el("p", { class: "second small", text: "This reaches GitHub. If Gitbox has no sign-in for it yet, a code to type on your phone appears at the top of this page." }) : null,
       rv.command ? el("p", {}, el("span", { class: "second small", text: "Git command: " }), el("code", { class: "command", text: rv.command })) : null,
-      el("div", { class: "actions" }, yes, back),
+      acts,
       slot);
     fill(pane, sec);
     focusHeading(pane);
@@ -841,6 +866,90 @@
     focusHeading(pane);
     loadStatus();
     loadRecovery();
+  }
+
+  // ---- Combining: the files that both sides changed (D-086 x). One is
+  // open at a time; the API writes the words and the choices. ----
+
+  function goSettle() {
+    S.shown = "";
+    S.pane = "diff";
+    syncPaneTabs();
+    markShown();
+    drawSettle();
+    focusHeading(byId("pane"));
+  }
+
+  async function drawSettle() {
+    const pane = byId("pane");
+    const c = S.status && S.status.combining;
+    if (!pane || !c) return;
+    S.paneMode = "settle";
+    S.settling = c.conflicts.join("\n");
+    if (!c.conflicts.includes(S.open)) S.open = c.conflicts[0] || "";
+    const back = button("Go back to before combining", () => startOp("abort"));
+    const done = c.conflicts.length ? null : button(lab("finish"), finishCombining, "primary");
+    for (const b of [back, done]) if (b) b.disabled = S.ending;
+    const slot = el("div", { id: "settle-problem", role: "status" });
+    const open = el("div", { class: "versions-of" }, el("p", { class: "second", text: "Reading both versions." }));
+    fill(pane, el("section", { class: "settle", "aria-labelledby": "settle-h" },
+      el("h2", { id: "settle-h", text: c.conflicts.length ? plural(c.conflicts.length, "file") + " to settle" : "Every file is settled" }),
+      el("div", { class: "lines" }, c.words.map((w, i) => el("p", { class: i ? "second small" : null, text: w }))),
+      c.conflicts.length ? el("ul", { class: "rows" }, c.conflicts.map((p) => el("li", {},
+        el("h3", { class: "mono", text: p }),
+        p === S.open ? open : el("div", { class: "actions" }, button("Show both versions", () => {
+          S.open = p;
+          drawSettle();
+        }))))) : null,
+      slot,
+      el("div", { class: "actions" }, done, back)));
+    if (!S.open) return;
+    const path = S.open;
+    let v;
+    try {
+      v = await api("conflict?theirs=" + encodeURIComponent(c.theirs) + "&path=" + encodeURIComponent(path));
+    } catch (e) {
+      fill(open, problem(e));
+      return;
+    }
+    if (S.open !== path) return;
+    const acts = el("div", { class: "actions" }, v.choices.map((x) => button(x.label, async () => {
+      for (const b of acts.querySelectorAll("button")) b.disabled = true;
+      try {
+        await api("settle", { path, take: x.take });
+      } catch (e) {
+        fill(slot, problem(e));
+        for (const b of acts.querySelectorAll("button")) b.disabled = false;
+        return;
+      }
+      await loadStatus();
+      focusHeading(byId("pane"));
+    })));
+    fill(open, v.words.map((w) => el("p", { text: w })), v.lines.length ? versions(v.lines, c.theirs) : null, acts);
+  }
+
+  // versions draws every place where two versions differ. Whose a line is
+  // stands beside it in words, once for each run of lines.
+  function versions(ls, theirs) {
+    let was = "";
+    return el("div", { class: "diff versions", role: "region", "aria-label": "Where the two versions differ", tabindex: "0" }, ls.map((l) => {
+      const who = l.kind === was ? "" : l.kind === "mine" ? "Yours" : l.kind === "theirs" ? theirs : "";
+      was = l.kind;
+      return el("div", { class: "dl " + l.kind }, el("span", { class: "who", text: who }), el("span", { class: "t", text: l.text || (l.kind === "gap" ? "…" : "") }));
+    }));
+  }
+
+  async function finishCombining() {
+    const slot = byId("settle-problem");
+    try {
+      const r = await api("finish", {});
+      showResult("Combine your work with GitHub's", r.lines);
+    } catch (e) {
+      S.pane = "diff";
+      syncPaneTabs();
+      if (slot) fill(slot, problem(e));
+      else fill(byId("pane"), problem(e), el("div", { class: "actions" }, button("Back to changes", backToChanges)));
+    }
   }
 
   function backToChanges() {

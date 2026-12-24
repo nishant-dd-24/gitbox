@@ -90,6 +90,19 @@ func TestPageDrawsEveryView(t *testing.T) {
 		}, ws: func(ws *fakeWS) {
 			ws.unsaved = app.EditorState{Name: "Visual Studio", Unsaved: []app.UnsavedFile{{Path: "Default.aspx.cs"}, {Path: "plain.css", Why: "it is read-only"}}}
 		}},
+		// Both sides have new checkpoints: from the refusal to both kept.
+		{name: "combine", mod: func(o *Options) {
+			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact."}, Managed: true}
+			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
+			o.Editor = o.App.(*fakeWS).editor()
+		}, ws: func(ws *fakeWS) {
+			ws.st.Files, ws.st.Ahead, ws.st.Behind, ws.st.Upstream = nil, 1, 0, "origin/main"
+			ws.getErr = &app.Problem{Kind: app.ProblemDiverged, What: "Both you and GitHub have new checkpoints on main.", Safe: "Nothing was changed.", Next: "Combine the two first."}
+		}, after: func(t *testing.T, r *apiRig) {
+			if got := strings.Join(r.ws.took, " "); got != "abort StudentWeb/StudentWeb.csproj:both StudentWeb/Site.css:theirs logo.png:ours Old.aspx:theirs finish" {
+				t.Errorf("the page asked for %q", got)
+			}
+		}},
 		// The backup: where it stands, the sign-in that starts it, an
 		// earlier one to bring back and one to delete, and the last words.
 		{name: "backup", mod: func(o *Options) {
