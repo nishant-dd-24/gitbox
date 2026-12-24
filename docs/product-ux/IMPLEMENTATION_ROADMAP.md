@@ -78,6 +78,15 @@ The rows Words and Engine both work in `internal/app`, but in different files. I
 
 Nothing on the page is wrong, hidden or lost any more. The layout stays; only sizes, edges and colours change. F-13 and F-09 come first, because the others build on the tokens and are proved by the check.
 
+**Built on 24 December 2026.** Looked at in Chrome on Linux and in Edge on the Windows test PC, in both themes, from 360 pixels up. Still open:
+
+- Rule 4 of section 2: nobody who has not seen it has tried it yet. The word test and the first rehearsal of [USABILITY_TEST_PLAN.md](USABILITY_TEST_PLAN.md) do that.
+- The buttons keep their old words (Save checkpoint, Upload, Sign in to GitHub, End session) until the word test.
+- F-01 went further than written: the message and the button stand above the list of files at every size, not only in low windows.
+- F-12: what is being typed is kept in Gitbox's memory during a break, never in the browser, which the next student may use.
+- The real run showed one more defect: ending waited up to five minutes while the sign-in code was shown. Mended in `internal/managed`, with a test.
+- Not tried: a screen reader, a real Windows contrast theme (both were emulated or checked by rule only), and the check in CI.
+
 | Task | Outcome | Priority | Size | Needs | Solves |
 |---|---|---|---|---|---|
 | F-09 | A check in a real browser finds what the present tests cannot see | P0 | M | – | – |

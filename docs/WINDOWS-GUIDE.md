@@ -34,8 +34,8 @@ one appears in the folder.
 
 **Copies come by themselves.** Every few minutes, and before anything that
 changes your files, Gitbox makes a copy on the PC. While you are signed in
-it also goes to GitHub, kept apart from your team's version. Both have what you typed
-but have not saved in Visual Studio yet. So a crash, a power cut or a
+it also goes to GitHub, kept apart from your team's version. Both have what
+you typed but have not saved in Visual Studio yet. So a crash, a power cut or a
 forgotten upload costs you a few minutes at most.
 
 > **Who can see it.** Everyone who can see the project on GitHub can see the
@@ -102,7 +102,8 @@ accepts the sign-in from this PC. If GitHub could not confirm that, it says
 how to end the sign-in from your phone.
 
 Before you end the session, **See what would be removed** on the same page
-offers to take the project off the PC as well. The Inspector has it too. It is possible only when GitHub
+offers to take the project off the PC as well. The Inspector has it too. It is
+possible only when GitHub
 has all your work. Files that GitHub does not have, such as a database without
 a copy, are listed first.
 
@@ -133,7 +134,8 @@ file, the page names it when you open the project on that PC again. **Bring
 it back** puts what you had typed into the file.
 
 Other copies on the same PC are in **Activity**, under **Copies on this PC**.
-Gitbox puts the one you choose into a new folder, where you can compare and take what you need, and leaves the
+Gitbox puts the one you choose into a new folder, where you can compare and
+take what you need, and leaves the
 project alone. They stay for 30 days.
 
 ## When something goes wrong
