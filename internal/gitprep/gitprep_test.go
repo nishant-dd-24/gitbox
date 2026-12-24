@@ -7,8 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -113,13 +116,16 @@ func TestPrepareSaysWhyItCannotWrite(t *testing.T) {
 	git(t, ws, "init", "-q")
 	git(t, ws, "remote", "add", "origin", "https://example.com/other.git")
 	gd := filepath.Join(ws, ".git")
-	os.Chmod(gd, 0o500)
-	defer os.Chmod(gd, 0o700)
+	allow := fsafetest.DenyWrite(t, gd)
 	err := Prepare(ws, "http://127.0.0.1:3129/octo/hello.git", &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "cannot write in the workspace's .git directory: permission denied") {
+	denied := "permission denied"
+	if runtime.GOOS == "windows" {
+		denied = "Access is denied"
+	}
+	if err == nil || !strings.Contains(err.Error(), "cannot write in the workspace's .git directory: "+denied) {
 		t.Fatalf("%v", err)
 	}
-	os.Chmod(gd, 0o700)
+	allow()
 	if err := writeProblem(gd); err != nil {
 		t.Errorf("a writable directory: %v", err)
 	}

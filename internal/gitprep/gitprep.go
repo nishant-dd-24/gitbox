@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 )
 
 var urlRE = regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]{1,5}/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\.git$`)
@@ -131,9 +133,9 @@ func writeProblem(dir string) error {
 // spaceProblem is err in words that say what to do about it.
 func spaceProblem(err error) error {
 	switch {
-	case errors.Is(err, syscall.ENOSPC):
+	case fsafe.DiskFull(err):
 		return errors.New("the disk is full; free some space and start again")
-	case errors.Is(err, syscall.EDQUOT):
+	case fsafe.OverQuota(err):
 		return errors.New("your disk quota is used up; free some space and start again")
 	}
 	var pe *os.PathError
