@@ -279,6 +279,10 @@ func (s *managedSession) download(ctx context.Context, repo string, cfg *config.
 		sayf(env.Stdout, "Folder, or Enter for this one [%s]: ", folder)
 		line, err := bufio.NewReader(env.Stdin).ReadString('\n')
 		if err != nil {
+			select { // Ctrl-C, which is told a moment later
+			case <-ctx.Done():
+			case <-time.After(200 * time.Millisecond):
+			}
 			return nil, errors.New("nothing was downloaded")
 		}
 		if line = strings.Trim(strings.TrimSpace(line), `"`); line != "" {
@@ -323,11 +327,16 @@ func (s *managedSession) download(ctx context.Context, repo string, cfg *config.
 		return nil, explained(err)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s was downloaded, but not all of its files could be written: %w. 'gitbox %s' tries again", repo, err, repo)
+		return nil, &partly{fmt.Errorf("%s was downloaded, but not all of its files could be written: %w. 'gitbox %s' tries again", repo, err, repo)}
 	}
 	sayf(env.Stdout, "Downloaded into %s. Open the project in Visual Studio from there.\n", p.Folder)
 	return p, nil
 }
+
+// partly is a failure after which something is there all the same.
+type partly struct{ error }
+
+func (p *partly) Unwrap() error { return p.error }
 
 // makeParents makes the folders above folder that are missing. undo
 // removes those again.
@@ -361,6 +370,11 @@ func explained(err error) error {
 // Windows signs out or shuts down, after the session has ended.
 func openManaged(ctx context.Context, opts *Options, cfg *config.Config, env Env, quit func()) (*managedSession, int) {
 	fail := func(err error) (*managedSession, int) {
+		var some *partly
+		if ctx.Err() != nil && !errors.As(err, &some) {
+			sayln(env.Stderr, cancelled)
+			return nil, ExitFailure
+		}
 		sayf(env.Stderr, "gitbox: %s\n", textsafe.Text(err.Error(), 2000, "  "))
 		return nil, ExitFailure
 	}

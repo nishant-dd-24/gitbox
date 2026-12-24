@@ -150,7 +150,7 @@ func TestWebHangUp(t *testing.T) {
 
 var launchLine = regexp.MustCompile(`(?m)^  (/\S+/launch\.html)$`)
 var addrLine = regexp.MustCompile(`at (http://127\.0\.0\.1:\d+)/ on this computer only`)
-var codeLine = regexp.MustCompile(`type the code ([A-Z0-9]{4}-[A-Z0-9]{4})\.`)
+var codeLine = regexp.MustCompile(`type the page code ([A-Z0-9]{3} [A-Z0-9]{3} [A-Z0-9]{3})\.`)
 
 func TestWebSignInFromTheTerminal(t *testing.T) {
 	needRuntimeBase(t)

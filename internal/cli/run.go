@@ -17,8 +17,8 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/hostcheck"
 )
 
-// usageNote comes before the usage text.
-const usageNote = ""
+// usage is the help text.
+func usage() string { return Usage }
 
 // defaultMode is the mode when --mode is not given.
 var defaultMode = ModeIsolated

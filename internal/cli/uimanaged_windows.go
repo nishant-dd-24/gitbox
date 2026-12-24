@@ -6,6 +6,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/config"
@@ -74,7 +75,14 @@ func (s *managedSession) web(ctx context.Context, stop func(), opts *Options, se
 	notes := &lineSink{}
 	s.says.to(notes)
 	a := s.app()
+	// The page stays open while somebody uses this PC, as the sign-in does.
+	var idle time.Duration
+	var since func() (time.Duration, error)
+	if hasPeople() {
+		idle, since = set.idle, sinceInput
+	}
 	return serveWeb(ctx, opts, env, s.Project.Repo, base, web.Options{
+		Idle: idle, SinceInput: since,
 		Repo: s.Project.Repo, Version: version.String(), App: a,
 		Level: set.level, LevelChosen: set.chosen, SaveLevel: set.save, Explain: set.explain,
 		Trusted: s.view(), Watch: func() (string, error) { return a.Seen(ctx) }, Editor: editorOf(a),

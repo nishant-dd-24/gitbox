@@ -22,6 +22,7 @@ func settingsPath(opts *Options) (string, error) {
 func webSettingsOf(cfg *config.Config, path string) webSettings {
 	return webSettings{
 		level: cfg.UI.Level(), chosen: cfg.UI.Experience != "", explain: cfg.UI.Explanations,
+		idle: cfg.Auth.Idle(),
 		save: func(level string) error { return config.SetExperience(path, level) },
 	}
 }

@@ -42,18 +42,22 @@ type rig struct {
 	seen   []string // every response body, to check no secret leaks
 }
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T) *rig { t.Helper(); return newRigWith(t, func(*Config) {}) }
+
+func newRigWith(t *testing.T, mod func(*Config)) *rig {
 	t.Helper()
 	dir := t.TempDir()
 	os.Chmod(dir, 0o700)
 	r := &rig{t: t, clk: &clock{t: time.Date(2027, 1, 5, 10, 0, 0, 0, time.UTC)}}
 	var mu sync.Mutex
-	s, err := Listen(Config{RuntimeDir: dir, Now: r.clk.now,
+	conf := Config{RuntimeDir: dir, Now: r.clk.now,
 		NewCode: func(_, code string) { mu.Lock(); r.codes = append(r.codes, code); mu.Unlock() },
 		API: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			r.api = append(r.api, req.Method+" "+req.URL.Path)
 			io.WriteString(w, "api")
-		})})
+		})}
+	mod(&conf)
+	s, err := Listen(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +158,7 @@ func TestListensOnLoopbackOnly(t *testing.T) {
 	if _, err := Listen(Config{Port: 70000, RuntimeDir: t.TempDir()}); err == nil {
 		t.Error("port 70000 accepted")
 	}
-	if len(r.codes) != 1 || !regexp.MustCompile(`^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$`).MatchString(r.codes[0]) {
+	if len(r.codes) != 1 || !regexp.MustCompile(`^[A-HJ-NP-Z2-9]{3} [A-HJ-NP-Z2-9]{3} [A-HJ-NP-Z2-9]{3}$`).MatchString(r.codes[0]) {
 		t.Errorf("codes %q", r.codes)
 	}
 }
@@ -254,8 +258,13 @@ func TestShortCode(t *testing.T) {
 	r := newRig(t)
 	code := r.codes[0]
 	own := map[string]string{"Origin": r.base}
-	// Typed in lower case, without the dash: still the code.
-	resp, _ := r.do("POST", "/auth", own, "code="+url.QueryEscape(strings.ToLower(strings.ReplaceAll(code, "-", ""))))
+	// GitHub's code, which is on the screen at about the same time, has
+	// another form (UX-17).
+	if !regexp.MustCompile(`^[A-Z2-9]{3} [A-Z2-9]{3} [A-Z2-9]{3}$`).MatchString(code) {
+		t.Fatalf("the code %q", code)
+	}
+	// Typed in lower case, without the spaces: still the code.
+	resp, _ := r.do("POST", "/auth", own, "code="+url.QueryEscape(strings.ToLower(strings.ReplaceAll(code, " ", ""))))
 	if resp.StatusCode != 200 || len(resp.Cookies()) != 1 {
 		t.Fatalf("code: %d", resp.StatusCode)
 	}
@@ -273,7 +282,7 @@ func TestShortCode(t *testing.T) {
 			t.Fatalf("wrong code %d: %d", i, resp.StatusCode)
 		}
 	}
-	if resp, _ := r.do("POST", "/auth", own, "code="+code); resp.StatusCode != http.StatusForbidden {
+	if resp, _ := r.do("POST", "/auth", own, "code="+url.QueryEscape(code)); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("the code still worked after %d wrong ones", codeTries)
 	}
 	// Opening the sign-in page prints a new code, at most once a minute.
@@ -282,7 +291,7 @@ func TestShortCode(t *testing.T) {
 	if len(r.codes) != 2 {
 		t.Fatalf("codes after reopening: %q", r.codes)
 	}
-	if resp, _ := r.do("POST", "/auth", own, "code="+r.codes[1]); resp.StatusCode != 200 {
+	if resp, _ := r.do("POST", "/auth", own, "code="+url.QueryEscape(r.codes[1])); resp.StatusCode != 200 {
 		t.Errorf("the new code: %d", resp.StatusCode)
 	}
 	r.clk.add(2 * time.Minute)
@@ -309,7 +318,7 @@ func TestOtherPagesCannotUseUpTheCode(t *testing.T) {
 				t.Errorf("%s: wrong code %d", name, resp.StatusCode)
 			}
 		}
-		if resp, _ := r.do("POST", "/auth", hdr, "code="+code); resp.StatusCode != http.StatusForbidden || len(resp.Cookies()) != 0 {
+		if resp, _ := r.do("POST", "/auth", hdr, "code="+url.QueryEscape(code)); resp.StatusCode != http.StatusForbidden || len(resp.Cookies()) != 0 {
 			t.Errorf("%s: the right code %d", name, resp.StatusCode)
 		}
 	}
@@ -317,7 +326,7 @@ func TestOtherPagesCannotUseUpTheCode(t *testing.T) {
 	if resp, _ := r.do("GET", "/login", nil, ""); resp.Header.Get("Referrer-Policy") != "same-origin" {
 		t.Errorf("sign-in page: Referrer-Policy %q", resp.Header.Get("Referrer-Policy"))
 	}
-	if resp, _ := r.do("POST", "/auth", map[string]string{"Origin": r.base, "Sec-Fetch-Site": "same-origin"}, "code="+code); resp.StatusCode != 200 || len(resp.Cookies()) != 1 {
+	if resp, _ := r.do("POST", "/auth", map[string]string{"Origin": r.base, "Sec-Fetch-Site": "same-origin"}, "code="+url.QueryEscape(code)); resp.StatusCode != 200 || len(resp.Cookies()) != 1 {
 		t.Errorf("the user's own try: %d", resp.StatusCode)
 	}
 }
@@ -390,5 +399,133 @@ func TestOnlyTheEmbeddedPage(t *testing.T) {
 	r.s.Close()
 	if _, err := os.Stat(r.s.LaunchPath()); !os.IsNotExist(err) {
 		t.Error("the launch file outlived the server")
+	}
+}
+
+// A student works in Visual Studio, not on the page: it stays open while
+// somebody uses the PC, and ends once nobody does (UX-23).
+func TestPageLastsWhileThePCIsUsed(t *testing.T) {
+	var mu sync.Mutex
+	since, broken := time.Duration(0), error(nil)
+	set := func(d time.Duration, err error) { mu.Lock(); since, broken = d, err; mu.Unlock() }
+	r := newRigWith(t, func(c *Config) {
+		c.Idle = 15 * time.Minute
+		c.SinceInput = func() (time.Duration, error) { mu.Lock(); defer mu.Unlock(); return since, broken }
+	})
+	open := func() bool { resp, _ := r.do("GET", "/api/session", nil, ""); return resp.StatusCode == 200 }
+	// look is what watchIdle does, without a request.
+	look := func() { r.s.mu.Lock(); r.s.idleLocked(); r.s.mu.Unlock() }
+	r.signIn()
+	for i := 0; i < 9; i++ { // 90 minutes in Visual Studio
+		r.clk.add(10 * time.Minute)
+		set(2*time.Second, nil)
+		look()
+	}
+	if !open() {
+		t.Fatal("the page ended while somebody used the PC")
+	}
+	r.clk.add(16 * time.Minute)
+	set(16*time.Minute, nil)
+	if open() {
+		t.Error("nobody has used the PC for 16 minutes, and the page is still open")
+	}
+	r.s.issue(true)
+	r.signIn()
+	r.clk.add(16 * time.Minute)
+	set(0, errors.New("no desktop"))
+	if open() {
+		t.Error("open for ever where nothing can be measured")
+	}
+}
+
+// After a break one click opens the page again. Nothing secret goes through
+// the page that asks, and no other page may ask.
+func TestOpenAgain(t *testing.T) {
+	var opened []string
+	var fails error
+	r := newRigWith(t, func(c *Config) {
+		c.Reopen = func(p string) error {
+			b, _ := os.ReadFile(p)
+			opened = append(opened, string(b))
+			return fails
+		}
+	})
+	own := map[string]string{"Origin": r.base, "Sec-Fetch-Site": "same-origin"}
+	r.signIn()
+	r.clk.add(DefaultIdle + time.Second)
+	r.do("GET", "/api/session", nil, "")
+	codes := len(r.codes)
+	resp, page := r.do("GET", "/login", nil, "")
+	if resp.StatusCode != 200 || !strings.Contains(page, "This page took a break") || !strings.Contains(page, "Open it again") || resp.Header.Get("Referrer-Policy") != "same-origin" {
+		t.Fatalf("the page after a break: %d %s", resp.StatusCode, page)
+	}
+	if len(r.codes) != codes {
+		t.Error("a code was printed that nobody needs")
+	}
+	for name, hdr := range map[string]map[string]string{
+		"another site": {"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
+		"a file":       {"Origin": "null"},
+		"nobody":       {},
+		"another port": {"Origin": "http://127.0.0.1:1", "Sec-Fetch-Site": "same-site"},
+	} {
+		if resp, _ := r.do("POST", "/reopen", hdr, ""); resp.StatusCode != http.StatusForbidden || len(opened) != 0 {
+			t.Errorf("%s could open a window: %d", name, resp.StatusCode)
+		}
+	}
+	if resp, _ := r.do("GET", "/reopen", own, ""); resp.StatusCode != http.StatusMethodNotAllowed || len(opened) != 0 {
+		t.Errorf("a read opened a window: %d", resp.StatusCode)
+	}
+	resp, body := r.do("POST", "/reopen", own, "")
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login?opened" || len(opened) != 1 {
+		t.Fatalf("open it again: %d %q, %d opened", resp.StatusCode, resp.Header.Get("Location"), len(opened))
+	}
+	tok := regexp.MustCompile(`name="t" value="([0-9a-f]{64})"`).FindStringSubmatch(opened[0])
+	if tok == nil || strings.Contains(body, tok[1]) || len(r.codes) != codes {
+		t.Fatalf("the launch file has no token, or the page or the window has it: %q %q", body, r.codes)
+	}
+	r.do("POST", "/reopen", own, "") // pressed twice
+	if len(opened) != 1 {
+		t.Error("two windows for a double click")
+	}
+	if _, page := r.do("GET", "/login?opened", nil, ""); !strings.Contains(page, "opened in another tab") {
+		t.Errorf("the first tab: %s", page)
+	}
+	resp, _ = r.do("POST", "/auth", map[string]string{"Origin": "null"}, "t="+tok[1])
+	if resp.StatusCode != 200 || len(resp.Cookies()) != 1 {
+		t.Fatalf("the new launch file: %d", resp.StatusCode)
+	}
+	r.cookie = resp.Cookies()[0]
+	if resp, _ := r.do("GET", "/login?opened", nil, ""); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+		t.Errorf("the first tab, loaded again: %d", resp.StatusCode)
+	}
+	// No browser opens: now the window has the code.
+	r.clk.add(DefaultIdle + time.Second)
+	r.cookie, fails = nil, errors.New("no browser")
+	if resp, _ := r.do("POST", "/reopen", own, ""); resp.Header.Get("Location") != "/login?code" || len(r.codes) != codes+1 {
+		t.Fatalf("without a browser: %q, %q", resp.Header.Get("Location"), r.codes)
+	}
+	if _, page := r.do("GET", "/login?code", nil, ""); !strings.Contains(page, "Type the page code") || len(r.codes) != codes+1 {
+		t.Errorf("the page for the code: %s, %q", page, r.codes)
+	}
+	if resp, _ := r.do("POST", "/auth", own, "code="+url.QueryEscape(r.codes[codes])); resp.StatusCode != 200 {
+		t.Errorf("the page code: %d", resp.StatusCode)
+	}
+	for _, f := range []string{"break.html", "opened.html", "code.html"} {
+		b, _ := Assets().Open(f)
+		s, _ := io.ReadAll(b)
+		if strings.Contains(strings.ToLower(string(s)), "terminal") {
+			t.Errorf("%s speaks of a terminal", f)
+		}
+	}
+}
+
+// Elsewhere there is no such button, and the code comes as before.
+func TestNoOpenAgainElsewhere(t *testing.T) {
+	r := newRig(t)
+	if resp, _ := r.do("POST", "/reopen", map[string]string{"Origin": r.base}, ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("reopen: %d", resp.StatusCode)
+	}
+	if _, page := r.do("GET", "/login", nil, ""); !strings.Contains(page, "Page code from the terminal") {
+		t.Errorf("the sign-in page: %s", page)
 	}
 }

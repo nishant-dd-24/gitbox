@@ -48,7 +48,17 @@ func TestCommandsNotOnWindowsYet(t *testing.T) {
 
 func TestUsageSaysWhatWorksOnWindows(t *testing.T) {
 	var out bytes.Buffer
-	if code := Main([]string{"--help"}, Env{Stdout: &out}); code != ExitOK || !strings.HasPrefix(out.String(), "Gitbox for Windows is not finished.") {
+	if code := Main([]string{"--help"}, Env{Stdout: &out}); code != ExitOK || !strings.HasPrefix(out.String(), "Gitbox saves the versions of a project") {
 		t.Errorf("exit %d: %.80q", code, out.String())
+	}
+	for _, w := range []string{"not finished", "sandbox", "Linux", "bwrap"} {
+		if strings.Contains(out.String(), w) {
+			t.Errorf("the help of Windows says %q", w)
+		}
+	}
+	for _, l := range strings.Split(out.String(), "\n") {
+		if len(l) > 90 {
+			t.Errorf("too wide for a window: %q", l)
+		}
 	}
 }

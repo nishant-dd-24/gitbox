@@ -6,26 +6,43 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/config"
 )
 
-// usageNote comes before the usage text, which describes Linux.
-const usageNote = `Gitbox for Windows is not finished. This works (Managed Mode):
+// usage is the help text. The one for Linux describes commands and modes
+// that Windows does not have.
+func usage() string { return windowsUsage }
 
+const windowsUsage = `Gitbox saves the versions of a project and keeps it on GitHub, beside
+Visual Studio. Most people open it from the Start menu and need nothing below.
+
+Usage:
   gitbox                            choose a project to open
-  gitbox OWNER/REPO | FOLDER        open the project's web interface; one that
-                                    is not on this PC is downloaded first
-  gitbox git OWNER/REPO | FOLDER OP one Git operation, as listed below
-  gitbox git OWNER/REPO backups     earlier backups of yours on GitHub; bring-back N
-                                    and delete-backup N, with a number from there
-  gitbox git OWNER/REPO databases   the databases in App_Data; copy-database N makes a
-                                    copy that goes to GitHub, make-database N the reverse
-  gitbox recover ...                recovery copies: list, show, diff, restore, discard
-  gitbox activity OWNER/REPO        what Gitbox changed
+  gitbox OWNER/REPO | FOLDER        open a project; one that is not on this PC is
+                                    downloaded first. It opens in your browser.
   gitbox --list                     the projects on this PC, and whether GitHub has them
   gitbox --destroy OWNER/REPO | FOLDER
                                     take a project off this PC, once GitHub has all of it
-  gitbox level | explain            as below
 
-The rest of this text describes Gitbox on Linux.
+If something went wrong:
+  gitbox recover list | show | diff | restore | discard
+                                    the copies that Gitbox keeps on this PC
+  gitbox git OWNER/REPO backups     your earlier backups on GitHub; bring-back N and
+                                    delete-backup N take a number from that list
+  gitbox activity OWNER/REPO        what Gitbox changed, and how to undo it
 
+For people who know Git:
+  gitbox git OWNER/REPO | FOLDER OPERATION
+                                    one Git operation; 'gitbox explain' names them all
+  gitbox git OWNER/REPO databases   the databases in App_Data; copy-database N makes a
+                                    copy that goes to GitHub, make-database N the reverse
+  gitbox explain [WORD]             what a word or an operation means
+  gitbox level [beginner|advanced|expert]
+                                    how much Gitbox shows
+
+Options for opening a project:
+  --no-open                         print the way to the page and open no browser
+  --config PATH                     another configuration file
+  --help, --version
+
+Ctrl-C stops Gitbox. Your files stay as they are.
 `
 
 // defaultMode is the mode when --mode is not given: Windows has only this.

@@ -46,7 +46,7 @@ func Main(args []string, env Env) int {
 	}
 	switch opts.Command {
 	case CmdHelp:
-		fmt.Fprint(env.Stdout, usageNote+Usage)
+		fmt.Fprint(env.Stdout, usage())
 		return ExitOK
 	case CmdVersion:
 		sayln(env.Stdout, version.String())

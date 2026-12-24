@@ -13,3 +13,6 @@ button { justify-self: start; box-sizing: border-box; min-height: var(--control-
   border: var(--border-width) solid var(--button-bg); border-radius: var(--radius-control); background: var(--button-bg); color: var(--ink-inverse); cursor: pointer; }
 button:hover { background: var(--button-hover); border-color: var(--button-hover); }
 input:focus-visible, button:focus-visible { outline: var(--focus-width) solid var(--accent-primary); outline-offset: var(--focus-offset); }
+.aside { font-size: var(--text-sm); margin: var(--space-6) 0 0; }
+a { color: var(--accent-primary); }
+a:focus-visible { outline: var(--focus-width) solid var(--accent-primary); outline-offset: var(--focus-offset); }

@@ -301,9 +301,7 @@ class FakeEventSource {
 }
 FakeEventSource.CLOSED = 2;
 
-const kept = new Map(); // the tab's storage
 const win = {
-  sessionStorage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, String(v)); }, removeItem: (k) => { kept.delete(k); } },
   document: doc, location: loc, navigator: { clipboard: { writeText: async (t) => { clip.push(t); } } },
   fetch: pageFetch, EventSource: FakeEventSource, console,
   setTimeout: (f, ms) => setTimeout(f, fast && ms >= 1000 ? ms / 20 : ms), clearTimeout, AbortController, setInterval, clearInterval, Date, Promise, JSON, Math, Set, Map, Array, Object, String, Number, Error, encodeURIComponent, isNaN,
@@ -357,6 +355,8 @@ const has = (s) => shown().includes(s);
 
 // audit runs after every step: what any view must hold (spec §5, §6).
 function audit(step) {
+  // A student does not know what a terminal is (UX-23).
+  if (doc.getElementById("isolation").textContent.startsWith("Managed Mode") && /terminal/i.test(shown())) failures.push(scenario + ": " + step + ": the page speaks of a terminal");
   const text = shown();
   seen.push(step + ": " + text.slice(0, 2000));
   const bad = text.match(/\bundefined\b|\bNaN\b|\[object [A-Za-z]+\]|\bnull\b|Invalid Date/);
@@ -1118,7 +1118,9 @@ const scenarios = {
     const inPane = (text) => doc.body.querySelectorAll("#pane button").find((b) => b.textContent.trim() === text);
     const box = doc.getElementById("msg");
     box.value = "Registration page"; box.dispatch("input");
-    expect([...kept.values()].join() === "Registration page", "the message is not kept for a page that is loaded again");
+    const draft = async () => (await (await fetch(base + "/api/state", { headers: { Cookie: cookie } })).json()).draft;
+    for (let i = 0; i < 40 && (await draft()) !== "Registration page"; i++) await sleep(50);
+    expect((await draft()) === "Registration page", "the message is not kept for a page that is opened again");
     await press("Save checkpoint");
     const rev = doc.getElementById("review-msg");
     expect(rev.value === "Registration page", "the review does not have the message: " + rev.value);
@@ -1136,7 +1138,8 @@ const scenarios = {
     for (let i = 0; i < 60 && !has("Saved checkpoint 01234567."); i++) await sleep(50);
     await settle();
     expect(has("Save a checkpoint: done") && has("Saved checkpoint 01234567."), "it did not go on after the sign-in: " + shown().slice(0, 600));
-    expect(kept.size === 0 && doc.getElementById("msg").value === "", "the message is still there after it was used");
+    for (let i = 0; i < 40 && (await draft()) !== ""; i++) await sleep(50);
+    expect((await draft()) === "" && doc.getElementById("msg").value === "", "the message is still there after it was used");
     audit("saved after the sign-in");
   },
 

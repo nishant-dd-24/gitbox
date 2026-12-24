@@ -78,6 +78,11 @@ type Options struct {
 	WatchEvery time.Duration
 	// Editor, when set, is asked what it has not saved, and to save it.
 	Editor *app.EditorLink
+	// Idle and SinceInput are for the Server that serves the page: how long
+	// it stays open, and for how long nobody has touched this PC (Managed
+	// Mode; D-087 c). Zero and nil are the Server's own rule.
+	Idle       time.Duration
+	SinceInput func() (time.Duration, error)
 	// Backup, when set, is the automatic backup to GitHub (Managed Mode).
 	Backup *app.BackupLink
 	// Databases, when set, are the project's (Managed Mode).
@@ -137,6 +142,7 @@ type API struct {
 	subs      map[chan event]bool
 	plans     map[string]*plan
 	ending    bool
+	draft     string // the message being written, for a page opened again
 
 	op   sync.Mutex // one operation at a time, as in the TUI
 	busy string     // what is running, under mu
@@ -503,6 +509,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"state":            {"GET", a.state, false},
 		"events":           {"GET", a.events, false},
 		"level":            {"POST", a.setLevel, false},
+		"draft":            {"POST", a.setDraft, false},
 		"status":           {"GET", a.status, true},
 		"diff":             {"GET", a.diff, true},
 		"editor":           {"GET", a.editor, true},
@@ -667,7 +674,7 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 	for _, t := range a.teardowns {
 		tds = append(tds, teardownJSON(t))
 	}
-	broken, signIn, busy, ending := a.broken, a.signIn, a.busy, a.ending
+	broken, signIn, busy, ending, draft := a.broken, a.signIn, a.busy, a.ending, a.draft
 	a.mu.Unlock()
 	blocked := []string{}
 	for _, b := range a.o.Blocked {
@@ -702,6 +709,7 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		"signIn":      signIn,
 		"busy":        busy,
 		"ending":      ending,
+		"draft":       draft,
 		"labels":      a.labels(level, a.o.Explain),
 		"canDiagnose": a.o.Diagnose != nil,
 		"edit":        editCommand(a.o.EditCommand),
@@ -764,6 +772,23 @@ func (a *API) editorSave(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"words": editorWords(s), "unsaved": len(s.Unsaved)})
+}
+
+// setDraft keeps the message that is being written, until a checkpoint has it
+// or Gitbox ends: a page that took a break opens in another tab, which has
+// nothing of the first. It is in memory only, as the next student may use
+// the same browser.
+func (a *API) setDraft(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Text string `json:"text"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	a.mu.Lock()
+	a.draft = textsafe.Text(in.Text, 8000, "")
+	a.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{})
 }
 
 func (a *API) setLevel(w http.ResponseWriter, r *http.Request) {

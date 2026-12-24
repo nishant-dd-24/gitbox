@@ -104,7 +104,7 @@
     }
     if (res.status === 401) {
       location.assign("/login");
-      throw { what: "This session has ended.", next: "Sign in again with a new code from the terminal." };
+      throw { what: "This page took a break.", next: "Open it again." };
     }
     let data = null;
     try {
@@ -1007,23 +1007,11 @@
   }
 
   // The message is kept until a checkpoint has it: through refusals, other
-  // views, and a page that is loaded again in this tab.
-  const messageKey = () => "gitbox message " + S.state.repo;
+  // views and, by Gitbox, for a page that is opened again.
   function setMessage(text) {
     S.message = text;
-    try {
-      if (text.trim()) window.sessionStorage.setItem(messageKey(), text);
-      else window.sessionStorage.removeItem(messageKey());
-    } catch (e) {
-      // A browser that keeps nothing: then only this page knows it.
-    }
-  }
-  function lastMessage() {
-    try {
-      return window.sessionStorage.getItem(messageKey()) || "";
-    } catch (e) {
-      return "";
-    }
+    clearTimeout(S.draft);
+    S.draft = setTimeout(() => api("draft", { text }).catch(() => {}), text ? 300 : 0);
   }
 
   function showResult(title, ls) {
@@ -1197,7 +1185,7 @@
       kids.push(box);
     }
     if (d.more > 0 || d.truncated) {
-      kids.push(el("p", { class: "second small", text: (d.more > 0 ? "And " + plural(d.more, "more line") + ". " : "Gitbox stopped reading this diff early. ") + "'gitbox git diff' in the terminal shows all of it." }));
+      kids.push(el("p", { class: "second small", text: (d.more > 0 ? "And " + plural(d.more, "more line") + ". " : "Gitbox stopped reading this diff early. ") + (managedMode() ? "Click a file to see its changes alone." : "'gitbox git diff' in the terminal shows all of it.") }));
     }
     update(pane, ...kids);
   }
@@ -1231,7 +1219,7 @@
         el("span", { class: "mono second" + (x.gone ? " warn" : ""), text: x.gone ? "gone from GitHub" : "↑" + x.ahead + " ↓" + x.behind }));
       areas.append(el("ul", { class: "branches" }, local.map(row)));
       if (remote.length) areas.append(el("p", { class: "second small", text: "On GitHub, as last checked:" }), el("ul", { class: "branches" }, remote.map(row)));
-      areas.append(el("p", { class: "second small", text: "Starting, switching and deleting " + (beginner() ? "work areas" : "branches") + " is in the terminal interface ('gitbox ui') for now." }));
+      if (!managedMode()) areas.append(el("p", { class: "second small", text: "Starting, switching and deleting " + (beginner() ? "work areas" : "branches") + " is in the terminal interface ('gitbox ui') for now." }));
     }
     const snaps = el("section", { class: "rail-section", "aria-labelledby": "snaps-h" },
       el("h2", { id: "snaps-h", class: "small", text: "Recovery snapshots" }));
@@ -1284,7 +1272,7 @@
       hist.append(el("ul", { class: "rows" }, h.value.commits.map((c) => el("li", {},
         el("div", { class: "row-head" }, el("span", { class: "mono small", text: c.short }), el("span", { class: "when", text: when(c.when) }), el("span", { class: "second small", text: c.author })),
         el("p", { text: c.subject })))));
-      if (h.value.more) hist.append(el("p", { class: "second small", text: "Older ones: 'gitbox git log' in the terminal." }));
+      if (h.value.more && !managedMode()) hist.append(el("p", { class: "second small", text: "Older ones: 'gitbox git log' in the terminal." }));
     }
     fill(pane, el("h2", { id: "act-h", text: "Activity" }), filters,
       a.status === "fulfilled" && a.value.unreadable ? el("p", { class: "warn small", text: a.value.unreadable === 1 ? "1 line of the activity log could not be read and is left out." : a.value.unreadable + " lines of the activity log could not be read and are left out." }) : null,
@@ -1543,7 +1531,7 @@
   function drawEnding(steps, mine, last) {
     if (S.endingShown) return;
     S.ending = S.endingShown = true;
-    setMessage("");
+    clearTimeout(S.draft);
     if (S.closed) hideClosed();
     clearInterval(S.tick);
     if (S.events) S.events.close();
@@ -1558,7 +1546,7 @@
     })) : null;
     const said = el("p", { role: "status", class: "second", text: "Waiting for Gitbox to stop answering." });
     const gate = el("div", { class: "gate" }, el("h1", { text: "Ending the session" }),
-      steps ? null : el("p", { text: mine ? "This session is ending." : "This session is ending; it was ended from another tab or the terminal." }),
+      steps ? null : el("p", { text: mine ? "This session is ending." : "This session is ending; it was ended from another tab or " + (managedMode() ? "from Gitbox's window." : "the terminal.") }),
       last && last.length ? lines(last) : null,
       list, said);
     setMain(gate);
@@ -1582,7 +1570,7 @@
       if (!warned && Date.now() - began > 30000) {
         warned = true;
         said.className = "warn";
-        said.textContent = "Gitbox is still answering after 30 seconds. The terminal where it runs says what it is waiting for; Ctrl-C there stops it.";
+        said.textContent = "Gitbox is still answering after 30 seconds. " + (managedMode() ? "Its window says what it is waiting for." : "The terminal where it runs says what it is waiting for; Ctrl-C there stops it.");
       }
       setTimeout(poll, 500);
     };
@@ -1631,6 +1619,8 @@
     const t = setTimeout(() => stop.abort(), 2000);
     try {
       const r = await fetch("/api/state", { credentials: "same-origin", cache: "no-store", signal: stop.signal });
+      // The page took a break: say so, and do not look like a page that works.
+      if (r.status === 401 && managedMode()) location.assign("/login");
       return r.ok || r.status === 401;
     } catch (e) {
       return false;
@@ -1732,7 +1722,7 @@
       setMain(gate);
       return;
     }
-    S.message = lastMessage();
+    S.message = S.state.draft || "";
     if (S.state.ending) return drawEnding(null);
     openEvents();
     // The user comes back from the editor to this page.

@@ -51,6 +51,14 @@ type Config struct {
 	// Idle ends the UI session when no request came for this long
 	// (DefaultIdle when 0).
 	Idle time.Duration
+	// SinceInput, when set, is how long nobody has touched this PC, in any
+	// program: the session lasts while somebody does, as a student works in
+	// Visual Studio and not on the page (Managed Mode; D-087 c).
+	SinceInput func() (time.Duration, error)
+	// Reopen, when set, opens the launch file in the user's browser. The
+	// sign-in page then has a button for it in place of the code, which
+	// nobody sees unless no browser opens (Managed Mode; D-087 c).
+	Reopen func(launchPath string) error
 	// NewCode is told the launch file and the short code each time a
 	// new pair is made: at start, and when the sign-in page is opened
 	// after the last pair was used, expired or ended by wrong codes (at
@@ -76,6 +84,7 @@ type Server struct {
 	codeFails  int
 	issued     time.Time
 	reissued   time.Time
+	reopened   time.Time
 	cookieName string
 	cookie     string // the UI session's secret, "" when none
 	csrf       string
@@ -115,7 +124,7 @@ func Listen(cfg Config) (*Server, error) {
 	s.endSession()
 	s.host = "127.0.0.1:" + strconv.Itoa(s.port)
 	s.cookieName = "gitbox-" + strconv.Itoa(s.port) + "-" + secret(4)
-	if err := s.issue(); err != nil {
+	if err := s.issue(true); err != nil {
 		ln.Close()
 		return nil, err
 	}
@@ -182,8 +191,10 @@ func secret(n int) string {
 	return hex.EncodeToString(b)
 }
 
+// shortCode is the page code, in three groups of three. GitHub's, which a
+// student types on the phone at about the same time, is ABCD-1234 (UX-17).
 func shortCode() string {
-	b := make([]byte, 8)
+	b := make([]byte, 9)
 	if _, err := rand.Read(b); err != nil {
 		panic(err)
 	}
@@ -198,12 +209,21 @@ func shortCode() string {
 		}
 		b[i] = codeAlphabet[int(b[i])%len(codeAlphabet)]
 	}
-	return string(b[:4]) + "-" + string(b[4:])
+	return string(b[:3]) + " " + string(b[3:6]) + " " + string(b[6:])
+}
+
+// typedCode is a code as shortCode writes it, however it was typed.
+func typedCode(s string) string {
+	s = strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(strings.TrimSpace(s)))
+	if len(s) != 9 {
+		return s
+	}
+	return s[:3] + " " + s[3:6] + " " + s[6:]
 }
 
 // issue makes a new launch token and short code and writes the launch
-// file. Callers hold no lock.
-func (s *Server) issue() error {
+// file. tell passes the code on, to be shown. Callers hold no lock.
+func (s *Server) issue(tell bool) error {
 	tok, code := secret(32), shortCode()
 	if err := writeLaunch(s.LaunchPath(), s.host, tok); err != nil {
 		return err
@@ -211,10 +231,53 @@ func (s *Server) issue() error {
 	s.mu.Lock()
 	s.token, s.code, s.codeFails, s.issued = tok, code, 0, s.cfg.Now()
 	s.mu.Unlock()
-	if s.cfg.NewCode != nil {
+	if tell && s.cfg.NewCode != nil {
 		s.cfg.NewCode(s.LaunchPath(), code)
 	}
 	return nil
+}
+
+// reopenEvery is how soon the browser may be opened again.
+const reopenEvery = 3 * time.Second
+
+// reopen opens the page again after a break: a new launch file, opened as at
+// the start. Nothing secret goes through the page that asks, so whoever asks
+// learns nothing; but only Gitbox's own page may, as each time a window
+// opens.
+func (s *Server) reopen(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.sameOrigin(r) || fromOtherSite(r) {
+		plain(w, http.StatusForbidden, "This request did not come from Gitbox's own page.")
+		return
+	}
+	s.mu.Lock()
+	now := s.cfg.Now()
+	soon := !s.reopened.IsZero() && now.Sub(s.reopened) < reopenEvery
+	if !soon {
+		s.reopened = now
+	}
+	s.mu.Unlock()
+	to := "/login?opened"
+	if !soon {
+		err := s.issue(false)
+		if err == nil {
+			err = s.cfg.Reopen(s.LaunchPath())
+		}
+		if err != nil {
+			s.mu.Lock()
+			code := s.code
+			s.reissued = now
+			s.mu.Unlock()
+			if s.cfg.NewCode != nil && code != "" {
+				s.cfg.NewCode(s.LaunchPath(), code)
+			}
+			to = "/login?code"
+		}
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 // writeLaunch writes the page that signs the browser in. The token is
@@ -287,6 +350,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/login":
 		s.login(w, r)
 		return
+	case "/reopen":
+		if s.cfg.Reopen != nil {
+			s.reopen(w, r)
+			return
+		}
 	case "/fonts.css", "/tokens.css", "/login.css":
 		// Styles the sign-in page needs; they say nothing about the work.
 		s.asset(w, r)
@@ -366,12 +434,27 @@ func (s *Server) signedIn(r *http.Request) bool {
 	if !eq(c.Value, s.cookie) {
 		return false
 	}
-	now := s.cfg.Now()
-	if now.Sub(s.lastSeen) > s.cfg.Idle {
+	if s.idleLocked() {
 		s.signOutLocked()
 		return false
 	}
-	s.lastSeen = now
+	s.lastSeen = s.cfg.Now()
+	return true
+}
+
+// idleLocked is whether nobody has used the page for the idle time, nor,
+// where that counts, this PC.
+func (s *Server) idleLocked() bool {
+	now := s.cfg.Now()
+	if now.Sub(s.lastSeen) <= s.cfg.Idle {
+		return false
+	}
+	if s.cfg.SinceInput != nil {
+		if since, err := s.cfg.SinceInput(); err == nil && since <= s.cfg.Idle {
+			s.lastSeen = now.Add(-since)
+			return false
+		}
+	}
 	return true
 }
 
@@ -391,7 +474,7 @@ func (s *Server) watchIdle() {
 			return
 		case <-t.C:
 			s.mu.Lock()
-			if s.cookie != "" && s.cfg.Now().Sub(s.lastSeen) > s.cfg.Idle {
+			if s.cookie != "" && s.idleLocked() {
 				s.signOutLocked()
 			}
 			s.mu.Unlock()
@@ -417,10 +500,7 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok := r.PostForm.Get("t")
-	code := strings.ToUpper(strings.TrimSpace(r.PostForm.Get("code")))
-	if len(code) == 8 {
-		code = code[:4] + "-" + code[4:]
-	}
+	code := typedCode(r.PostForm.Get("code"))
 	// Only the launch file has a reason to post from a "null" origin, and
 	// it holds the token. A code from one, or one the browser says another
 	// site sent, is a page guessing or using up the tries: it is refused
@@ -443,7 +523,10 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		msg := "That sign-in is not valid: it was already used, it expired, or it is wrong. Run gitbox ui --web again for a new one."
 		if code != "" {
-			msg = "That code is not valid: it was already used, it expired, or it is wrong. Check the code Gitbox printed and try again; after 5 wrong codes, run gitbox ui --web again."
+			msg = "That page code is not valid: it was already used, it expired, or it is wrong. Check the code Gitbox printed and try again; after 5 wrong codes, run gitbox ui --web again."
+		}
+		if s.cfg.Reopen != nil {
+			msg = "This way in was already used, or it is more than five minutes old. Open http://" + s.host + "/ for another one. Your files are as they were."
 		}
 		plain(w, http.StatusForbidden, msg)
 		return
@@ -467,6 +550,25 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	page := "login.html"
+	if s.cfg.Reopen != nil {
+		if s.signedIn(r) { // opened again in another tab
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		q := r.URL.Query()
+		page = "break.html"
+		if q.Has("opened") {
+			page = "opened.html"
+		}
+		if !q.Has("code") {
+			w.Header().Set("Referrer-Policy", "same-origin")
+			s.serve(w, page)
+			return
+		}
+		page = "code.html"
+	}
 	s.mu.Lock()
 	now := s.cfg.Now()
 	stale := s.code == "" || now.Sub(s.issued) > TokenTTL
@@ -480,9 +582,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "same-origin")
 	if again {
 		// A new code goes to the terminal, which only the user sees.
-		s.issue()
+		s.issue(true)
 	}
-	s.asset(w, r)
+	s.serve(w, page)
 }
 
 func (s *Server) session(w http.ResponseWriter, r *http.Request) {
@@ -500,22 +602,26 @@ func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := strings.TrimPrefix(r.URL.Path, "/")
-	switch p {
-	case "":
+	if p == "" {
 		p = "index.html"
-	case "login":
-		p = "login.html"
 	}
 	if strings.HasPrefix(p, "fonts/LICENSE") {
 		p = "fonts/LICENSE.txt"
 	}
-	b, err := fs.ReadFile(Assets(), p)
-	if err != nil || !fs.ValidPath(p) {
+	if !fs.ValidPath(p) || !s.serve(w, p) {
 		http.NotFound(w, r)
-		return
 	}
-	w.Header().Set("Content-Type", contentType(p))
+}
+
+// serve writes one file of the page's; false is none of that name.
+func (s *Server) serve(w http.ResponseWriter, name string) bool {
+	b, err := fs.ReadFile(Assets(), name)
+	if err != nil {
+		return false
+	}
+	w.Header().Set("Content-Type", contentType(name))
 	w.Write(b)
+	return true
 }
 
 func contentType(p string) string {

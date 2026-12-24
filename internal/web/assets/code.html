@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>Gitbox: page code</title>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/login.css">
+</head>
+<body>
+<main class="gate">
+  <h1>Type the page code</h1>
+  <p>The Gitbox window, the one with text in it, shows a page code of nine letters and numbers. It is not the code for GitHub. It works once, for five minutes.</p>
+  <form method="post" action="/auth">
+    <label for="code">Page code</label>
+    <input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="11" required autofocus>
+    <button type="submit">Open Gitbox</button>
+  </form>
+</main>
+</body>
+</html>

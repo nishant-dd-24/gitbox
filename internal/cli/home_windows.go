@@ -5,9 +5,11 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/managed"
@@ -55,9 +57,16 @@ func runManagedHome(ctx context.Context, opts *Options, cfg *config.Config, env 
 	} else {
 		sayln(env.Stdout, "No projects on this PC yet. Type OWNER/REPO, or the project's address on GitHub, to download it.")
 	}
+	stopped := make(chan os.Signal, 1)
+	signal.Notify(stopped, os.Interrupt)
+	defer signal.Stop(stopped)
 	for {
 		sayf(env.Stdout, "Project: ")
-		line, err := r.ReadString('\n')
+		line, err, over := askLine(r, stopped)
+		if over {
+			sayln(env.Stdout, "\n"+cancelled)
+			return ExitOK
+		}
 		line = strings.TrimSpace(line)
 		if line == "" {
 			if err != nil && err != io.EOF {
@@ -83,6 +92,36 @@ func runManagedHome(ctx context.Context, opts *Options, cfg *config.Config, env 
 		env.Stdin = r // what is typed next must not be lost
 	}
 	return runManagedUI(ctx, opts, cfg, env)
+}
+
+// cancelled is what Ctrl-C gets before anything was done (UX-42).
+const cancelled = "Cancelled. Nothing was changed."
+
+// askLine reads a line, unless Ctrl-C comes first. Windows ends the reading
+// too then, a moment before or after the signal.
+func askLine(r *bufio.Reader, stopped <-chan os.Signal) (line string, err error, over bool) {
+	type answer struct {
+		line string
+		err  error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		l, err := r.ReadString('\n')
+		got <- answer{l, err}
+	}()
+	select {
+	case <-stopped:
+		return "", nil, true
+	case a := <-got:
+		if a.err != nil {
+			select {
+			case <-stopped:
+				return "", nil, true
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+		return a.line, a.err, false
+	}
 }
 
 // askAnyway: tests have no terminal.
