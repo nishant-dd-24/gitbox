@@ -110,7 +110,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 			o.EditCommand, o.Contract, o.Sandbox, o.Diagnose = "", nil, "none: Managed Mode has no sandbox", nil
 			o.Backup = backupLink()
 			o.Last = func(context.Context) ([]string, bool) {
-				return []string{"NOT on GitHub: 2 files with changes in no checkpoint. It is only on this PC, in C:\\x.", "The backup did not work: Gitbox cannot reach GitHub."}, false
+				return []string{"NOT on GitHub: 2 files with changes in no checkpoint. It is only on this PC, in C:\\x.", "The backup did not work: Gitbox cannot reach GitHub.", "You are signed out."}, false
 			}
 		}, after: func(t *testing.T, r *apiRig) {
 			if got := strings.Join(backupCalls, " "); got != "later signin bring:one bring:one delete:two signout" {

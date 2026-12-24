@@ -854,6 +854,12 @@ const scenarios = {
     expect(has("The backup is deleted on GitHub."), "deleted");
     await press("Close");
     expect(doc.getElementById("earlier").hidden, "no more earlier backups");
+    await press("End session");
+    for (let i = 0; i < 40 && !buttonNamed("Keep working"); i++) await sleep(50);
+    expect(has("Ending backs up your work, signs you out of GitHub and stops this page. The project's folder stays on this PC."), "what ending does");
+    audit("backup, ending signed in");
+    await press("Keep working");
+    for (let i = 0; i < 40 && !buttonNamed("Sign out of GitHub"); i++) await sleep(50);
     await press("Sign out of GitHub");
     for (let i = 0; i < 40 && !buttonNamed("Sign in to GitHub"); i++) await sleep(50);
     expect(has("Gitbox signed out of GitHub at 09:07. GitHub has your work as it was at 09:05; what came later is only on this PC.") && !buttonNamed("Sign out of GitHub") && !buttonNamed("Signing out"), "signed out");
@@ -862,7 +868,9 @@ const scenarios = {
     const end = doc.body.querySelectorAll("main button").find((b) => b.textContent === "End session");
     end.click();
     for (let i = 0; i < 40 && !has("NOT on GitHub"); i++) await sleep(50);
-    expect(has("NOT on GitHub: 2 files") && has("The backup did not work") && has("PENDING"), "what stays on this PC is said at the end");
+    expect(has("NOT on GitHub: 2 files") && has("The backup did not work") && has("You are signed out."), "what stays on this PC is said at the end");
+    for (let i = 0; i < 60 && !has("Gitbox has stopped."); i++) await sleep(100);
+    expect(has("Gitbox has stopped. You can close this tab.") && has("DONE") && !has("PENDING") && !has("sign-in file"), "nothing looks unfinished to somebody who leaves: " + shown().slice(0, 600));
     audit("backup, end");
   },
 
@@ -894,7 +902,7 @@ const scenarios = {
     await press("Check again");
     await press("Remove from this PC");
     for (let i = 0; i < 40 && !has("is no longer on this PC"); i++) await sleep(50);
-    expect(has("octo/web is no longer on this PC. GitHub has all your work.") && has("PENDING"), "it is gone, and the session ends");
+    expect(has("octo/web is no longer on this PC. GitHub has all your work.") && has("Ending the session"), "it is gone, and the session ends");
     audit("remove, done");
   },
 

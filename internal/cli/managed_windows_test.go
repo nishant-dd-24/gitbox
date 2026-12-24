@@ -275,15 +275,22 @@ func (b *browser) read(path string, v any) {
 }
 
 // post does what a button does.
-func (b *browser) post(path string) {
+func (b *browser) post(path string) { b.Helper(); b.send(path, "{}", &struct{}{}) }
+
+// send is post with a body, and puts the answer into v.
+func (b *browser) send(path, body string, v any) {
 	b.Helper()
 	var s struct{ CSRF string }
 	b.read("/api/session", &s)
-	r, _ := http.NewRequest("POST", b.addr+path, strings.NewReader("{}"))
+	r, _ := http.NewRequest("POST", b.addr+path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Origin", b.addr)
 	r.Header.Set("X-Gitbox-CSRF", s.CSRF)
-	b.ask(r).Body.Close()
+	a := b.ask(r)
+	defer a.Body.Close()
+	if err := json.NewDecoder(a.Body).Decode(v); err != nil {
+		b.Fatalf("%s: %v", path, err)
+	}
 }
 
 // backup is what the page says of the backup.

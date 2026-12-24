@@ -131,13 +131,27 @@ func (s *managedSession) revoke(hurry context.Context) (*courier.Revoked, *auth.
 	return r, g
 }
 
-// signOut is the sign-out at the end, and says what came of it.
+// signOut is the sign-out at the end, and says what came of it. An
+// interface that is still open may have done it before.
 func (s *managedSession) signOut() {
+	s.signOff()
+	s.mu.Lock()
+	line := s.signedOff
+	s.signedOff = ""
+	s.mu.Unlock()
+	if line != "" {
+		sayf(s.env.Stderr, "gitbox: signed out on this PC; %s\n", textsafe.Line(line, textsafe.MaxText))
+	}
+}
+
+// signOff signs out for good, and leaves what the terminal says of it in
+// signedOff. It returns the words for the page, which is gone by then.
+func (s *managedSession) signOff() string {
 	s.mu.Lock()
 	l, some := s.leaving, s.github != nil
 	s.mu.Unlock()
 	if !some {
-		return
+		return ""
 	}
 	if l != nil {
 		l.hurry()
@@ -145,10 +159,20 @@ func (s *managedSession) signOut() {
 	}
 	r, g := s.revoke(s.rush)
 	if g == nil {
-		return
+		return "Nobody is signed in to GitHub on this PC."
 	}
-	line, _ := r.Result.Report(r.Why, g.Kind, g.Expires)
-	sayf(s.env.Stderr, "gitbox: signed out on this PC; %s\n", textsafe.Line(line, textsafe.MaxText))
+	line, left := r.Result.Report(r.Why, g.Kind, g.Expires)
+	s.mu.Lock()
+	s.signedOff = line
+	s.mu.Unlock()
+	if left == "" {
+		return "You are signed out of GitHub, and GitHub no longer accepts the sign-in from this PC."
+	}
+	said := "You are signed out: nobody can use your sign-in on this PC any more. GitHub has not confirmed the end of it"
+	if !g.Expires.IsZero() {
+		said += "; it stops working by itself at " + g.Expires.Local().Format("15:04")
+	}
+	return said + ". To end it yourself, open " + auth.SettingsURL(g.Kind) + " on your phone."
 }
 
 // signOutNow is the student's own "Sign out".

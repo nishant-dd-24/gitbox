@@ -80,7 +80,15 @@ func (s *managedSession) web(ctx context.Context, stop func(), opts *Options, se
 		Trusted: s.view(), Watch: func() (string, error) { return a.Seen(ctx) }, Editor: editorOf(a),
 		Activity: s.readHistory, Recovery: s.recovery(s.env),
 		Sandbox: noSandbox, End: stop, Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
-		Last: func(ctx context.Context) ([]string, bool) { w := s.finish(ctx); return w.lines, w.safe },
+		Last: func(ctx context.Context) ([]string, bool) {
+			w := s.finish(ctx)
+			lines := w.lines
+			// The page is what a student looks at when they leave.
+			if out := s.signOff(); out != "" && s.canSign {
+				lines = append(lines[:len(lines):len(lines)], out)
+			}
+			return lines, w.safe
+		},
 	}, notes, func(api *web.API) {
 		s.onBackup(api.ShowBackup)
 		s.showOn(func(c *courier.Code) {

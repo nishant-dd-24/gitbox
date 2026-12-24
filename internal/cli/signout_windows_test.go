@@ -132,6 +132,35 @@ func TestManagedSignsOut(t *testing.T) {
 	stop() // it has already
 }
 
+// The page says that the sign-in is over while the student still looks at
+// it, and the terminal says it once.
+func TestManagedPageSaysSignedOut(t *testing.T) {
+	l := newLab(t)
+	l.teammate("<h1>One</h1>\n")
+	p := newPC(t)
+	p.signsIn()
+	for _, c := range []struct{ name, page, terminal string }{
+		{"confirmed", "You are signed out of GitHub, and GitHub no longer accepts the sign-in from this PC.", "confirmed; GitHub no longer accepts it"},
+		{"no network", "You are signed out: nobody can use your sign-in on this PC any more. GitHub has not confirmed the end of it", "not done"},
+	} {
+		out, errb, stop := p.open()
+		b := browse(t, out.String())
+		until(t, "the sign-in", func() bool { return strings.HasPrefix(b.backup(), "Everything you had at ") })
+		if c.name == "no network" {
+			l.hub.Close()
+		}
+		var said struct{ Last []struct{ Text string } }
+		b.send("/api/end", `{"confirm":true}`, &said)
+		if n := len(said.Last); n < 2 || !strings.HasPrefix(said.Last[n-1].Text, c.page) {
+			t.Errorf("%s: the page says %+v", c.name, said.Last)
+		}
+		stop()
+		if got := errb.String(); strings.Count(got, "signed out on this PC") != 1 || !strings.Contains(got, c.terminal) {
+			t.Errorf("%s: the terminal says %s", c.name, got)
+		}
+	}
+}
+
 // Text that is only in Visual Studio's window is named at the end, and
 // GitHub does not have "all" then.
 func TestManagedEndsWithUnsavedText(t *testing.T) {

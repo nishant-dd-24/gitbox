@@ -55,14 +55,15 @@ type managedSession struct {
 	backsUp bool      // while signed in, the work is backed up to GitHub
 	hints   bool      // the interface cannot remove the project; the end says what can
 
-	mu      sync.Mutex
-	show    func(*courier.Code) // shows the code to type on GitHub; under mu
-	account *managed.Account    // whose name is on checkpoints; under mu
-	backed  func()              // hears that the backup's state is another; under mu
-	leaving *leaving            // a sign-out that is under way; under mu
-	why     string              // how the last sign-out came about; under mu
-	gone    string              // the project is off this PC, in words; under mu
-	away    string              // why to sign out as soon as the session begins; under mu
+	mu        sync.Mutex
+	show      func(*courier.Code) // shows the code to type on GitHub; under mu
+	account   *managed.Account    // whose name is on checkpoints; under mu
+	backed    func()              // hears that the backup's state is another; under mu
+	leaving   *leaving            // a sign-out that is under way; under mu
+	why       string              // how the last sign-out came about; under mu
+	gone      string              // the project is off this PC, in words; under mu
+	away      string              // why to sign out as soon as the session begins; under mu
+	signedOff string              // what came of the last sign-out and is not said yet; under mu
 
 	rush  context.Context // ends when there is hardly any time left
 	hurry context.CancelFunc

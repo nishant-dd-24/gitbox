@@ -1249,12 +1249,22 @@
     if (S.view !== "end") return;
     const go = button("End session", confirmEnd, "primary");
     fill(gate, el("h1", { text: "End this session" }), editorNote(askEnd), lines(r.lines),
-      el("p", { class: "second", text: "Ending stops this web interface and removes its sign-in file. The workspace and its files stay on this computer." }),
+      el("p", { class: "second", text: endingMeans() }),
       el("div", { class: "actions" }, go, button("Keep working", keepWorking)),
       S.state.removable ? el("section", { class: "lines" },
         el("p", { text: "Finished with this project here? Gitbox can take it off this PC once GitHub has all of it." }),
         el("div", { class: "actions" }, button("See what would be removed", askRemove))) : null);
     focusHeading(gate);
+  }
+
+  function endingMeans() {
+    if (!managedMode()) return "Ending stops this web interface and removes its sign-in file. The workspace and its files stay on this computer.";
+    const b = S.state.backup;
+    return "Ending " + (b && b.signOut ? "backs up your work, signs you out of GitHub and stops this page." : "stops this page.") + " The project's folder stays on this PC.";
+  }
+
+  function managedMode() {
+    return !!(S.state && S.state.trusted && S.state.trusted.managed);
   }
 
   // ---- Taking the project off this PC (Managed Mode). ----
@@ -1305,8 +1315,11 @@
   async function confirmEnd(removed) {
     let r;
     S.endAsked = true;
-    if (S.state.backup && removed !== true) {
-      const gate = el("div", { class: "gate" }, el("h1", { text: "Ending the session" }), el("p", { role: "status", text: "Making a last copy of your work, and backing it up to GitHub if you are signed in. Leave this page open." }));
+    if (managedMode()) {
+      const out = S.state.backup && S.state.backup.signOut;
+      const now = removed === true ? "The project is off this PC." + (out ? " Signing you out of GitHub." : "")
+        : out ? "Making a last copy of your work, backing it up to GitHub, and signing you out." : "Making a last copy of your work.";
+      const gate = el("div", { class: "gate" }, el("h1", { text: "Ending the session" }), el("p", { role: "status", text: now + " Leave this page open." }));
       setMain(gate);
       focusHeading(gate);
     }
@@ -1359,7 +1372,8 @@
             x.m.className = "mark ok";
           }
         }
-        said.textContent = "Gitbox has stopped answering. This page cannot see the rest; the terminal where Gitbox ran says when its sign-in file and private directory are removed. This tab can be closed.";
+        said.textContent = managedMode() ? "Gitbox has stopped. You can close this tab."
+          : "Gitbox has stopped answering. This page cannot see the rest; the terminal where Gitbox ran says when its sign-in file and private directory are removed. This tab can be closed.";
         return;
       }
       if (!warned && Date.now() - began > 30000) {

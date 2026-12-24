@@ -1618,10 +1618,10 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 		}
 		steps = append(steps, map[string]string{"name": stop, "state": "PENDING"})
 	}
-	steps = append(steps,
-		map[string]string{"name": "Stop answering on this address", "state": "PENDING"},
-		map[string]string{"name": "Remove the sign-in file and the interface's private directory", "state": "PENDING"},
-	)
+	steps = append(steps, map[string]string{"name": "Stop answering on this address", "state": "PENDING"})
+	if !a.managed() { // to a student, "the sign-in file" is their GitHub sign-in
+		steps = append(steps, map[string]string{"name": "Remove the sign-in file and the interface's private directory", "state": "PENDING"})
+	}
 	last := []Line{}
 	if a.o.Last != nil {
 		words, safe := a.o.Last(a.ctx)
