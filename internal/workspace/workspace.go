@@ -12,8 +12,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
 )
 
 // DefaultName is the workspace used when no repository is given.
@@ -23,6 +24,10 @@ var (
 	ownerRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}$`)
 	repoRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 )
+
+// ErrNone is returned by a Git operation on a repository that has no
+// workspace yet.
+var ErrNone = errors.New("this repository has no workspace yet")
 
 // ID identifies a workspace. Owner is empty for the default workspace.
 type ID struct {
@@ -97,7 +102,7 @@ func NewManager(root string) (*Manager, error) {
 // checkPrivate verifies a path is a real directory owned by the caller and
 // not writable by group or others.
 func checkPrivate(path string) error {
-	fi, err := os.Lstat(path)
+	fi, err := fsafe.Lstat(path)
 	if err != nil {
 		return err
 	}
@@ -107,18 +112,17 @@ func checkPrivate(path string) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("%s is not a directory", path)
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok || int(st.Uid) != os.Getuid() {
+	if !fi.Mine {
 		return fmt.Errorf("%s is not owned by you", path)
 	}
-	if fi.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("%s is writable by group or others (mode %o)", path, fi.Mode().Perm())
+	if fi.Others&fsafe.Write != 0 {
+		return fmt.Errorf("%s is writable by group or others (%s)", path, fi.Note())
 	}
 	return nil
 }
 
 func ensureDir(path string) error {
-	if err := os.MkdirAll(path, 0o700); err != nil {
+	if err := fsafe.MkdirAll(path); err != nil {
 		return err
 	}
 	return checkPrivate(path)
@@ -166,18 +170,18 @@ func (m *Manager) saveState(st map[string]record) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, m.stateFile())
+	return fsafe.Replace(tmp, m.stateFile())
 }
 
 // withStateLock serialises read-modify-write cycles on workspaces.json
 // between concurrent Gitbox processes.
 func (m *Manager) withStateLock(fn func() error) error {
-	f, err := os.OpenFile(filepath.Join(m.StateDir, ".state.lock"), os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
+	f, err := fsafe.OpenFile(filepath.Join(m.StateDir, ".state.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	defer fsafe.Unlock(f)
+	if err := fsafe.Lock(f); err != nil {
 		return err
 	}
 	return fn()
@@ -228,7 +232,7 @@ func (m *Manager) open(id ID) (*Workspace, error) {
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
-	} else if err := os.Mkdir(p, 0o700); err != nil {
+	} else if err := fsafe.Mkdir(p); err != nil {
 		return nil, err
 	}
 	if err := checkPrivate(p); err != nil {
@@ -315,18 +319,18 @@ func (m *Manager) Lock(id ID) (release func(), err error) {
 	if err := CheckAncestors(m.StateDir); err != nil {
 		return nil, fmt.Errorf("state dir: %w", err)
 	}
-	f, err := os.OpenFile(filepath.Join(m.StateDir, id.Repo+".lock"), os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
+	f, err := fsafe.OpenFile(filepath.Join(m.StateDir, id.Repo+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := fsafe.TryLock(f); err != nil {
 		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
+		if errors.Is(err, fsafe.ErrLocked) {
 			return nil, fmt.Errorf("workspace %s is in use by another Gitbox session", id)
 		}
 		return nil, err
 	}
-	return func() { f.Close() }, nil
+	return func() { fsafe.Unlock(f) }, nil
 }
 
 // Listed is one workspace in List.

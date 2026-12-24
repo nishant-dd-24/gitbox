@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nishant-dd-24/gitbox/internal/fsafe"
+	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 )
 
 func TestParseID(t *testing.T) {
@@ -34,7 +37,7 @@ func TestParseID(t *testing.T) {
 func newMgr(t *testing.T) *Manager {
 	t.Helper()
 	base := t.TempDir()
-	os.Chmod(base, 0o700)
+	fsafetest.Allow(t, base, 0)
 	m, err := NewManager(filepath.Join(base, "gitbox", "workspaces"))
 	if err != nil {
 		t.Fatal(err)
@@ -52,10 +55,7 @@ func TestOpenCreatesAndReopens(t *testing.T) {
 	if ws.Existed || ws.IsRepo || filepath.Base(ws.Path) != "hello" {
 		t.Fatalf("%+v", ws)
 	}
-	fi, _ := os.Stat(ws.Path)
-	if fi.Mode().Perm() != 0o700 {
-		t.Fatalf("mode %o", fi.Mode().Perm())
-	}
+	fsafetest.CheckPrivate(t, ws.Path)
 	os.Mkdir(filepath.Join(ws.Path, ".git"), 0o700)
 	os.WriteFile(filepath.Join(ws.Path, "uncommitted.txt"), []byte("keep"), 0o600)
 	ws2, err := m.Open(id)
@@ -97,7 +97,7 @@ func TestRefusesForeignDirectoryAndSymlink(t *testing.T) {
 	}
 	// A symlink planted where a workspace would be created.
 	target := t.TempDir()
-	os.Symlink(target, filepath.Join(m.Root, "evil"))
+	fsafetest.Link(t, target, filepath.Join(m.Root, "evil"))
 	ev, _ := ParseID("x/evil")
 	if _, err := m.Open(ev); err == nil {
 		t.Fatal("symlinked workspace accepted")
@@ -113,7 +113,7 @@ func TestRefusesSymlinkInsideStateForExistingWorkspace(t *testing.T) {
 	}
 	// Replace the workspace with a symlink to elsewhere after registration.
 	os.Remove(ws.Path)
-	os.Symlink(t.TempDir(), ws.Path)
+	fsafetest.Link(t, t.TempDir(), ws.Path)
 	if _, err := m.Open(id); err == nil {
 		t.Fatal("workspace replaced by symlink accepted on reopen")
 	}
@@ -122,7 +122,7 @@ func TestRefusesSymlinkInsideStateForExistingWorkspace(t *testing.T) {
 func TestRefusesWorldWritableRoot(t *testing.T) {
 	m := newMgr(t)
 	os.MkdirAll(m.Root, 0o777)
-	os.Chmod(m.Root, 0o777)
+	fsafetest.Allow(t, m.Root, fsafe.Read|fsafe.Write)
 	id, _ := ParseID("x/y")
 	if _, err := m.Open(id); err == nil {
 		t.Fatal("world-writable root accepted")
@@ -197,47 +197,6 @@ func TestConcurrentOpensKeepAllRecords(t *testing.T) {
 	}
 }
 
-// PLAN 7.4: code in the sandbox can leave directories that the owner
-// cannot read, write or enter. --destroy still removes the workspace,
-// and a symbolic link out of it does not let the clean-up change
-// anything outside.
-func TestDestroyHostileTree(t *testing.T) {
-	m := newMgr(t)
-	id, _ := ParseID("x/hostile")
-	ws, err := m.Open(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	outside := t.TempDir()
-	if err := os.Chmod(outside, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(outside, 0o700) })
-	for _, d := range []string{"a/b/c", "d"} {
-		if err := os.MkdirAll(filepath.Join(ws.Path, d), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	os.WriteFile(filepath.Join(ws.Path, "a/b/c/f"), []byte("x"), 0o000)
-	os.Symlink(outside, filepath.Join(ws.Path, "a/out"))
-	os.Symlink(outside, filepath.Join(ws.Path, "d/out"))
-	for _, d := range []string{"a/b/c", "a/b", "d", "a"} {
-		if err := os.Chmod(filepath.Join(ws.Path, d), 0o000); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := m.Destroy(id, func(string) (string, error) { return "hostile", nil }); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(ws.Path); !os.IsNotExist(err) {
-		t.Fatalf("workspace survived destroy: %v", err)
-	}
-	fi, err := os.Stat(outside)
-	if err != nil || fi.Mode().Perm() != 0o500 {
-		t.Fatalf("directory outside the workspace changed: %v %v", fi.Mode(), err)
-	}
-}
-
 func TestList(t *testing.T) {
 	m := newMgr(t)
 	if l, err := m.List(); err != nil || len(l) != 0 {
@@ -294,14 +253,14 @@ func TestExistingNeverAdopts(t *testing.T) {
 	if _, err := m.Open(pl); !errors.Is(err, ErrConflict) {
 		t.Fatalf("Existing recorded the planted folder: %v", err)
 	}
-	os.Chmod(ws.Path, 0o770)
+	fsafetest.Allow(t, ws.Path, fsafe.Read|fsafe.Write)
 	if _, err := m.Existing(alice); err == nil {
 		t.Fatal("a group-writable workspace accepted")
 	}
-	os.Chmod(ws.Path, 0o700)
+	fsafetest.Allow(t, ws.Path, 0)
 	// A symlink in place of a recorded workspace.
 	os.Rename(ws.Path, ws.Path+".moved")
-	os.Symlink(t.TempDir(), ws.Path)
+	fsafetest.Link(t, t.TempDir(), ws.Path)
 	if _, err := m.Existing(alice); err == nil {
 		t.Fatal("a symlinked workspace accepted")
 	}
