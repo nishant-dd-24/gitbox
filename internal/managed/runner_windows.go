@@ -69,7 +69,8 @@ type Runner struct {
 	Self    string // gitbox.exe
 	// BeforeWrite runs before every operation that may change something,
 	// to keep a recovery copy. Without it such operations are refused.
-	BeforeWrite func(ctx context.Context, name string) error
+	// paths are the files that were chosen for it.
+	BeforeWrite func(ctx context.Context, name string, paths []string) error
 	// GitHub is for uploads and downloads; without it they are refused.
 	GitHub *GitHub
 	// After, if set, runs after each operation that may have changed the
@@ -145,7 +146,7 @@ func (r *Runner) Run(ctx context.Context, name string, request []byte, write, ne
 		if r.BeforeWrite == nil {
 			return nil, fmt.Errorf("%s: %w", name, ErrNoCopy)
 		}
-		if err := r.BeforeWrite(ctx, name); err != nil {
+		if err := r.BeforeWrite(ctx, name, req.Paths); err != nil {
 			return nil, fmt.Errorf("%s: %w: %v", name, ErrNoCopy, err)
 		}
 		// Once Git writes it is left to finish: stopped half way, it
@@ -240,6 +241,7 @@ type Copies struct {
 	mu     sync.Mutex
 	last   string             // the tree digest of the last copy
 	kept   *recovery.Manifest // the last copy
+	before string             // the copy of how things were before the last change
 	alone  bool               // start no other program: Windows is shutting down
 	commit string             // where Git last said that the project is
 	branch string
@@ -280,11 +282,13 @@ const aloneLimit = 1500 * time.Millisecond
 // holds unsaved (WINDOWS.md §10, S2), unless nothing changed since the
 // last copy; it returns nil, nil then.
 func (c *Copies) Take(ctx context.Context, reason string) (*recovery.Manifest, error) {
-	return c.take(ctx, reason, true)
+	return c.take(ctx, reason, true, "", nil)
 }
 
-// take is Take, with what Visual Studio holds unsaved or without.
-func (c *Copies) take(ctx context.Context, reason string, unsaved bool) (*recovery.Manifest, error) {
+// take is Take, with what Visual Studio holds unsaved or without. action is
+// what the copy is made before, and paths are the files chosen for it: one
+// that changes files has a copy of its own, so that the copy can say so.
+func (c *Copies) take(ctx context.Context, reason string, unsaved bool, action string, paths []string) (*recovery.Manifest, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	p := c.Project
@@ -343,12 +347,13 @@ func (c *Copies) take(ctx context.Context, reason string, unsaved bool) (*recove
 		return nil, nil
 	}
 	digest := recovery.TreeDigest(m.Files)
-	if digest == c.last && len(m.Changing) == 0 {
+	if digest == c.last && len(m.Changing) == 0 && (action == "" || filesStay(action)) {
 		return nil, nil
 	}
 	// Visual Studio may write at any moment: never "complete".
 	m.Repo, m.Session, m.Reason, m.Consistency = p.Repo, c.Session, reason, recovery.BestEffort
 	m.BaseCommit, m.Branch, m.BootID = l.Commit, l.Branch, winsys.BootID()
+	m.Action, m.Chosen = action, paths
 	if err := c.Store.Commit(m); err != nil {
 		return nil, err
 	}
@@ -398,7 +403,34 @@ func (c *Copies) list(ctx context.Context) (*recovery.Listing, error) {
 }
 
 // BeforeWrite is Runner.BeforeWrite.
-func (c *Copies) BeforeWrite(ctx context.Context, _ string) error {
-	_, err := c.Take(ctx, recovery.ReasonBeforeGitOp)
-	return err
+func (c *Copies) BeforeWrite(ctx context.Context, name string, paths []string) error {
+	m, err := c.take(ctx, recovery.ReasonBeforeGitOp, true, name, paths)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if m == nil { // nothing had changed since the last one
+		m = c.kept
+	}
+	if c.before = ""; m != nil {
+		c.before = m.ID
+	}
+	return nil
+}
+
+// Before is the copy of how things were before the last change, or "".
+func (c *Copies) Before() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.before
+}
+
+// filesStay is whether an operation changes no file of the project's.
+func filesStay(name string) bool {
+	switch name {
+	case gitop.OpCommit, gitop.OpAmend, gitop.OpFetch, gitop.OpPush, gitop.OpForgetKept:
+		return true
+	}
+	return false
 }

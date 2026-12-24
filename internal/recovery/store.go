@@ -116,6 +116,10 @@ type Manifest struct {
 	Changing []string `json:"changed_while_copying,omitempty"`
 	// NoTyping says why what an editor held unsaved may be missing.
 	NoTyping string `json:"unsaved_typing_missing,omitempty"`
+	// Action is what the copy was made before, by the operation's name, and
+	// Chosen the files that were chosen for it; "" is not known.
+	Action string   `json:"before_action,omitempty"`
+	Chosen []string `json:"chosen,omitempty"`
 }
 
 var (
@@ -381,6 +385,8 @@ func writeFileSync(p string, b []byte) error {
 	return f.Close()
 }
 
+var actionRe = regexp.MustCompile(`^[a-z][a-z-]{0,39}$`)
+
 // validate checks a manifest's structure. It reads nothing from disk.
 func (m *Manifest) validate() error {
 	bad := func(format string, a ...any) error {
@@ -439,6 +445,17 @@ func (m *Manifest) validate() error {
 	}
 	if len(m.NoTyping) > MaxNote || strings.ContainsFunc(m.NoTyping, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return bad("bad note about unsaved typing")
+	}
+	if m.Action != "" && !actionRe.MatchString(m.Action) {
+		return bad("bad action %q", m.Action)
+	}
+	if len(m.Chosen) > maxEntries {
+		return bad("too many chosen files")
+	}
+	for _, p := range m.Chosen {
+		if err := ValidPath(p); err != nil {
+			return bad("%v", err)
+		}
 	}
 	if len(m.Changing) > len(m.Files) {
 		return bad("too many changed files")

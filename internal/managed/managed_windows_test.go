@@ -368,7 +368,7 @@ func TestNothingWithoutACopy(t *testing.T) {
 	if _, err := r.do(commit); !errors.Is(err, ErrNoCopy) {
 		t.Errorf("no way to copy: %v", err)
 	}
-	r.run.BeforeWrite = func(context.Context, string) error { return errors.New("the disk is full") }
+	r.run.BeforeWrite = func(context.Context, string, []string) error { return errors.New("the disk is full") }
 	if _, err := r.do(commit); !errors.Is(err, ErrNoCopy) || !strings.Contains(err.Error(), "the disk is full") {
 		t.Errorf("a failed copy: %v", err)
 	}

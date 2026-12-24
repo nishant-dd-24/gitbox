@@ -130,42 +130,19 @@ func (s *Session) PutBack(ctx context.Context, id string) error {
 	if t == nil || t.Copy != id {
 		return errNoTyping
 	}
-	if err := s.Copies.BeforeWrite(ctx, "put-back"); err != nil {
+	if err := s.Copies.BeforeWrite(ctx, "put-back", t.Files); err != nil {
 		return fmt.Errorf("%w: %v", ErrNoCopy, err)
 	}
-	// All of it lies beside the files before the first one is replaced.
-	var ready [][2]string
-	defer func() {
-		for _, r := range ready {
-			os.Remove(r[0])
-		}
-	}()
+	var ws []written
 	for _, e := range t.kept {
-		text, ok, err := s.Copies.Store.ReadBlob(e, recovery.DefaultMaxFileBytes)
-		if err == nil && !ok {
-			err = errors.New("it is too large")
-		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", e.Path, err)
-		}
-		name := filepath.Join(s.Project.Folder, filepath.FromSlash(e.Path))
-		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
-			return err
-		}
-		f, err := os.CreateTemp(filepath.Dir(name), ".gitbox-*.tmp")
+		text, err := s.Copies.text(e)
 		if err != nil {
 			return err
 		}
-		ready = append(ready, [2]string{f.Name(), name})
-		_, err = f.Write(text)
-		if err = errors.Join(err, f.Close()); err != nil {
-			return fmt.Errorf("%s: %w", e.Path, err)
-		}
+		ws = append(ws, written{name: e.Path, text: text})
 	}
-	for _, r := range ready {
-		if err := os.Rename(r[0], r[1]); err != nil {
-			return err
-		}
+	if err := s.Project.replaceFiles(ws); err != nil {
+		return err
 	}
 	s.answered()
 	return nil

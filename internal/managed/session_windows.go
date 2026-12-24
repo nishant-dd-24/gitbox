@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/vstudio"
@@ -141,14 +140,10 @@ func (p *Project) Start(ctx context.Context, o StartOptions) (_ *Session, err er
 		}
 		s.Backups.hold = s.still
 		s.Runner.After = func() { poke(s.soon) }
-		s.Runner.BeforeWrite = func(ctx context.Context, name string) error {
-			err := s.Copies.BeforeWrite(ctx, name)
-			switch name {
-			case gitop.OpCommit, gitop.OpAmend, gitop.OpFetch, gitop.OpPush, gitop.OpForgetKept: // no file changes
-			default:
-				if err == nil {
-					s.prepare(ctx)
-				}
+		s.Runner.BeforeWrite = func(ctx context.Context, name string, paths []string) error {
+			err := s.Copies.BeforeWrite(ctx, name, paths)
+			if err == nil && !filesStay(name) {
+				s.prepare(ctx)
 			}
 			return err
 		}
@@ -375,7 +370,7 @@ func (s *Session) SaveInEditor(ctx context.Context) (*Editors, error) {
 		return nil, ErrEnded
 	}
 	for _, unsaved := range []bool{false, true} {
-		if _, err := s.Copies.take(ctx, recovery.ReasonBeforeGitOp, unsaved); err != nil {
+		if _, err := s.Copies.take(ctx, recovery.ReasonBeforeGitOp, unsaved, "", nil); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrNoCopy, err)
 		}
 	}

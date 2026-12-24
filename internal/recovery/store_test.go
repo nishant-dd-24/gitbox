@@ -170,6 +170,12 @@ func TestManifestValidation(t *testing.T) {
 	if err := base().validate(); err != nil {
 		t.Fatal(err)
 	}
+	// What a copy was made before may be one that this Gitbox does not know.
+	m := base()
+	m.Action, m.Chosen = "from-a-newer-gitbox", []string{"dir/a.txt"}
+	if err := m.validate(); err != nil {
+		t.Fatal(err)
+	}
 	for name, f := range map[string]func(*Manifest){
 		"absolute path":   func(m *Manifest) { m.Files[0].Path = "/etc/passwd" },
 		"dot-dot":         func(m *Manifest) { m.Files[0].Path = "../x" },
@@ -184,6 +190,8 @@ func TestManifestValidation(t *testing.T) {
 		"bad reason":      func(m *Manifest) { m.Reason = "whim" },
 		"empty link":      func(m *Manifest) { m.Files[0] = Entry{Path: "a", Type: "symlink"} },
 		"digest mismatch": func(m *Manifest) { m.TreeDigest = h },
+		"bad action":      func(m *Manifest) { m.Action = "Discard; x" },
+		"bad chosen file": func(m *Manifest) { m.Chosen = []string{"../x"} },
 	} {
 		m := base()
 		f(m)
