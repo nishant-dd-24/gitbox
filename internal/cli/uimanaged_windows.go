@@ -80,6 +80,7 @@ func (s *managedSession) web(ctx context.Context, stop func(), opts *Options, se
 		Trusted: s.view(), Watch: func() (string, error) { return a.Seen(ctx) }, Editor: editorOf(a),
 		Activity: s.readHistory, Recovery: s.recovery(s.env),
 		Sandbox: noSandbox, End: stop, Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
+		Before: s.before,
 		Last: func(ctx context.Context) ([]string, bool) {
 			w := s.finish(ctx)
 			lines := w.lines
@@ -123,6 +124,7 @@ func (s *managedSession) terminal(ctx context.Context, cfg *config.Config, path 
 	o.App, o.Trusted, o.Activity, o.Recovery = a, s.view(), s.readHistory, s.recovery(s.env)
 	o.Watch = func() (string, error) { return a.Seen(ctx) }
 	o.Editor, o.Backup, o.Databases = editorOf(a), a.Backup, a.Databases
+	o.LevelChosen = true // a student is asked nothing before the work (UX-18)
 	o.SignIn, o.Ledger, o.Sandbox = &tui.SignIn{}, &tui.Ledger{}, noSandbox
 	s.showOn(func(c *courier.Code) {
 		if c == nil {

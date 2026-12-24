@@ -162,6 +162,20 @@ func TestManagedPageSaysSignedOut(t *testing.T) {
 		if c.name == "no network" {
 			l.hub.Close()
 		}
+		// Before the end the page hears the same, and is asked nothing when
+		// GitHub has it all.
+		if c.name == "no network" {
+			write(t, filepath.Join(p.home, "ada", "source", "repos", "StudentWeb", "Default.aspx"), "<h1>Two</h1>\r\n")
+		}
+		var before struct {
+			Ask, Connect, Again bool
+			Title               string
+			Lines               []struct{ Text string }
+		}
+		b.send("/api/end", `{"confirm":false}`, &before)
+		if off := c.name == "no network"; before.Ask != off || before.Again != off || before.Connect || off && !strings.Contains(before.Title, "only on this PC") {
+			t.Errorf("%s: before the end: %+v", c.name, before)
+		}
 		var said struct{ Last []struct{ Text string } }
 		b.send("/api/end", `{"confirm":true}`, &said)
 		if n := len(said.Last); n < 2 || !strings.HasPrefix(said.Last[n-1].Text, c.page) {

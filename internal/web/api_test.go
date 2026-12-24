@@ -541,6 +541,37 @@ func TestSplitPatch(t *testing.T) {
 }
 
 // One of something is not "are".
+// Before the end the page hears what would stay on this PC, and is asked
+// nothing when GitHub has it all (UX-09).
+func TestAPIEndAsks(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		e     Ending
+		ask   bool
+		files bool
+	}{
+		{"all on GitHub", Ending{Safe: true, Words: []string{"GitHub has all your work."}}, false, false},
+		{"nobody signed in", Ending{Words: []string{"NOT on GitHub: 3 files."}, Connect: true}, true, true},
+		{"no backup", Ending{Words: []string{"NOT on GitHub: 3 files.", "The backup did not work: Gitbox cannot reach GitHub."}, Again: true}, true, true},
+		{"a database", Ending{Safe: true, Words: []string{"GitHub has all your work.", "Only on this PC: App_Data/School.mdf."}}, true, false},
+	} {
+		c.e.Title = "A title"
+		r := newAPIRig(t, func(o *Options) { o.Before = func(context.Context) Ending { return c.e } })
+		code, out := r.call("POST", "/api/end", map[string]any{"confirm": false})
+		if code != 200 || out["ask"] != c.ask || out["connect"] != c.e.Connect || out["again"] != c.e.Again || out["title"] != "A title" {
+			t.Errorf("%s: %d %v", c.name, code, out)
+		}
+		if got := strings.Contains(text(out), "dir/new.txt"); got != c.files || !strings.Contains(text(out), c.e.Words[len(c.e.Words)-1]) {
+			t.Errorf("%s: %v", c.name, out)
+		}
+		select {
+		case <-r.ended:
+			t.Errorf("%s: asking ended the session", c.name)
+		default:
+		}
+	}
+}
+
 func TestAPIEndNamesOne(t *testing.T) {
 	r := newAPIRig(t, func(o *Options) { o.Trusted = &uiview.Trusted{Managed: true} })
 	r.ws.st.Files, r.ws.st.Ahead = nil, 1

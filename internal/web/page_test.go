@@ -151,6 +151,16 @@ func TestPageDrawsEveryView(t *testing.T) {
 				t.Errorf("checkpoints saved: %q", r.ws.saved)
 			}
 		}},
+		{name: "leave", mod: func(o *Options) {
+			connects(o)
+			o.Before = func(context.Context) Ending {
+				if o.Backup.State().Account != "" {
+					return Ending{Safe: true, Words: []string{"GitHub has all your work."}, Title: "GitHub has your work, but not every file"}
+				}
+				return Ending{Title: "Your work is only on this PC", Words: []string{"NOT on GitHub: 3 files."}, Connect: true}
+			}
+			o.Last = func(context.Context) ([]string, bool) { return []string{"GitHub has all your work."}, true }
+		}},
 		// Gitbox stops, or only seems to.
 		{name: "lost", mod: func(o *Options) {
 			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact."}, Managed: true}
@@ -262,7 +272,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 				r.api.Teardown(uiview.Teardown{What: "upload", Ended: time.Now(), Destroyed: false,
 					Steps: []uiview.TeardownStep{{Name: "stop processes", State: "done"}, {Name: "remove the session directory", State: "FAILED", Err: "device or resource busy", Tries: 3}}})
 			}
-			if c.name == "backup" || strings.HasPrefix(c.name, "connect") {
+			if c.name == "backup" || strings.HasPrefix(c.name, "connect") || c.name == "leave" {
 				r.ws.backup.show = func(code bool) {
 					if code {
 						r.api.ShowSignIn(&SignInCode{URI: "github.com/login/device", Code: "ABCD-1234", Expires: time.Now().Add(14 * time.Minute)})

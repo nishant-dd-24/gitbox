@@ -228,6 +228,7 @@
       sel.addEventListener("change", () => chooseLevel(sel.value));
     }
     sel.value = st.level;
+    byId("level-label").hidden = managedMode(); // the Inspector has it
     byId("end").onclick = askEnd;
     drawBusy();
   }
@@ -279,6 +280,18 @@
     if (S.view === "workbench") drawWorkbench();
     else if (S.view === "activity") drawActivity();
     else drawInspector();
+  }
+
+  // levelChoice is the choice of the level where it is no question before the
+  // work: it takes effect at once.
+  function levelChoice() {
+    return el("fieldset", { id: "levels" },
+      el("legend", { text: "How much should Gitbox show?" }),
+      S.state.levels.map((l) => el("label", { class: "choice" },
+        el("input", { type: "radio", name: "level", value: l.id, checked: l.id === S.state.level, onchange: () => chooseLevel(l.id) }),
+        el("span", { class: "strong", text: l.name }),
+        el("span", { class: "second", text: l.summary }))),
+      el("p", { class: "second small", text: "This changes the words and how much is shown, nothing else." }));
   }
 
   // ---- A. Preflight (spec A): fail closed, level as presentation. ----
@@ -364,6 +377,7 @@
     const later = backup ? button("Not now", async () => {
       later.disabled = true;
       if (S.review) S.review.waiting = false;
+      S.endWaits = false;
       try {
         await api("backup/later", {});
       } catch (e) {
@@ -410,8 +424,10 @@
 
   // signInButton starts a sign-in to GitHub. The keyboard goes to the code
   // once it is there.
-  function signInButton(cls) {
-    const b = button("Sign in to GitHub", async (ev) => {
+  function signInButton(cls, text) {
+    const b = button(text || "Sign in to GitHub", async (ev) => {
+      if (S.view === "end") S.endWaits = true;
+      if (S.signIn) return focusHeading(byId("signin")); // the code is there
       const pressed = ev.currentTarget;
       pressed.disabled = true;
       S.wantCode = true;
@@ -422,7 +438,7 @@
         pressed.disabled = false;
       }
     }, cls);
-    b.disabled = !!S.signIn || S.ending;
+    b.disabled = S.ending;
     return b;
   }
 
@@ -982,8 +998,12 @@
   function connected() {
     const rv = S.review;
     const b = S.state.backup;
-    if (!rv || !rv.waiting || rv.running || S.signIn || S.ending || !b || !b.signOut) return;
-    runReview();
+    if (S.signIn || S.ending || !b || !b.signOut) return;
+    if (S.view === "end") {
+      if (S.endWaits) askEnd();
+      return;
+    }
+    if (rv && rv.waiting && !rv.running) runReview();
   }
 
   // The message is kept until a checkpoint has it: through refusals, other
@@ -1361,6 +1381,10 @@
         el("p", { text: "Network access from a sandbox goes only to the hosts its profile allows." }),
         el("details", {}, el("summary", { text: "Inspect technical details" }), tables));
     }
+    // What a student needs once is here, and not on the way to the work.
+    const own = managed ? el("div", { class: "grid2" },
+      el("section", { "aria-label": "How much Gitbox shows" }, levelChoice()),
+      S.state.removable ? el("section", { "aria-labelledby": "off-h" }, el("h2", { id: "off-h", text: "Remove the project from this PC" }), removeOffer()) : null) : null;
     const log = el("pre", { class: "log", id: "log", text: st.notes.join("\n") || "Nothing logged yet." });
     const copy = button("Copy report", async () => {
       try {
@@ -1373,7 +1397,7 @@
     const pane = el("div", { class: "pane" },
       el("header", { class: "actions" },
         el("h1", { class: "mono", text: managed ? "THIS SESSION" : "ISOLATION CONTRACT · VERIFIED AT " + (c ? when(c.checked) || "an unrecorded time" : "never") }), rerun),
-      mode, body,
+      mode, own, body,
       el("section", { "aria-labelledby": "log-h", class: "lines" },
         el("h2", { id: "log-h", text: "Session log" }),
         el("p", { class: "second small", text: "What each operation's session wrote. Gitbox never writes tokens or passwords here." }),
@@ -1386,9 +1410,10 @@
   async function askEnd() {
     if (S.ending) return;
     S.view = "end";
+    S.endWaits = false;
     byId("strip").hidden = byId("earlier").hidden = true;
     if (!byId("ledger").hidden) drawLedger();
-    const gate = el("div", { class: "gate" }, el("h1", { text: "End this session" }), el("p", { class: "second", role: "status", text: "Reading what is not saved." }));
+    const gate = el("div", { class: "gate" }, el("h1", { text: "End this session" }), el("p", { class: "second", role: "status", text: !managedMode() ? "Reading what is not saved." : S.state.backup && S.state.backup.signOut ? "Backing up your work to GitHub, and looking at what is only on this PC." : "Looking at what is only on this PC." }));
     setMain(gate);
     focusHeading(gate);
     let r;
@@ -1400,13 +1425,36 @@
       return;
     }
     if (S.view !== "end") return;
+    if (r.title) return askLeave(gate, r);
     const go = button("End session", confirmEnd, "primary");
     fill(gate, el("h1", { text: "End this session" }), editorNote(askEnd), lines(r.lines),
       el("p", { class: "second", text: endingMeans() }),
       el("div", { class: "actions" }, go, button("Keep working", keepWorking)),
-      S.state.removable ? el("section", { class: "lines" },
-        el("p", { text: "Finished with this project here? Gitbox can take it off this PC once GitHub has all of it." }),
-        el("div", { class: "actions" }, button("See what would be removed", askRemove))) : null);
+      removeOffer());
+    focusHeading(gate);
+  }
+
+  function removeOffer() {
+    return S.state.removable ? el("section", { class: "lines" },
+      el("p", { text: "Finished with this project here? Gitbox can take it off this PC once GitHub has all of it." }),
+      el("div", { class: "actions" }, button("See what would be removed", askRemove))) : null;
+  }
+
+  // askLeave asks only when something would stay on this PC. The main button
+  // is the safe way, and ends the session once the work is on GitHub.
+  function askLeave(gate, r) {
+    const unsaved = S.editor && S.editor.unsaved;
+    if (!r.ask && !unsaved) return confirmEnd();
+    const safe = unsaved ? null
+      : r.connect ? signInButton("primary", "Sign in to GitHub and back up")
+      : r.again ? button("Try the backup again", askEnd, "primary") : null;
+    fill(gate, el("h1", { text: r.title }), lines(r.lines),
+      unsaved ? el("div", { class: "actions" }, editorButton(askEnd, "primary")) : null,
+      S.editorProblem ? problem(S.editorProblem) : null,
+      r.connect ? el("p", { class: "second", text: "Signed in, Gitbox backs everything up, signs you out again and ends." }) : null,
+      el("p", { class: "second", text: endingMeans() }),
+      el("div", { class: "actions" }, safe, button("End anyway", confirmEnd, safe || unsaved ? "" : "primary"), button("Keep working", keepWorking)),
+      removeOffer());
     focusHeading(gate);
   }
 

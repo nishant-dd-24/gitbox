@@ -819,10 +819,9 @@ const scenarios = {
   // but for the facts and the report, which say that there is none.
   async managed() {
     const speaks = () => /sandbox/i.test(shown());
-    expect(!has("PREFLIGHT") && has("Gitbox is ready. The project is in ") && has("C:\\Users\\ada\\source\\repos\\WebShop"), "the first page says where it works");
-    expect(!speaks(), "a sandbox on the first page");
-    audit("managed, first page");
-    await press("Continue to the workbench");
+    // Nothing is asked before the work (UX-18).
+    expect(!has("PREFLIGHT") && !has("How much should Gitbox show?") && buttonNamed("Save checkpoint") && doc.body.querySelectorAll("li.file").length === 3, "the first page is not the work: " + shown().slice(0, 400));
+    expect(doc.getElementById("level-label").hidden, "the level is still in the bar");
     for (const v of ["#workbench", "#activity", "#inspector"]) {
       await go(v);
       expect(doc.getElementById("isolation").textContent === "Managed Mode · your own folder", v + ": the bar names the mode");
@@ -832,6 +831,13 @@ const scenarios = {
     expect(has("Managed Mode, on C:") && has("Third fact."), "the Inspector's statements");
     await press("Copy report");
     expect(clip.some((c) => c.includes("Mode: Managed: Gitbox's own Git on C:")), "the report names the mode");
+    // The level is chosen in the Inspector, and takes effect at once.
+    expect(has("How much should Gitbox show?"), "no choice of the level");
+    doc.body.querySelectorAll("input").find((i) => i.getAttribute("value") === "advanced").click();
+    await settle();
+    expect(doc.body.querySelectorAll("input").find((i) => i.getAttribute("value") === "advanced").checked, "the chosen level is not shown");
+    await go("#workbench");
+    expect(buttonNamed("Commit"), "the level has no effect");
   },
 
   async typing() {
@@ -1132,6 +1138,26 @@ const scenarios = {
     expect(has("Save a checkpoint: done") && has("Saved checkpoint 01234567."), "it did not go on after the sign-in: " + shown().slice(0, 600));
     expect(kept.size === 0 && doc.getElementById("msg").value === "", "the message is still there after it was used");
     audit("saved after the sign-in");
+  },
+
+  // Ending while work is only on this PC: the way to make it safe comes
+  // first, and once that is done Gitbox ends without another question.
+  async leave() {
+    const main = () => doc.body.querySelectorAll("main .actions button").map((b) => b.textContent.trim()).join("|");
+    await press("End session");
+    for (let i = 0; i < 40 && !buttonNamed("Keep working"); i++) await sleep(50);
+    expect(has("Your work is only on this PC") && has("NOT on GitHub: 3 files.") && has("dir/new.txt"), "what would stay: " + shown().slice(0, 600));
+    expect(main() === "Sign in to GitHub and back up|End anyway|Keep working", "the order of the buttons: " + main());
+    expect(buttonNamed("Sign in to GitHub and back up").className === "primary" && buttonNamed("End anyway").className !== "primary", "the safe way is not the main one");
+    audit("leaving, only on this PC");
+    await press("Keep working");
+    for (let i = 0; i < 40 && !buttonNamed("Save checkpoint"); i++) await sleep(50);
+    await press("End session");
+    for (let i = 0; i < 40 && !buttonNamed("Keep working"); i++) await sleep(50);
+    await press("Sign in to GitHub and back up");
+    for (let i = 0; i < 60 && !has("GitHub has all your work."); i++) await sleep(50);
+    expect(has("Ending the session") && has("GitHub has all your work.") && !buttonNamed("End anyway"), "it did not end after the sign-in: " + shown().slice(0, 600));
+    audit("leaving, safe");
   },
 
   async connectChanged() {

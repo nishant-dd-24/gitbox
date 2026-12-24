@@ -97,6 +97,9 @@ type Options struct {
 	Recovery uiview.Recovery
 	Contract *uiview.Contract
 	Diagnose func() ([]string, error)
+	// Before, when set, says before a session ends what Last would say, and
+	// makes a backup first (Managed Mode).
+	Before func(ctx context.Context) Ending
 	// Last, when set, makes the last copy and backup of a session that
 	// ends (Managed Mode), and says what GitHub has then.
 	Last func(ctx context.Context) (words []string, safe bool)
@@ -105,6 +108,19 @@ type Options struct {
 	End func()
 	Now func() time.Time
 }
+
+// Ending is what would stay on this PC if the session ended now.
+type Ending struct {
+	Title string
+	Words []string
+	Safe  bool // GitHub has the work
+	// Connect: a sign-in to GitHub would make it safe. Again: the backup did
+	// not work, and another try might.
+	Connect, Again bool
+}
+
+// quiet is whether there is nothing to ask: GitHub has it all.
+func (e *Ending) quiet() bool { return e.Safe && len(e.Words) <= 1 }
 
 // API serves /api/ behind the Server's checks.
 type API struct {
@@ -673,7 +689,7 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		"repo":        textsafe.Line(name, 200),
 		"version":     textsafe.Line(a.o.Version, 80),
 		"level":       level,
-		"levelChosen": chosen,
+		"levelChosen": chosen || a.managed(), // a student is asked nothing before the work (UX-18)
 		"levels":      levels,
 		"explain":     a.o.Explain,
 		"sandbox":     textsafe.Line(a.o.Sandbox, 200),
@@ -1589,6 +1605,22 @@ func (a *API) diagnose(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// unsavedFiles lists the files that are in no checkpoint.
+func unsavedFiles(s *gitop.Status) []Line {
+	n := len(s.Files)
+	if n == 0 {
+		return nil
+	}
+	lines := []Line{say("strong", plural(n, "file")+verb(n, " has", " have")+" changes not in a checkpoint:")}
+	for i, f := range s.Files {
+		if i == 20 {
+			return append(lines, say("second", fmt.Sprintf("And %d more.", n-20)))
+		}
+		lines = append(lines, Line{Kind: "item", State: app.FileState(f), Text: fileName(f)})
+	}
+	return lines
+}
+
 // end stops the interface (view F). With confirm false it only says
 // what is left on this computer and what ending does.
 func (a *API) end(w http.ResponseWriter, r *http.Request) {
@@ -1596,6 +1628,29 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 		Confirm bool `json:"confirm"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if !in.Confirm && a.o.Before != nil {
+		if !a.begin(w, "looking at what GitHub has of your work") {
+			return
+		}
+		defer a.finish()
+		e := a.o.Before(a.opContext())
+		lines := []Line{}
+		for i, l := range e.Words {
+			kind := "plain"
+			if i == 0 && !e.Safe {
+				kind = "strong"
+			}
+			lines = append(lines, say(kind, textsafe.Line(l, 1000)))
+		}
+		if !e.Safe {
+			if s, err := a.o.App.Status(a.opContext()); err == nil {
+				lines = append(lines, unsavedFiles(s)...)
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"lines": lines, "title": textsafe.Line(e.Title, 200), "ask": !e.quiet(),
+			"connect": e.Connect, "again": e.Again})
 		return
 	}
 	if !in.Confirm {
@@ -1611,14 +1666,7 @@ func (a *API) end(w http.ResponseWriter, r *http.Request) {
 				lines = append(lines, say("warn", "Gitbox could not read what is unsaved: "+textsafe.Line(err.Error(), 300)))
 			default:
 				if len(s.Files) > 0 {
-					lines = append(lines, say("strong", plural(len(s.Files), "file")+verb(len(s.Files), " has", " have")+" changes not in a checkpoint:"))
-					for i, f := range s.Files {
-						if i == 20 {
-							lines = append(lines, say("second", fmt.Sprintf("And %d more.", len(s.Files)-20)))
-							break
-						}
-						lines = append(lines, Line{Kind: "item", State: app.FileState(f), Text: fileName(f)})
-					}
+					lines = append(lines, unsavedFiles(s)...)
 				}
 				if s.Ahead > 0 {
 					lines = append(lines, say("strong", plural(s.Ahead, "checkpoint")+" on "+textsafe.Line(s.Branch, 200)+verb(s.Ahead, " is", " are")+" not uploaded."))

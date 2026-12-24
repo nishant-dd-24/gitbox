@@ -11,6 +11,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/managed"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
+	"github.com/nishant-dd-24/gitbox/internal/web"
 )
 
 // The automatic backup to GitHub (D-086 r), as the commands and the
@@ -120,6 +121,35 @@ func (s *managedSession) finish(ctx context.Context) lastWords {
 		s.words = s.lastly(context.WithoutCancel(ctx))
 	})
 	return s.words
+}
+
+// before says how things stand while the session is still open, in the
+// words that finish will have: a backup comes first, if somebody is signed
+// in, so that the last page has nothing to say that comes as a surprise
+// (UX-09).
+func (s *managedSession) before(ctx context.Context) web.Ending {
+	if s.Backups != nil && s.github.Grant() != nil {
+		b, stop := context.WithTimeout(ctx, awayBackup)
+		s.BackUpNow(b) // what does not work is in the backup's state
+		stop()
+	}
+	w := s.lastly(ctx)
+	e := web.Ending{Words: w.lines, Safe: w.safe}
+	if w.safe {
+		e.Title = "GitHub has your work, but not every file"
+		return e
+	}
+	e.Title = "Your work is only on this PC"
+	if s.Backups == nil {
+		return e
+	}
+	st := s.backupState()
+	if !st.Time.IsZero() || !st.Before.IsZero() {
+		e.Title = "Some of your work is only on this PC"
+	}
+	e.Connect = st.CanSign && st.Account == ""
+	e.Again = st.Account != "" && !st.Safe()
+	return e
 }
 
 // hurried is how long the last backup, and then the sign-out, may take
