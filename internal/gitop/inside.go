@@ -135,7 +135,11 @@ func run(open func() (*gitRunner, *Result), remote string, local bool, in io.Rea
 	case OpBranches:
 		r.Branches, oerr = g.branches()
 	case OpDiff:
-		r.Diff, oerr = g.diff(req.Staged, req.Since, req.Rev, req.Paths)
+		if req.All {
+			r.Diff, oerr = g.diffAll(req.Paths)
+		} else {
+			r.Diff, oerr = g.diff(req.Staged, req.Since, req.Rev, req.Paths)
+		}
 	case OpCommit:
 		r.Commit, oerr = g.commit(req.Message, req.Paths, req.Identity)
 	case OpFetch:
@@ -531,10 +535,6 @@ func parseBranches(out []byte) (*Branches, error) {
 }
 
 func (g *gitRunner) diff(staged bool, since, rev string, paths []string) (*Diff, *Error) {
-	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"}
-	if staged {
-		args = append(args, "--cached")
-	}
 	var revArgs []string
 	for _, r := range []string{since, rev} {
 		if r == "" {
@@ -548,6 +548,15 @@ func (g *gitRunner) diff(staged bool, since, rev string, paths []string) (*Diff,
 			return nil, &Error{Kind: ErrBadRevision}
 		}
 		revArgs = append(revArgs, id)
+	}
+	return g.diffArgs(staged, revArgs, paths)
+}
+
+// diffArgs compares what revArgs name, commits or trees.
+func (g *gitRunner) diffArgs(staged bool, revArgs, paths []string) (*Diff, *Error) {
+	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"}
+	if staged {
+		args = append(args, "--cached")
 	}
 	if len(revArgs) > 0 {
 		revArgs = append([]string{"--end-of-options"}, revArgs...)
@@ -587,6 +596,96 @@ func (g *gitRunner) diff(staged bool, since, rev string, paths []string) (*Diff,
 	return d, nil
 }
 
+// emptyTree is the tree without files, which Git knows without having it.
+func (g *gitRunner) emptyTree() string {
+	if out, err := g.run(64, "rev-parse", "--show-object-format"); err == nil && strings.TrimSpace(string(out)) == "sha256" {
+		return "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+	}
+	return "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+}
+
+// diffAll is everything that changed since the last commit: what is staged
+// and what is not alike, and new files with their content. Git compares new
+// files only when the index names them, so it is given a copy of the index
+// that does; the repository itself is not touched, which may be read-only
+// here.
+func (g *gitRunner) diffAll(paths []string) (*Diff, *Error) {
+	base, err := g.revID("HEAD")
+	if err != nil {
+		return nil, err
+	}
+	if base == "" {
+		base = g.emptyTree()
+	}
+	out, over, err := g.runCut(MaxResultBytes/4, append([]string{"ls-files", "--others", "--exclude-standard", "-z", "--"}, paths...)...)
+	if err != nil {
+		return nil, err
+	}
+	names := strings.Split(string(out), "\x00")
+	names = names[:len(names)-1] // what is after the last NUL is nothing, or cut off
+	var fresh []string
+	var large []DiffFile
+	for _, n := range names {
+		if strings.HasSuffix(n, "/") || !ValidPath(n) {
+			continue // a repository in a folder of its own
+		}
+		if fi, err := os.Lstat(filepath.Join(g.dir, n)); err != nil {
+			continue // gone meanwhile
+		} else if fi.Size() > MaxPatchBytes {
+			large = append(large, DiffFile{Path: n, Large: true})
+			continue
+		}
+		fresh = append(fresh, n)
+	}
+	if len(fresh) > 0 {
+		tmp, terr := os.MkdirTemp("", "gitbox-diff-")
+		if terr != nil {
+			return nil, &Error{Kind: ErrGitFailed, Detail: terr.Error()}
+		}
+		defer os.RemoveAll(tmp)
+		index, list := filepath.Join(tmp, "index"), filepath.Join(tmp, "new")
+		b, rerr := os.ReadFile(filepath.Join(g.gitDir, "index"))
+		if rerr == nil {
+			rerr = os.WriteFile(index, b, 0o600)
+		} else if os.IsNotExist(rerr) {
+			rerr = nil // nothing was ever staged
+		}
+		if rerr == nil {
+			rerr = os.WriteFile(list, []byte(strings.Join(fresh, "\x00")), 0o600)
+		}
+		if rerr == nil {
+			rerr = os.Mkdir(filepath.Join(tmp, "objects"), 0o700)
+		}
+		if rerr != nil {
+			return nil, &Error{Kind: ErrGitFailed, Detail: rerr.Error()}
+		}
+		was := g.env
+		g.env = append(append([]string(nil), was...), "GIT_INDEX_FILE="+index,
+			"GIT_OBJECT_DIRECTORY="+filepath.Join(tmp, "objects"),
+			"GIT_ALTERNATE_OBJECT_DIRECTORIES="+listed(filepath.Join(g.gitDir, "objects")))
+		defer func() { g.env = was }()
+		if _, err := g.run(4096, "add", "--intent-to-add", "--pathspec-from-file="+list, "--pathspec-file-nul"); err != nil {
+			return nil, err
+		}
+	}
+	d, err := g.diffArgs(false, []string{base}, paths)
+	if err != nil {
+		return nil, err
+	}
+	d.Files = append(d.Files, large[:min(len(large), max(0, MaxFiles-len(d.Files)))]...)
+	d.Truncated = d.Truncated || over
+	return d, nil
+}
+
+// listed is a folder as an entry of a list in Git's environment, quoted
+// when its name holds what separates the entries.
+func listed(dir string) string {
+	if !strings.ContainsRune(dir, os.PathListSeparator) {
+		return dir
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(dir) + `"`
+}
+
 // commit records exactly paths, as they are in the working tree, with
 // message. Anything else already staged stays staged and is not
 // recorded. Hooks run: they are the project's own and run in the sandbox.
@@ -615,9 +714,54 @@ func (g *gitRunner) stage(paths []string) *Error {
 	return nil
 }
 
+// keepIndex reads the index, and returns what puts it back byte for byte:
+// a step that stages files and is then refused leaves nothing behind
+// (UX-04). It is no reset, as somebody may have staged files on purpose.
+func (g *gitRunner) keepIndex() (func(), *Error) {
+	name := filepath.Join(g.gitDir, "index")
+	was, err := os.ReadFile(name)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, &Error{Kind: ErrGitFailed, Detail: "the index cannot be read: " + err.Error()}
+	}
+	none := err != nil
+	return func() {
+		// Git's own lock, so that no other Git writes it meanwhile.
+		f, err := os.OpenFile(name+".lock", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return
+		}
+		if none {
+			f.Close()
+			os.Remove(name)
+			os.Remove(name + ".lock")
+			return
+		}
+		_, err = f.Write(was)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil {
+			err = os.Rename(name+".lock", name)
+		}
+		if err != nil {
+			os.Remove(name + ".lock")
+		}
+	}, nil
+}
+
+// named says beforehand whether Git has a name and an email to record.
+func (g *gitRunner) named(id []string) *Error {
+	for _, who := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
+		if _, err := g.run(4096, append(append([]string(nil), id...), "var", who)...); err != nil && noIdentity(err.Detail) {
+			return &Error{Kind: ErrNoIdentity, Detail: err.Detail}
+		}
+	}
+	return nil
+}
+
 // amend rewrites the last commit with a new message, the named files as
 // they are now, or both. The commit it replaces is kept first.
-func (g *gitRunner) amend(message string, paths []string, id *Identity) (*Moved, *Error) {
+func (g *gitRunner) amend(message string, paths []string, id *Identity) (_ *Moved, oerr *Error) {
 	if err := g.idle(); err != nil {
 		return nil, err
 	}
@@ -637,6 +781,16 @@ func (g *gitRunner) amend(message string, paths []string, id *Identity) (*Moved,
 	if m.Old == "" {
 		return nil, &Error{Kind: ErrBadRevision}
 	}
+	putBack, err := g.keepIndex()
+	if err != nil {
+		return nil, err
+	}
+	saved := false
+	defer func() {
+		if oerr != nil && !saved {
+			putBack()
+		}
+	}()
 	if err := g.stage(paths); err != nil {
 		return nil, err
 	}
@@ -655,19 +809,34 @@ func (g *gitRunner) amend(message string, paths []string, id *Identity) (*Moved,
 		}
 		return nil, err
 	}
+	saved = true
 	if m.New, err = g.revID("HEAD"); err != nil {
 		return nil, err
 	}
 	return m, nil
 }
 
-func (g *gitRunner) commit(message string, paths []string, id *Identity) (*Saved, *Error) {
+func (g *gitRunner) commit(message string, paths []string, id *Identity) (_ *Saved, oerr *Error) {
 	if out, err := g.run(MaxResultBytes/4, "diff", "--name-only", "-z", "--diff-filter=U"); err != nil {
 		return nil, err
 	} else if len(out) > 0 {
 		return nil, &Error{Kind: ErrConflict}
 	}
 	tail := append([]string{"--"}, paths...)
+	who := g.identity(id)
+	if err := g.named(who); err != nil {
+		return nil, err
+	}
+	putBack, err := g.keepIndex()
+	if err != nil {
+		return nil, err
+	}
+	saved := false
+	defer func() {
+		if oerr != nil && !saved {
+			putBack()
+		}
+	}()
 	if err := g.stage(paths); err != nil {
 		return nil, err
 	}
@@ -676,8 +845,8 @@ func (g *gitRunner) commit(message string, paths []string, id *Identity) (*Saved
 	} else if len(out) == 0 {
 		return nil, &Error{Kind: ErrNothingToSave}
 	}
-	commit := append(g.identity(id), "commit", "--quiet", "--only", "--no-edit", "--cleanup=strip", "-m", message)
-	_, err := g.run(MaxDetailBytes, append(commit, tail...)...)
+	commit := append(who, "commit", "--quiet", "--only", "--no-edit", "--cleanup=strip", "-m", message)
+	_, err = g.run(MaxDetailBytes, append(commit, tail...)...)
 	if err != nil {
 		d := err.Detail
 		switch {
@@ -688,6 +857,7 @@ func (g *gitRunner) commit(message string, paths []string, id *Identity) (*Saved
 		}
 		return nil, err
 	}
+	saved = true
 	head, err := g.run(4096, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return nil, err

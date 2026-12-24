@@ -32,7 +32,7 @@ import (
 // it, and tests use a stand-in.
 type Workspace interface {
 	Status(ctx context.Context) (*gitop.Status, error)
-	Changes(ctx context.Context, staged bool, paths []string) (*gitop.Diff, error)
+	AllChanges(ctx context.Context, paths []string) (*gitop.Diff, error)
 	PlanCheckpoint(ctx context.Context, paths []string) (*app.CheckpointPlan, error)
 	Checkpoint(ctx context.Context, p *app.CheckpointPlan, message string) (*gitop.Saved, error)
 	PlanUpload(ctx context.Context, fetch bool) (*app.SyncPlan, error)
@@ -981,12 +981,11 @@ func splitPatch(patch string) (out []diffLine, more int) {
 }
 
 func (a *API) diff(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
 	var paths []string
-	if p := q.Get("path"); p != "" {
+	if p := r.URL.Query().Get("path"); p != "" {
 		paths = []string{p}
 	}
-	d, err := a.o.App.Changes(r.Context(), q.Get("staged") == "1", paths)
+	d, err := a.o.App.AllChanges(r.Context(), paths)
 	if err != nil {
 		fail(w, err)
 		return
@@ -1000,10 +999,11 @@ func (a *API) diff(w http.ResponseWriter, r *http.Request) {
 		Added   int    `json:"added"`
 		Deleted int    `json:"deleted"`
 		Binary  bool   `json:"binary"`
+		Large   bool   `json:"large"`
 	}
 	files := []fileOut{}
 	for _, f := range d.Files {
-		files = append(files, fileOut{textsafe.Line(f.Path, 0), f.Added, f.Deleted, f.Binary})
+		files = append(files, fileOut{textsafe.Line(f.Path, 0), f.Added, f.Deleted, f.Binary, f.Large})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"files": files, "lines": lines, "more": more, "truncated": d.Truncated})
 }

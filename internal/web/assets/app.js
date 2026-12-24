@@ -1063,11 +1063,11 @@
     if (d.files.length) {
       kids.push(el("ul", { class: "diff-files" }, d.files.map((x) => el("li", {},
         el("span", { class: "mono", text: x.path }),
-        x.binary ? el("span", { class: "second", text: "binary file" }) : [
+        x.large || x.binary ? el("span", { class: "second", text: x.large ? "too large to show" : "not a text file" }) : [
           el("span", { class: "mono add", text: "+" + x.added }), el("span", { class: "mono del", text: "−" + x.deleted })]))));
     }
     if (!d.lines.length) {
-      kids.push(el("p", { class: "second", text: f && f.code === "?" ? "This file is new and Git does not track it yet; saving a checkpoint adds it." : "There are no changed lines to show here." }));
+      kids.push(el("p", { class: "second", text: f && f.code === "?" && !d.files.some((x) => x.large || x.binary) ? "This file is new and empty." : "There are no changed lines to show here." }));
     } else {
       const box = el("div", { class: "diff", role: "region", "aria-label": "Changed lines", tabindex: "0" });
       const frag = document.createDocumentFragment();

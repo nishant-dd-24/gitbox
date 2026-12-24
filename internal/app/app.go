@@ -154,6 +154,22 @@ func (a *App) Changes(ctx context.Context, staged bool, paths []string) (*gitop.
 	return r.Diff, nil
 }
 
+// AllChanges is everything that changed since the last checkpoint, whatever
+// is staged, with the content of new files, limited to paths. It is what a
+// checkpoint of these files would hold.
+func (a *App) AllChanges(ctx context.Context, paths []string) (*gitop.Diff, error) {
+	for _, p := range paths {
+		if !gitop.ValidPath(p) {
+			return nil, &Problem{Kind: ProblemInput, What: "That is not a file in the project."}
+		}
+	}
+	r, err := a.call(ctx, gitop.Request{Op: gitop.OpDiff, All: true, Paths: paths}, false)
+	if err != nil {
+		return nil, err
+	}
+	return r.Diff, nil
+}
+
 // FileState describes a changed file's state in plain words, as every
 // interface lists it.
 func FileState(f gitop.File) string {

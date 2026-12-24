@@ -249,8 +249,11 @@ type Request struct {
 	Lease string `json:"lease,omitempty"`
 	// Diff: the staged changes instead of the working tree's, or the
 	// working tree against Rev, and the paths to limit it to (none is all).
-	Staged bool     `json:"staged,omitempty"`
-	Paths  []string `json:"paths,omitempty"`
+	Staged bool `json:"staged,omitempty"`
+	// Diff: the working tree against the last commit, whatever is staged,
+	// with the content of new files; without a commit every file is new.
+	All   bool     `json:"all,omitempty"`
+	Paths []string `json:"paths,omitempty"`
 	// Commit: the message; Paths are exactly the files it records.
 	Message string `json:"message,omitempty"`
 	// Commit: the name and email to record when the repository sets
@@ -475,6 +478,8 @@ type DiffFile struct {
 	Added   int    `json:"added"`
 	Deleted int    `json:"deleted"`
 	Binary  bool   `json:"binary"`
+	// Large: a new file too large to compare; nothing of it is in Patch.
+	Large bool `json:"large,omitempty"`
 }
 
 var (
@@ -545,6 +550,9 @@ func (r *Request) Check() error {
 	}
 	if r.Since != "" && (r.Op != OpLog && r.Op != OpDiff || !ValidRev(r.Since)) {
 		return errors.New("since is a revision, for log and diff")
+	}
+	if r.All && (r.Op != OpDiff || r.Staged || r.Rev != "" || r.Since != "") {
+		return errors.New("all is for diff, without a revision")
 	}
 	if r.Branch != "" && r.Op != OpPush && r.Op != OpPull && r.Op != OpSwitch && r.Op != OpDeleteBranch {
 		return errors.New("branch is for push, pull, switch and delete-branch")

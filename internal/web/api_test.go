@@ -114,7 +114,7 @@ func (f *fakeWS) Status(ctx context.Context) (*gitop.Status, error) {
 	return &s, nil
 }
 
-func (f *fakeWS) Changes(ctx context.Context, staged bool, paths []string) (*gitop.Diff, error) {
+func (f *fakeWS) AllChanges(ctx context.Context, paths []string) (*gitop.Diff, error) {
 	return &gitop.Diff{Files: []gitop.DiffFile{{Path: "a.go", Added: 1, Deleted: 1}},
 		Patch: "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -3,2 +3,2 @@ func\n keep\n-old\n+new \x1b[31mred‮\n"}, nil
 }
