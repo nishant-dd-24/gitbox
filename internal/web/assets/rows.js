@@ -5,7 +5,7 @@ import { S, el, byId, update, button, api } from "./core.js";
 import { plural, managedMode } from "./words.js";
 import { problem, sign, waiting } from "./parts.js";
 import { act, drawAll, undoWord } from "./work.js";
-import { drawSettle } from "./combine.js";
+import { drawSettle, settlingOf } from "./combine.js";
 
 const most = 40;
 
@@ -15,7 +15,7 @@ export function drawChanges() {
   if (!box || !st) return;
   if (st.combining) {
     box.hidden = !!(S.review && !S.review.refused);
-    if (S.settling !== st.combining.conflicts.join("\n") || !box.querySelector("[data-settle]")) drawSettle();
+    if (S.settling !== settlingOf(st.combining) || !box.querySelector("[data-settle]")) drawSettle();
     return;
   }
   S.settling = undefined;

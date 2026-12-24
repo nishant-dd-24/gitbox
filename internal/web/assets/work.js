@@ -12,6 +12,7 @@ import { drawChanges, loadCounts } from "./rows.js";
 import { startOp, reviewTask, undoTask, setMessage } from "./review.js";
 import { goSettle, finishCombining } from "./combine.js";
 import { openProject, pickTask } from "./open.js";
+import { bringBack, bringTask, bringWord } from "./bring.js";
 
 export function drawWork() {
   setMain(el("div", { class: "work" },
@@ -21,7 +22,11 @@ export function drawWork() {
     el("section", { class: "changes", id: "changes", "aria-labelledby": "changes-h", hidden: true })));
   S.said = "";
   if (S.status) drawAll();
-  loadStatus();
+  loadStatus().then(() => {
+    const copy = S.toBring;
+    S.toBring = null;
+    if (copy) bringBack(copy);
+  });
   loadEditor();
 }
 
@@ -64,6 +69,10 @@ export async function loadStatus(done) {
   }
   S.known = paths;
   if (!paths.size) S.choosing = S.undoing = false;
+  if (!st.combining) {
+    S.results.clear();
+    S.kept = {};
+  }
   if (S.told) {
     const now = mark(st);
     if (S.told.mark && S.told.mark !== now) S.told = null;
@@ -150,7 +159,7 @@ export function drawTask() {
   const box = byId("task");
   if (!box || !S.status) return;
   const n = S.status.next;
-  const main = [S.review && S.review.id, S.undoing, S.dropping, !!S.picking, n.main && n.main.do].join();
+  const main = [S.review && S.review.id, S.undoing, S.dropping, !!S.picking, !!S.bringing, n.main && n.main.do].join();
   // What the pointer is about to press does not become something else.
   if (S.over && S.mainWas !== main && !S.pressed) {
     S.waits = true;
@@ -158,9 +167,9 @@ export function drawTask() {
   }
   S.waits = S.pressed = false;
   S.mainWas = main;
-  if (S.review || S.undoing || S.dropping) S.picking = null;
-  const task = S.review ? reviewTask(S.review) : S.undoing ? undoTask() : S.dropping ? dropTask() : S.picking ? pickTask(S.picking) : stateTask(n);
-  const asks = S.review || S.undoing || S.dropping || S.picking;
+  if (S.review || S.undoing || S.dropping) S.picking = S.bringing = null;
+  const task = S.review ? reviewTask(S.review) : S.undoing ? undoTask() : S.dropping ? dropTask() : S.bringing ? bringTask(S.bringing) : S.picking ? pickTask(S.picking) : stateTask(n);
+  const asks = S.review || S.undoing || S.dropping || S.picking || S.bringing;
   update(box, told(), ...task, asks ? null : hint(n.hint));
   if (!asks) {
     const name = S.state.repo.split("/").pop();
@@ -177,8 +186,10 @@ function told() {
   if (!t) return null;
   const undo = t.undo ? button(S.doing === "undo" ? working("Undo", "Undoing") : "Undo", takeBack, "small") : null;
   if (undo) undo.disabled = !!S.busy && S.doing !== "undo" || S.ending;
+  const back = t.bring ? button(S.doing === "bring-files" ? working(bringWord(t.files), "Bringing back") : bringWord(t.files), () => bringBack(t.bring), "small") : null;
+  if (back) back.disabled = !!S.busy && S.doing !== "bring-files" || S.ending;
   return el("div", { class: "told", "data-key": "told:" + t.said },
-    el("p", { class: "said" }, sign("ok"), el("span", { dir: "auto", text: t.said + (t.undo ? "" : ".") }), undo),
+    el("p", { class: "said" }, sign("ok"), el("span", { dir: "auto", text: t.said + (undo || back ? "" : ".") }), undo, back),
     t.problem ? problem(t.problem) : null,
     t.lines.length ? lines(t.lines) : null);
 }
@@ -206,7 +217,7 @@ async function takeBack() {
   drawTask();
   try {
     const r = await api("undo", { id: t.undo });
-    setMessage(t.text || r.text);
+    if (r.text !== undefined) setMessage(t.text || r.text);
     S.told = { said: r.said, lines: r.lines };
   } catch (e) {
     S.told = { ...t, undo: "", problem: e, mark: "" };
@@ -277,7 +288,7 @@ function composer(n) {
 export function showChanges() {
   S.review = null;
   S.undoing = S.dropping = false;
-  S.picking = null;
+  S.picking = S.bringing = null;
   S.pressed = true;
   if (S.view !== "work") {
     location.hash = "#work";

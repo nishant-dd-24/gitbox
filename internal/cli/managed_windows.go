@@ -590,7 +590,7 @@ func (s *managedSession) end(ctx context.Context) int {
 func (s *managedSession) app() *app.App {
 	a := &app.App{Repo: s.Project.Repo, Runner: managedRunner{s.Runner}, Watch: s.Project, Trusted: true, Managed: true, Who: s.who,
 		Editor: visualStudio{s.Session}}
-	a.Backup, a.Databases = s.backup(a), s.databases()
+	a.Backup, a.Databases, a.Copies = s.backup(a), s.databases(), s.copies()
 	if s.history != nil {
 		a.Activity, a.RecordFailed = s.history, activityFailed(s.env)
 	}
@@ -734,6 +734,25 @@ func placeOfProject(p *managed.Project, env Env) place {
 			}
 			return func() { l.Release() }, nil
 		}}
+}
+
+// copies brings files back from the recovery copies.
+func (s *managedSession) copies() *app.CopyLink {
+	return &app.CopyLink{
+		Before: s.Copies.Before,
+		Look: func(ctx context.Context, id string) ([]app.CopyFile, error) {
+			fs, err := s.FromCopy(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			var out []app.CopyFile
+			for _, f := range fs {
+				out = append(out, app.CopyFile{Path: f.Path, Same: f.Same, Changed: f.Changed, There: f.There, Had: f.Had, Missing: f.Missing})
+			}
+			return out, nil
+		},
+		Bring: s.BringFiles,
+	}
 }
 
 func (s *managedSession) recovery(env Env) *uiRecovery {

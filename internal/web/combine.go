@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
@@ -18,6 +19,7 @@ type combiningJSON struct {
 	Words     []string `json:"words"`
 	Theirs    string   `json:"theirs"` // whose the other version is
 	Conflicts []string `json:"conflicts"`
+	Settled   []string `json:"settled"` // can be chosen again
 	who       string
 }
 
@@ -59,11 +61,14 @@ func (a *API) combining(ctx context.Context, s *gitop.Status) *combiningJSON {
 		return nil
 	}
 	other := a.other(ctx, s)
-	c := &combiningJSON{Theirs: other.column, Conflicts: []string{}, who: other.who}
+	c := &combiningJSON{Theirs: other.column, Conflicts: []string{}, Settled: []string{}, who: other.who}
 	for _, f := range s.Files {
 		if f.Kind == gitop.KindConflict {
 			c.Conflicts = append(c.Conflicts, textsafe.Line(f.Path, 0))
 		}
+	}
+	for _, p := range s.Settled {
+		c.Settled = append(c.Settled, textsafe.Line(p, 0))
 	}
 	branch := textsafe.Line(s.Branch, 200)
 	if len(c.Conflicts) == 0 {
@@ -138,7 +143,9 @@ func (a *API) combine(ctx context.Context, p *app.CombinePlan) (*result, error) 
 	if len(c.Conflicts) > 0 {
 		return &result{}, nil
 	}
-	return a.combined(c.Branch), nil
+	r := a.combined(c.Branch)
+	r.Undo = back(c.New, c.Old)
+	return r, nil
 }
 
 func (a *API) combined(branch string) *result {
@@ -227,7 +234,38 @@ func (a *API) conflict(w http.ResponseWriter, r *http.Request) {
 	if more {
 		words = append(words, "They differ in more places than fit here; the file itself has all of them.")
 	}
+	if c.Settled && r.URL.Query().Get("result") != "" {
+		words, lines = resultOf(c)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"words": words, "lines": lines, "choices": choices})
+}
+
+// resultOf is a settled file as it is now, wherever the versions differed.
+func resultOf(c *gitop.Conflict) (words []string, lines []diffLine) {
+	lines = []diffLine{}
+	switch {
+	case c.Gone:
+		return []string{"The file is deleted in the result."}, lines
+	case c.Binary:
+		words = append(words, "This file is not text, so Gitbox cannot show it. It is in the project's folder.")
+	case !c.HasOurs || !c.HasTheirs:
+		words = append(words, "The file stays in the result.")
+	case len(c.Result) == 0:
+		words = append(words, "Both versions are the same there now.")
+	default:
+		words = append(words, "This is how the file is now, wherever the two versions differed.")
+	}
+	if c.Edited {
+		words = append(words, "You changed the file since. \u201cUse the file as I edited it\u201d takes that too.")
+	}
+	for _, l := range c.Result {
+		kind := map[string]string{gitop.FromOurs: "mine", gitop.FromTheirs: "theirs", gitop.FromNeither: "new", gitop.FromGap: "gap", "": "ctx"}[l.From]
+		lines = append(lines, diffLine{Kind: kind, Text: textsafe.Line(strings.ReplaceAll(l.Text, "\t", "    "), 2000)})
+	}
+	if c.Cut {
+		words = append(words, "There is more than fits here; the file itself has all of it.")
+	}
+	return words, lines
 }
 
 // settle settles one file.
@@ -271,6 +309,9 @@ func (a *API) finishCombine(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	out := a.combined(s.Branch)
+	if l, err := a.o.App.History(a.opContext(), s.ID, 1); err == nil && len(l.Commits) == 1 && len(l.Commits[0].Parents) > 1 {
+		out.Undo = back(s.ID, l.Commits[0].Parents[0])
+	}
 	if !a.plain() {
 		out.Said += ", in checkpoint " + short(s.ID)
 	}

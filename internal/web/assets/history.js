@@ -3,8 +3,9 @@
 
 import { S, el, byId, fill, update, button, api } from "./core.js";
 import { plural, day, clock, when, beginner, plain, say, managedMode } from "./words.js";
-import { problem, lines, setMain, focusHeading, waiting, empty } from "./parts.js";
+import { problem, lines, setMain, focusHeading, waiting, empty, sign } from "./parts.js";
 import { setMessage } from "./review.js";
+import { bringBack, bringWord } from "./bring.js";
 
 export async function loadRecovery() {
   try {
@@ -15,6 +16,7 @@ export async function loadRecovery() {
   drawStrip();
 }
 
+const capital = (s) => s.slice(0, 1).toUpperCase() + s.slice(1);
 const cutOff = (s) => s.usable && s.why === "kept from an interrupted session";
 
 // The strip says that there is work from a session that was cut off. A
@@ -56,7 +58,7 @@ async function showSnapshot(id, intent) {
   const out = el("div", { role: "status" });
   const sec = el("section", { class: "review", "data-key": "copy", "aria-labelledby": "snap-h" },
     el("h2", { id: "snap-h", text: say("Recovery snapshot " + s.id, "Copy from " + when(s.when)) }),
-    el("p", { class: "second", text: say([when(s.when), s.why].filter(Boolean).join(" · "), s.why) }),
+    el("p", { class: "second", text: say([when(s.when), s.why].filter(Boolean).join(" · "), capital(s.why)) }),
     el("p", { text: s.summary }),
     s.usable ? null : problem({ what: say("This snapshot cannot be used.", "This copy cannot be used."), details: s.problem }));
   const details = el("div", {}, waiting(3, "Still reading what it holds."));
@@ -110,58 +112,82 @@ function reach(e) {
   return { text: "LOCAL · NOT REVERSIBLE", cls: "danger" };
 }
 
-const seconds = (t) => new Date(t).getTime() / 1000;
-
-// eventsOf makes one list of the checkpoints and of what Gitbox did. That a
-// checkpoint was saved is said by the checkpoint itself.
-function eventsOf(h, done, branches, recovery) {
-  const now = branches.find((b) => b.current && !b.remote);
-  const left = [...done];
-  const events = h.map((c, i) => {
-    const e = { time: c.when, who: c.mine ? "You" : c.author, what: c.subject, checkpoint: true, id: c.short };
-    if (c.waits) e.note = "Not uploaded yet";
-    // Only the newest, and only while nobody else can have it: without a
-    // copy on GitHub all of it is here alone.
-    if (i === 0 && now && now.head && c.id.startsWith(now.head) && c.parents === 1 && (c.waits || !branches.some((b) => b.remote))) e.undo = c.id;
-    const n = left.findIndex((x) => x.op === "save" && seconds(x.time) - c.when >= 0 && seconds(x.time) - c.when < 60);
-    if (n >= 0) e.entry = left.splice(n, 1)[0];
-    return e;
-  });
-  for (const x of left) {
-    if (plain() && x.op === "save") continue; // taken back since
-    const time = seconds(x.time);
-    const copy = x.undo && recovery && time > 0 ? recovery.snapshots.find((s) => s.usable && time - seconds(s.when) >= 0 && time - seconds(s.when) < 120) : null;
-    events.push({ time, who: managedMode() ? "This PC" : "You", what: x.summary.replace(/\.$/, ""), entry: x, copy: copy && copy.id });
-  }
-  return events.map((e, i) => ({ e, i })).sort((a, b) => b.e.time - a.e.time || a.i - b.i).map((x) => x.e);
-}
-
 const long = (e) => e.what.length > 160;
+const keyOf = (e) => e.id || e.time + e.what;
 
 function row(e) {
-  const x = !plain() && e.entry;
-  const r = x && reach(x);
-  const undo = e.undo ? button("Undo", (ev) => takeBack(ev.currentTarget, e.undo), "small") : null;
-  if (undo) undo.disabled = !!S.busy || S.ending;
-  return el("li", { class: "event" },
-    el("time", { text: clock(e.time) }),
-    el("span", { class: "who", dir: "auto", text: e.who }),
-    el("span", { class: "what" + (e.checkpoint ? " own" : ""), dir: "auto" }, long(e) ? [e.what.slice(0, 120).trimEnd() + "\u2026 ", button("Show all", (ev) => ev.currentTarget.parentNode.replaceChildren(e.what), "link")] : e.what),
-    el("span", { class: "do" }, e.note ? el("span", { class: "second small", text: e.note }) : null, undo,
-      e.copy ? button("Look at the copy", () => showSnapshot(e.copy, "restore"), "small") : null),
-    x || !plain() && e.id ? el("div", { class: "more" },
-      el("p", {}, e.id ? el("span", { class: "mono", text: e.id }) : null, r ? el("span", { class: "tag " + r.cls, text: r.text }) : null,
-        x && x.branch ? el("span", { class: "mono", text: x.branch }) : null, x && x.stopped ? el("span", { class: "warn", text: "Stopped part-way" }) : null),
-      x && x.files.length ? el("p", { class: "mono", text: x.files.join("  ") + (x.moreFiles ? "  and " + x.moreFiles + " more" : "") }) : null,
-      x && x.undo ? el("p", { text: (x.remote ? "Published, so undoing means a new checkpoint that reverses it: " : "To undo: ") + x.undo }) : null) : null);
+  const li = el("li", { class: "event" });
+  const draw = () => update(li, parts(e, draw));
+  draw();
+  return li;
 }
 
-// takeBack is Undo for the newest checkpoint. What it held is on Work then.
-async function takeBack(b, id) {
+function parts(e, draw) {
+  const x = !plain() && e.entry;
+  const r = x && reach(x);
+  const can = !!(e.id || e.rows.length);
+  const open = can && S.opened.has(keyOf(e));
+  const text = long(e) && !open ? e.what.slice(0, 120).trimEnd() + "\u2026" : e.what;
+  const act = (word, f) => {
+    const b = button(word, f, "small");
+    b.disabled = !!S.busy || S.ending;
+    return b;
+  };
+  return [
+    el("time", { text: clock(e.time) }),
+    el("span", { class: "who", dir: "auto", text: e.who }),
+    can ? el("button", { type: "button", class: "what" + (e.checkpoint ? " own" : ""), "aria-expanded": String(open), title: null, onclick: () => {
+      if (!S.opened.delete(keyOf(e))) S.opened.add(keyOf(e));
+      draw();
+      if (e.id && !e.read && S.opened.has(keyOf(e))) read(e, draw);
+    } }, sign("row"), el("span", { dir: "auto", text }))
+      : el("span", { class: "what", dir: "auto", text }),
+    el("span", { class: "do" }, e.shared === "no" ? el("span", { class: "second small", text: "Not uploaded yet" }) : null,
+      e.undo ? act("Undo", (ev) => takeBack(ev.currentTarget, { id: e.undo })) : null,
+      e.bring ? act(bringWord(e.rows.reduce((n, p) => n + p.files.length, e.more || 0)), () => bringBack(e.bring)) : null,
+      e.copy && !e.bring ? button("Look at the copy", () => showSnapshot(e.copy, "restore"), "small") : null),
+    open ? el("div", { class: "opened", "data-key": "opened" }, opened(e, draw)) : null,
+    x || !plain() && e.short ? el("div", { class: "more", "data-key": "more" },
+      el("p", {}, e.short ? el("span", { class: "mono", text: e.short }) : null, r ? el("span", { class: "tag " + r.cls, text: r.text }) : null,
+        x && x.branch ? el("span", { class: "mono", text: x.branch }) : null, x && x.stopped ? el("span", { class: "warn", text: "Stopped part-way" }) : null),
+      x && x.files.length ? el("p", { class: "mono", text: x.files.join("  ") + (x.moreFiles ? "  and " + x.moreFiles + " more" : "") }) : null,
+      x && x.undo ? el("p", { text: (x.remote ? "Published, so undoing means a new checkpoint that reverses it: " : "To undo: ") + x.undo }) : null) : null];
+}
+
+async function read(e, draw) {
+  try {
+    e.read = await api("event?id=" + encodeURIComponent(e.id));
+  } catch (err) {
+    e.read = { problem: err, rows: [] };
+  }
+  draw();
+  if (e.read.problem) e.read = null; // opened again, it is asked again
+}
+
+// opened is which pages a line changed, and what else can be done about it.
+function opened(e, draw) {
+  const d = e.id ? e.read : { rows: e.rows };
+  if (!d) return waiting(2, "Still reading what it changed.");
+  if (d.problem) return [problem(d.problem), el("div", { class: "actions" }, button("Try again", () => read(e, draw)))];
+  const some = d.rows.slice(0, 30);
+  const rest = d.rows.length - some.length + (e.more || 0);
+  const fresh = e.new ? button("Undo with a new checkpoint", (ev) => takeBack(ev.currentTarget, { id: e.id, new: true }), "small") : null;
+  if (fresh) fresh.disabled = !!S.busy || S.ending;
+  return [
+    d.first ? el("p", { class: "second", text: "This is the first checkpoint. It has every file of the project." }) : null,
+    some.length ? el("ul", { class: "touched" }, some.map((p) => el("li", {}, el("span", { dir: "auto", text: p.name }), p.short ? el("span", { class: "second small", dir: "auto", text: p.short }) : null))) : null,
+    rest > 0 ? el("p", { class: "second small", text: "And " + rest + " more." }) : null,
+    !d.first && !some.length ? el("p", { class: "second", text: "It changed no file." }) : null,
+    e.shared === "yes" ? el("p", { class: "second small", text: "On GitHub." }) : null,
+    fresh ? el("div", { class: "actions" }, fresh) : null];
+}
+
+// takeBack undoes a line. What that leaves is on Work then.
+async function takeBack(b, what) {
   b.disabled = true;
   try {
-    const r = await api("undo", { id });
-    if (!S.message) setMessage(r.text);
+    const r = await api("undo", what);
+    if (r.text !== undefined && !S.message) setMessage(r.text);
     S.told = { said: r.said, lines: r.lines };
     location.hash = "#work";
   } catch (e) {
@@ -179,10 +205,11 @@ export async function drawHistory(limit) {
       el("aside", { class: "where", id: "copies", "aria-label": plain() ? "Copies on this PC" : beginner() ? "Work areas and recovery snapshots" : "Branches and recovery snapshots" })));
   }
   const n = S.historySeq = (S.historySeq || 0) + 1;
-  const [b, a, h] = await Promise.allSettled([api("branches"), api("activity?limit=200"), api("history?limit=" + limit), S.recovery ? null : loadRecovery()]);
+  const [b, h] = await Promise.allSettled([plain() ? null : api("branches"), api("history?limit=" + limit), S.recovery ? null : loadRecovery()]);
   if (S.view !== "history" || n !== S.historySeq || !byId("events")) return;
   drawAside(b);
-  const events = eventsOf(h.value ? h.value.commits : [], a.value ? a.value.entries : [], b.value ? b.value.branches : [], S.recovery);
+  const events = h.value ? h.value.events : [];
+  const failed = h.value ? h.value.failed : [h.reason];
   const list = () => {
     const some = events.filter((e) => S.filter !== "checkpoints" || e.checkpoint);
     const days = [];
@@ -192,10 +219,10 @@ export async function drawHistory(limit) {
       days[days.length - 1].es.push(e);
     }
     const p = S.historyProblem;
-    const bad = a.value ? a.value.unreadable : 0;
+    const bad = h.value ? h.value.unreadable : 0;
     update(byId("events"), p ? problem(p) : null,
-      [h, a].map((x) => (x.status === "rejected" ? el("div", { class: "failed" }, problem(x.reason), button("Try again", drawHistory)) : null)),
-      days.length || h.status === "rejected" ? null : empty(say("Checkpoints will appear here.", "Your checkpoints will appear here. Save the first one on Work."), "Go to Work", () => { location.hash = "#work"; }),
+      failed.map((x) => el("div", { class: "failed" }, problem(x), button("Try again", drawHistory))),
+      days.length || failed.length ? null : empty(say("Checkpoints will appear here.", "Your checkpoints will appear here. Save the first one on Work."), "Go to Work", () => { location.hash = "#work"; }),
       days.map((x) => el("section", { class: "day" }, el("h2", { text: x.d }), el("ol", {}, x.es.map(row)))),
       h.value && h.value.more ? el("div", { class: "actions", "data-key": "older" }, limit < 500 ? button("Show older ones", (ev) => { ev.currentTarget.disabled = true; drawHistory(500); }) : el("p", { class: "second", text: "Only the newest " + limit + " are shown." })) : null,
       bad ? el("p", { class: "second small", text: plural(bad, "line") + " of the activity log could not be read and " + (bad === 1 ? "is" : "are") + " left out." }) : null);
@@ -216,9 +243,13 @@ export async function drawHistory(limit) {
 function drawAside(b) {
   const rec = S.recovery;
   const copies = el("section", { "aria-labelledby": "snaps-h" }, el("h2", { id: "snaps-h", text: say("Recovery snapshots", "Copies on this PC") }),
-    rec && rec.snapshots.length ? el("ul", { class: "copies" }, rec.snapshots.map((s) => el("li", {},
+    rec && rec.snapshots.length ? el("ul", { class: "copies" }, rec.snapshots.slice(0, S.allCopies ? undefined : 8).map((s) => el("li", {},
       el("button", { type: "button", class: "link", onclick: () => showSnapshot(s.id) }, s.when && when(s.when) ? day(s.when) + " at " + clock(s.when) : say(s.id, "At an unknown time")),
-      el("p", { class: "v", text: s.why + (s.usable ? "" : ", cannot be used") }))))
+      el("p", { class: "v", text: capital(s.why) + (s.usable ? "" : ", cannot be used") }))),
+      rec.snapshots.length > 8 && !S.allCopies ? el("li", {}, button("Show all " + rec.snapshots.length, () => {
+        S.allCopies = true;
+        drawAside(b);
+      }, "quiet small")) : null)
       : el("p", { class: "v", text: say("None kept.", "None yet. Gitbox makes one before it changes your files.") }));
   let areas = null;
   if (!plain()) {

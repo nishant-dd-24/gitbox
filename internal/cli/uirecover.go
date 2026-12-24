@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
 	"github.com/nishant-dd-24/gitbox/internal/tui"
@@ -32,6 +33,43 @@ var whyWords = map[string]string{
 	recovery.ReasonPeriodic:     "taken during a session",
 	recovery.ReasonInterrupted:  tui.WhyInterrupted,
 	recovery.ReasonBeforeGitOp:  "taken before a Git operation",
+}
+
+// beforeWords says what a copy was made before, where it is known.
+func beforeWords(m *recovery.Manifest) string {
+	files := func(n int) string {
+		if n == 1 {
+			return "1 file"
+		}
+		return fmt.Sprintf("%d files", n)
+	}
+	switch m.Action {
+	case gitop.OpDiscard:
+		return "before you undid changes to " + files(len(m.Chosen))
+	case "bring-files":
+		return "before you brought back " + files(len(m.Chosen))
+	case "put-back":
+		return "before you brought back what was not saved in " + files(len(m.Chosen))
+	case gitop.OpResolve:
+		return "before you chose what to keep in " + files(len(m.Chosen))
+	case gitop.OpPull:
+		return "before you got the latest"
+	case gitop.OpMerge:
+		return "before you combined your work with other work"
+	case gitop.OpFinish:
+		return "before you finished combining"
+	case gitop.OpAbort:
+		return "before you went back to before combining"
+	case gitop.OpReset:
+		return "before you went back to an earlier checkpoint"
+	case gitop.OpRevert:
+		return "before you undid a checkpoint"
+	case gitop.OpBringBack:
+		return "before you brought back work from elsewhere"
+	case gitop.OpCommit:
+		return "before you saved a checkpoint"
+	}
+	return ""
 }
 
 func (u *uiRecovery) State() (*tui.RecoveryState, error) {
@@ -102,7 +140,10 @@ func uiSnapshot(in recovery.Info) tui.Snapshot {
 	if len(notes) > 0 {
 		sum += " (" + strings.Join(notes, ", ") + ")"
 	}
-	why := whyWords[m.Reason]
+	why := beforeWords(m)
+	if why == "" {
+		why = whyWords[m.Reason]
+	}
 	if why == "" {
 		why = textsafe.Line(m.Reason, 0)
 	}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +45,8 @@ type fakeWS struct {
 	fetched error    // PlanUpload after looking at GitHub fails with it
 	called  []string // the messages of combinations
 	clean   bool     // Combine finds nothing to choose
+	copy    string   // the copy made before a change
+	held    []app.CopyFile
 }
 
 // What stands in for a combination: st.Files has the conflicts.
@@ -69,6 +72,12 @@ func (f *fakeWS) Combine(ctx context.Context, p *app.CombinePlan) (*gitop.Combin
 }
 
 func (f *fakeWS) ConflictVersions(ctx context.Context, path string) (*gitop.Conflict, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if slices.Contains(f.st.Settled, path) {
+		return &gitop.Conflict{Path: path, Settled: true, HasOurs: true, HasTheirs: true, Patch: "@@ -3 +3 @@\n-mine\n+theirs\n", Edited: path == "logo.png",
+			Result: []gitop.ResultLine{{Text: "<ItemGroup>"}, {From: gitop.FromOurs, Text: "\t<Content Include=\"About.aspx\" />"}, {From: gitop.FromTheirs, Text: "\t<Content Include=\"Contact.aspx\" />"}, {From: gitop.FromGap}, {From: gitop.FromNeither, Text: "by hand"}}}, nil
+	}
 	switch path {
 	case "logo.png":
 		return &gitop.Conflict{Path: path, Binary: true, HasOurs: true, HasTheirs: true}, nil
@@ -86,6 +95,9 @@ func (f *fakeWS) Resolve(ctx context.Context, paths []string, take string) (*git
 		return nil, &app.Problem{Kind: app.ProblemConflict, What: "A file still holds the conflict markers (<<<<<<<, ======= and >>>>>>>).", Safe: "Nothing was settled.", Next: "Edit it."}
 	}
 	f.took = append(f.took, paths[0]+":"+take)
+	if !slices.Contains(f.st.Settled, paths[0]) {
+		f.st.Settled = append(f.st.Settled, paths[0])
+	}
 	for i := range f.st.Files {
 		if f.st.Files[i].Path == paths[0] {
 			f.st.Files[i] = gitop.File{Path: paths[0], Kind: gitop.KindChanged, Index: "M", Worktree: "."}
@@ -94,18 +106,21 @@ func (f *fakeWS) Resolve(ctx context.Context, paths []string, take string) (*git
 	return &f.st, nil
 }
 
+// finished is the checkpoint that finishing a combination makes.
+const finished = "fedcba9876543210fedcba9876543210fedcba98"
+
 func (f *fakeWS) FinishCombine(ctx context.Context) (*gitop.Saved, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.st.Merging, f.st.Files, f.st.Ahead, f.st.Behind = "", nil, 2, 0
+	f.st.Merging, f.st.Files, f.st.Ahead, f.st.Behind, f.st.Settled = "", nil, 2, 0, nil
 	f.took = append(f.took, "finish")
-	return &gitop.Saved{ID: "0123456789abcdef0123456789abcdef01234567", Branch: "main"}, nil
+	return &gitop.Saved{ID: finished, Branch: "main"}, nil
 }
 
 func (f *fakeWS) AbortCombine(ctx context.Context) (*gitop.Saved, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.st.Merging, f.st.Files = "", nil
+	f.st.Merging, f.st.Files, f.st.Settled = "", nil, nil
 	f.took = append(f.took, "abort")
 	return &gitop.Saved{ID: "0123456789abcdef0123456789abcdef01234567", Branch: "main"}, nil
 }
@@ -140,6 +155,52 @@ func (f *fakeWS) NotUploaded(ctx context.Context) ([]gitop.Commit, error) {
 	var out []gitop.Commit
 	if f.hist != nil {
 		out = f.hist.Commits[:min(f.st.Ahead, len(f.hist.Commits))]
+	}
+	return out, nil
+}
+
+func (f *fakeWS) GoBack(ctx context.Context, now, to string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.took = append(f.took, "back:"+now+":"+to)
+	return nil
+}
+
+func (f *fakeWS) UndoWithNew(ctx context.Context, id string) (*gitop.Commit, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if strings.HasPrefix(id, "later") {
+		return nil, &app.Problem{Kind: app.ProblemInput, What: "Later checkpoints changed the same lines, so Gitbox cannot undo this one by itself.", Safe: "Nothing was changed."}
+	}
+	f.took = append(f.took, "new:"+id)
+	return &gitop.Commit{ID: id, Subject: "Old work"}, nil
+}
+
+func (f *fakeWS) ChangedBy(ctx context.Context, id string) ([]gitop.DiffFile, bool, error) {
+	if id == "first" {
+		return nil, true, nil
+	}
+	return []gitop.DiffFile{{Path: "Register.aspx", Added: 2}, {Path: "Register.aspx.cs", Added: 1}, {Path: "Site.css", Deleted: 1}}, false, nil
+}
+
+func (f *fakeWS) CopyBefore() string { return f.copy }
+
+func (f *fakeWS) FilesFrom(ctx context.Context, id string) ([]app.CopyFile, error) {
+	if id != f.copy {
+		return nil, &app.Problem{Kind: app.ProblemInput, What: "That copy is not there any more.", Safe: "Nothing was changed."}
+	}
+	return f.held, nil
+}
+
+func (f *fakeWS) BringFiles(ctx context.Context, id string, over, leave []string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.took = append(f.took, "bring:"+strings.Join(over, ",")+":"+strings.Join(leave, ","))
+	var out []string
+	for _, h := range f.held {
+		if !h.Same && h.Missing == "" && !slices.Contains(leave, h.Path) {
+			out = append(out, h.Path)
+		}
 	}
 	return out, nil
 }
@@ -240,7 +301,11 @@ func (f *fakeWS) Branches(ctx context.Context) (*gitop.Branches, error) {
 
 func (f *fakeWS) History(ctx context.Context, rev string, limit int) (*gitop.Log, error) {
 	if limit == 1 { // a checkpoint asks for the one before it
-		return &gitop.Log{Commits: []gitop.Commit{{ID: rev, Parents: []string{"dddddddddddd"}}}}, nil
+		c := gitop.Commit{ID: rev, Parents: []string{"dddddddddddd"}}
+		if rev == finished {
+			c.Parents = append(c.Parents, "feedfeedfeed")
+		}
+		return &gitop.Log{Commits: []gitop.Commit{c}}, nil
 	}
 	if f.hist != nil {
 		return f.hist, nil
@@ -783,9 +848,9 @@ func TestAPIRecovery(t *testing.T) {
 
 func TestAPIActivityAndBranches(t *testing.T) {
 	r := newAPIRig(t, nil)
-	_, a := r.call("GET", "/api/activity", nil)
-	es := a["entries"].([]any)
-	if len(es) != 2 || es[0].(map[string]any)["remote"] != true || es[1].(map[string]any)["remote"] != false || a["unreadable"].(float64) != 1 {
+	_, a := r.call("GET", "/api/history", nil)
+	es := a["events"].([]any)
+	if len(es) != 3 || !strings.Contains(text(es[1]), `"remote":true`) || !strings.Contains(text(es[2]), `"remote":false`) || a["unreadable"].(float64) != 1 {
 		t.Errorf("%v", a)
 	}
 	_, b := r.call("GET", "/api/branches", nil)

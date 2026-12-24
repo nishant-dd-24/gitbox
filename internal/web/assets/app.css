@@ -266,7 +266,7 @@ button.row { flex: 1; min-width: 0; display: grid; grid-template-columns: var(--
   margin: 0 calc(-1 * var(--space-2)); padding: 0 var(--space-2); border-color: transparent; background: none; text-align: left; font-weight: var(--weight-regular); }
 button.row:hover:not(:disabled) { background: var(--bg-hover); }
 .row svg { color: var(--ink-secondary); }
-.row[aria-expanded="true"] svg { transform: rotate(90deg); }
+.row[aria-expanded="true"] svg, .what[aria-expanded="true"] svg { transform: rotate(90deg); }
 .row .n { font-weight: var(--weight-medium); overflow-wrap: anywhere; }
 .row .f { color: var(--ink-secondary); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .s { color: var(--ink-secondary); font-size: var(--text-sm); }
@@ -291,7 +291,15 @@ button.row:hover:not(:disabled) { background: var(--bg-hover); }
 .dl.hunk { background: var(--bg-recessed); color: var(--ink-secondary); }
 .dl.file { background: var(--bg-recessed); font-weight: var(--weight-semibold); }
 .dl.meta { color: var(--ink-secondary); }
-.versions .dl { grid-template-columns: 4rem minmax(0, 1fr); }
+.versions .dl { grid-template-columns: 7rem minmax(0, 1fr); }
+.versions .new { background: var(--bg-recessed); }
+.rows.chosen { margin-top: calc(-1 * var(--space-4)); border-top: 0; }
+.settled { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-1) var(--space-2); min-width: 0; }
+.settled > svg { flex: none; margin-top: var(--space-1); }
+.settled > div:not(.actions) { flex: 1 1 12rem; min-width: 0; }
+.keep { padding: var(--space-3) 0; border-top: var(--border-width) solid var(--border-hairline); }
+.keep legend { float: left; padding: 0; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.keep label { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; }
 .versions .who { font-family: var(--font-sans); font-weight: var(--weight-medium); color: var(--ink-secondary); padding: 0 var(--space-2);
   border-right: var(--border-width) solid var(--border-hairline); user-select: none; }
 .versions .t { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -339,7 +347,13 @@ button.row:hover:not(:disabled) { background: var(--bg-hover); }
 .event time { color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
 .event .who { color: var(--ink-secondary); overflow-wrap: anywhere; }
 .event .what { overflow-wrap: anywhere; }
-.event .own { font-weight: var(--weight-medium); }
+.event button.what { display: flex; align-items: baseline; gap: var(--space-1); min-height: 0; padding: var(--space-2) 0; margin: calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-2)) calc(-1 * (var(--icon-size) + var(--space-1))); border: 0; background: none; color: inherit; font: inherit; text-align: start; }
+.event button.what > svg { flex: none; align-self: start; margin-top: calc((1lh - var(--icon-size)) / 2); color: var(--ink-secondary); }
+.event button.what > span { min-width: 0; overflow-wrap: anywhere; }
+.event button.what:hover { background: none; text-decoration: underline; }
+.event .opened { grid-column: 3 / -1; display: grid; gap: var(--space-2); padding: var(--space-2) 0 var(--space-3); min-width: 0; }
+.touched li { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); align-items: baseline; padding: var(--space-1) 0; overflow-wrap: anywhere; }
+.event .what.own { font-weight: var(--weight-medium); }
 .event .do { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: var(--space-1) var(--space-3); }
 .event .more { grid-column: 3 / -1; display: grid; gap: var(--space-1); color: var(--ink-secondary); font-size: var(--text-sm); overflow-wrap: anywhere; min-width: 0; }
 .event .more p:first-child { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); }
@@ -403,7 +417,7 @@ details > summary { cursor: pointer; color: var(--accent-primary); }
   .event > * { grid-column: 2; }
   .event > time { grid-column: 1; }
   .event .do { justify-content: flex-start; }
-  .event .more { grid-column: 2; }
+  .event .more, .event .opened { grid-column: 2; }
   h1 { font-size: 1.5rem; }
   #msg-hint { flex: 1 0 100%; }
   .work { padding: var(--space-6) var(--space-4) var(--space-12); }

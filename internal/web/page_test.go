@@ -102,7 +102,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 			ws.st.Files, ws.st.Ahead, ws.st.Behind, ws.st.Upstream = nil, 1, 0, "origin/main"
 			ws.getErr = &app.Problem{Kind: app.ProblemDiverged, What: "Both you and GitHub have new checkpoints on main.", Safe: "Nothing was changed.", Next: "Combine the two first."}
 		}, after: func(t *testing.T, r *apiRig) {
-			if got := strings.Join(r.ws.took, " "); got != "abort StudentWeb/StudentWeb.csproj:both StudentWeb/Site.css:theirs logo.png:ours Old.aspx:theirs finish" {
+			if got := strings.Join(r.ws.took, " "); got != "abort StudentWeb/StudentWeb.csproj:both StudentWeb/StudentWeb.csproj:both StudentWeb/Site.css:theirs logo.png:ours Old.aspx:theirs finish" {
 				t.Errorf("the page asked for %q", got)
 			}
 		}},
@@ -291,6 +291,16 @@ func TestPageDrawsEveryView(t *testing.T) {
 					ws.mu.Unlock()
 					return `C:\Users\asha\AppData\Local\gitbox\managed\1\set-aside\20261224-213000`, nil
 				}}
+		}},
+		// Undoing was a mistake (T-04): back at once, and with a question for
+		// a file that was changed since.
+		{name: "bring", mod: managedPage, ws: func(ws *fakeWS) {
+			ws.copy = "20270105-abc"
+			ws.held = []app.CopyFile{{Path: "a.go", There: true, Had: true}, {Path: "Gone.aspx", There: true}}
+		}, after: func(t *testing.T, r *apiRig) {
+			if got := strings.Join(r.ws.took, " "); got != "bring:: bring:a.go:Gone.aspx" {
+				t.Errorf("the page asked for %q", got)
+			}
 		}},
 		// Slow, empty and failing answers (W-10).
 		{name: "waits", mod: managedPage},

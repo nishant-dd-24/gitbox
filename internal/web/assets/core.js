@@ -8,7 +8,7 @@ export const S = {
   csrf: "", state: null, view: "", status: null, recovery: null,
   selected: new Set(), known: null, open: new Map(), message: "",
   busy: "", doing: "", lastNote: "", signIn: null, tick: 0,
-  review: null, told: null, filter: "all", ending: false, events: null, diagnosis: null,
+  review: null, told: null, bringing: null, results: new Set(), kept: {}, filter: "all", opened: new Set(), ending: false, events: null, diagnosis: null,
 };
 
 // el builds an element. Strings among the children become text nodes.

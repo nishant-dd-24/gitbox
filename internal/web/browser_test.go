@@ -78,7 +78,7 @@ type datedRecovery struct {
 }
 
 func (d datedRecovery) State() (*uiview.RecoveryState, error) {
-	return &uiview.RecoveryState{Snapshots: []uiview.Snapshot{{ID: "20270105-abc", When: d.at, Why: "kept before changes were undone", Summary: "2 files", Usable: true}}}, nil
+	return &uiview.RecoveryState{Snapshots: []uiview.Snapshot{{ID: "20270105-abc", When: d.at, Why: "before you undid changes to 2 files", Summary: "2 files", Usable: true}}}, nil
 }
 
 // The page in a real browser (F-09): testdata/browsercheck.mjs opens it in
@@ -123,19 +123,19 @@ func TestPageInABrowser(t *testing.T) {
 			ago := func(d time.Duration) int64 { return time.Now().Add(-d).Unix() }
 			ws.head = "eeeeeeeeeeee"
 			ws.hist = &gitop.Log{Commits: []gitop.Commit{
-				{ID: "eeeeeeeeeeee", Parents: []string{"a"}, Subject: "Registration page with a check of the email address", Author: "Asha Kulkarni", When: ago(10 * time.Minute)},
-				{ID: "dddddddddddd", Parents: []string{"a"}, Subject: "छात्र पंजीकरण का पन्ना", Author: "Asha Kulkarni", When: ago(50 * time.Minute)},
-				{ID: "cccccccccccc", Parents: []string{"a"}, Subject: "Contact page", Author: "Rohan Iyer", When: ago(100 * time.Minute)},
-				{ID: "bbbbbbbbbbbb", Parents: []string{"a"}, Subject: "Event list with dates", Author: "Asha Kulkarni", When: ago(25 * time.Hour)},
-				{ID: "aaaaaaaaaaaa", Parents: []string{"a"}, Subject: "Colours and logo", Author: "Padmanabhan Venkataraghavan", When: ago(26 * time.Hour)},
+				{ID: "eeeeeeeeeeee", Parents: []string{"dddddddddddd"}, Subject: "Registration page with a check of the email address", Author: "Asha Kulkarni", When: ago(10 * time.Minute)},
+				{ID: "dddddddddddd", Parents: []string{"cccccccccccc"}, Subject: "छात्र पंजीकरण का पन्ना", Author: "Asha Kulkarni", When: ago(50 * time.Minute)},
+				{ID: "cccccccccccc", Parents: []string{"bbbbbbbbbbbb"}, Subject: "Contact page", Author: "Rohan Iyer", When: ago(100 * time.Minute)},
+				{ID: "bbbbbbbbbbbb", Parents: []string{"aaaaaaaaaaaa"}, Subject: "Event list with dates", Author: "Asha Kulkarni", When: ago(25 * time.Hour)},
+				{ID: "aaaaaaaaaaaa", Parents: []string{"ffffffffffff"}, Subject: "Colours and logo", Author: "Padmanabhan Venkataraghavan", When: ago(26 * time.Hour)},
 				{ID: "ffffffffffff", Subject: strings.TrimSpace(strings.Repeat("a long message ", 33)), Author: "Asha Kulkarni", When: 1766500000}}}
 			r := o.Recovery
 			o.Recovery = datedRecovery{r, time.Now().Add(-31 * time.Minute)}
 			o.Activity = func(int) ([]activity.Entry, int, error) {
 				return []activity.Entry{
 					{Op: "save", Summary: "Saved a checkpoint.", Branch: "main", Files: []string{"CampusEvents/Register.aspx"}, Where: activity.Local, Reversible: activity.Reversible, Undo: "Undo its changes with revert, or, before uploading, go back with reset.", Time: time.Now().Add(-10*time.Minute + 2*time.Second)},
-					{Op: "discard", Summary: "Undid the changes to 2 files.", Files: []string{"CampusEvents/Site.Master"}, Where: activity.Local, Reversible: activity.Partly, Undo: "A recovery snapshot of them is kept.", Time: time.Now().Add(-31*time.Minute + 3*time.Second)},
-					{Op: "get", Summary: "Got the latest from GitHub: 1 checkpoint.", Branch: "main", Where: activity.Local, Reversible: activity.Reversible, Time: time.Now().Add(-90 * time.Minute)},
+					{Op: "discard", Summary: "Discarded changes since the last checkpoint.", Copy: "20270105-abc", Files: []string{"CampusEvents/Site.Master", "CampusEvents/Content/Site.css"}, Where: activity.Local, Reversible: activity.Partly, Undo: "A recovery snapshot of them is kept.", Time: time.Now().Add(-31*time.Minute + 3*time.Second)},
+					{Op: "get", Summary: "Got the latest checkpoints from GitHub.", Before: "bbbbbbbbbbbb", After: "cccccccccccc", Copy: "20270105-old", Branch: "main", Where: activity.Local, Reversible: activity.Reversible, Time: time.Now().Add(-90 * time.Minute)},
 				}, 0, nil
 			}
 			if linux {
@@ -166,6 +166,9 @@ func TestPageInABrowser(t *testing.T) {
 			}
 			if name == "steps" { // nobody is signed in to GitHub
 				ws.saveErr = noName
+				ws.copy = "20270105-abc"
+				ws.held = []app.CopyFile{{Path: "CampusEvents/Site.Master", Changed: true, There: true, Had: true}, {Path: "CampusEvents/Content/Site.css", There: true, Had: true},
+					{Path: "CampusEvents/Pages/छात्र पंजीकरण/A rather long name for page number 9 of the students' project.aspx.designer.cs", Changed: true, Had: true}}
 				o.Backup.State = func() app.BackupState {
 					return app.BackupState{Repo: "wad-lab/CampusEvents", Editor: "Visual Studio", CanSign: true}
 				}
@@ -216,6 +219,7 @@ func TestPageInABrowser(t *testing.T) {
 	add("typing", "typing", 8, false)
 	add("closed", "closed", 8, false)
 	add("steps", "steps", 8, false)
+	add("history", "history", 8, false)
 	add("combining", "combining", 0, false)
 	add("break", "breaks", 0, false)
 	add("opens", "opens", 0, false)

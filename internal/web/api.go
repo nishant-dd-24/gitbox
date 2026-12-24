@@ -54,6 +54,12 @@ type Workspace interface {
 	NotUploaded(ctx context.Context) ([]gitop.Commit, error)
 	Me() string
 	UndoCheckpoint(ctx context.Context, id string) (message string, err error)
+	GoBack(ctx context.Context, now, to string) error
+	UndoWithNew(ctx context.Context, id string) (*gitop.Commit, error)
+	ChangedBy(ctx context.Context, id string) (files []gitop.DiffFile, first bool, err error)
+	CopyBefore() string
+	FilesFrom(ctx context.Context, id string) ([]app.CopyFile, error)
+	BringFiles(ctx context.Context, id string, over, leave []string) ([]string, error)
 }
 
 // Options are what the command line hands the web interface.
@@ -503,6 +509,7 @@ type problemJSON struct {
 	// each. Stands: the review holds, and can be carried out after it.
 	Do     string `json:"do,omitempty"`
 	Stands bool   `json:"stands,omitempty"`
+	Known  bool   `json:"-"` // it is the user's to act on
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -516,19 +523,24 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func (a *API) fail(w http.ResponseWriter, err error) { a.failed(w, err, false) }
 
 func (a *API) failed(w http.ResponseWriter, err error, stands bool) {
+	p, code := a.problem(err), http.StatusInternalServerError
+	if p.Known {
+		code = http.StatusConflict
+	}
+	p.Stands = stands
+	writeJSON(w, code, map[string]any{"problem": p})
+}
+
+// problem is err in plain words.
+func (a *API) problem(err error) problemJSON {
 	var p *app.Problem
 	if errors.As(err, &p) {
-		writeJSON(w, http.StatusConflict, map[string]any{"problem": problemJSON{
+		return problemJSON{Known: true,
 			What: textsafe.Line(a.words(p.What), 400), Safe: textsafe.Line(a.words(p.Safe), 400),
 			Next: textsafe.Line(a.words(p.Next), 400), Details: textsafe.Text(p.Details, 2000, ""), Kind: p.Kind, Ask: textsafe.Text(p.Ask, 1000, ""),
-			Do: p.Lead(a.o.Backup != nil && a.o.Backup.State().CanSign), Stands: stands,
-		}})
-		return
+			Do: p.Lead(a.o.Backup != nil && a.o.Backup.State().CanSign)}
 	}
-	writeJSON(w, http.StatusInternalServerError, map[string]any{"problem": problemJSON{
-		What:    "Gitbox could not do that.",
-		Details: textsafe.Text(err.Error(), 2000, ""), Do: app.StepAgain, Stands: stands,
-	}})
+	return problemJSON{What: "Gitbox could not do that.", Details: textsafe.Text(err.Error(), 2000, ""), Do: app.StepAgain}
 }
 
 func refuse(w http.ResponseWriter, code int, what, next string) {
@@ -566,7 +578,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"backup/delete":    {"POST", a.backupDelete, true},
 		"history":          {"GET", a.history, true},
 		"branches":         {"GET", a.branches, true},
-		"activity":         {"GET", a.activity, false},
+		"event":            {"GET", a.event, true},
+		"bring":            {"POST", a.bring, true},
 		"plan":             {"POST", a.plan, true},
 		"run":              {"POST", a.run, true},
 		"undo":             {"POST", a.undo, true},
@@ -1132,21 +1145,6 @@ func (a *API) diff(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"files": files, "lines": lines, "more": more, "truncated": d.Truncated})
 }
 
-type commitJSON struct {
-	ID      string `json:"id"`
-	Short   string `json:"short"`
-	Subject string `json:"subject"`
-	Author  string `json:"author"`
-	When    int64  `json:"when"`
-	Mine    bool   `json:"mine"`    // of the one who works here
-	Parents int    `json:"parents"` // more than one: two versions combined
-	Waits   bool   `json:"waits"`   // GitHub does not have it
-}
-
-func commitOut(c gitop.Commit) commitJSON {
-	return commitJSON{ID: c.ID, Short: short(c.ID), Subject: textsafe.Line(c.Subject, 600), Author: textsafe.Line(c.Author, 100), When: c.When, Parents: len(c.Parents)}
-}
-
 func short(id string) string {
 	if len(id) > 8 {
 		return id[:8]
@@ -1160,33 +1158,6 @@ func intParam(r *http.Request, name string, def, max int) int {
 		return def
 	}
 	return min(n, max)
-}
-
-func (a *API) history(w http.ResponseWriter, r *http.Request) {
-	l, err := a.o.App.History(r.Context(), "", intParam(r, "limit", 50, 500))
-	if err != nil {
-		a.fail(w, err)
-		return
-	}
-	waits := map[string]bool{}
-	// Without this the list says less, and nothing wrong.
-	if ahead, err := a.o.App.NotUploaded(r.Context()); err == nil {
-		for _, c := range ahead {
-			waits[c.ID] = true
-		}
-	}
-	cs := []commitJSON{}
-	me := a.o.App.Me()
-	for _, c := range l.Commits {
-		o := commitOut(c)
-		o.Waits = waits[c.ID]
-		o.Mine = me != "" && c.Author == me
-		if a.plain() {
-			o.Short, o.Subject = "", plainSubject(o.Subject)
-		}
-		cs = append(cs, o)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"commits": cs, "more": l.More})
 }
 
 func (a *API) branches(w http.ResponseWriter, r *http.Request) {
@@ -1215,55 +1186,6 @@ func (a *API) branches(w http.ResponseWriter, r *http.Request) {
 		return !out[i].Remote && out[j].Remote
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"branches": out, "default": textsafe.Line(b.Default, 200)})
-}
-
-// plainUndo is how to undo an operation with what the page has. For others
-// the history says what can be undone, and here nothing: the commands that do
-// it are not for a student.
-var plainUndo = map[string]string{
-	"discard":    "Gitbox made a copy first. It is one of the copies on this PC, with the same time.",
-	"abort":      "Gitbox made a copy first. It is one of the copies on this PC, with the same time.",
-	"bring-back": "Gitbox made a copy first. It is one of the copies on this PC, with the same time.",
-	"upload":     "Others may already have it. To take a change back, change the files again, save a checkpoint and upload that.",
-}
-
-func (a *API) activity(w http.ResponseWriter, r *http.Request) {
-	if a.o.Activity == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"entries": []any{}, "unreadable": 0})
-		return
-	}
-	es, bad, err := a.o.Activity(intParam(r, "limit", 100, 1000))
-	if err != nil {
-		a.fail(w, err)
-		return
-	}
-	type entryJSON struct {
-		Time       time.Time `json:"time"`
-		Op         string    `json:"op"`
-		Summary    string    `json:"summary"`
-		Branch     string    `json:"branch,omitempty"`
-		Files      []string  `json:"files"`
-		MoreFiles  int       `json:"moreFiles,omitempty"`
-		Where      string    `json:"where"`
-		Remote     bool      `json:"remote"`
-		Reversible string    `json:"reversible"`
-		Undo       string    `json:"undo,omitempty"`
-		Stopped    bool      `json:"stopped,omitempty"`
-	}
-	out := []entryJSON{}
-	for _, e := range es {
-		files := []string{}
-		for _, f := range e.Files {
-			files = append(files, textsafe.Line(f, 300))
-		}
-		sum, branch, undo := e.Summary, e.Branch, e.Undo
-		if a.plain() {
-			sum, branch, undo = app.Student(onGitHub.ReplaceAllString(sum, "GitHub's work")), "", plainUndo[e.Op]
-		}
-		out = append(out, entryJSON{e.Time, e.Op, textsafe.Line(sum, 400), textsafe.Line(branch, 200), files, e.MoreFiles,
-			e.Where, e.Where == activity.GitHub, e.Reversible, textsafe.Line(undo, 400), e.Stopped})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"entries": out, "unreadable": bad})
 }
 
 // begin claims the one operation slot; false means it answered busy.
@@ -1424,6 +1346,9 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 		run = func(ctx context.Context, _ string) (*result, error) {
 			if _, err := a.o.App.Discard(ctx, p); err != nil {
 				return nil, err
+			}
+			if id := a.o.App.CopyBefore(); id != "" && a.managed() {
+				return &result{Said: "Undid the changes to " + plural(len(p.Files), "file"), Bring: id, Files: len(p.Files)}, nil
 			}
 			return &result{Said: "Undid the changes to " + plural(len(p.Files), "file"), Lines: []Line{
 				say("second", "A recovery snapshot of them is kept; to get something back, open History, choose the newest one under Recovery snapshots, and restore it into a new folder.")}}, nil

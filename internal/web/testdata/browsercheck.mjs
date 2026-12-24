@@ -228,8 +228,9 @@ const stopNow = () => {
 const views = ["#work", "#history", "#details"];
 const sizes = [[360, 740], [768, 1024], [1280, 800], [1440, 900]];
 
-// lookAt takes a view in both themes and all sizes, and measures it.
-const lookAt = (p) => async (where) => {
+// lookAt takes a view in both themes and all sizes, and measures it. into
+// is what the picture begins with.
+const lookAt = (p) => async (where, into) => {
   for (const theme of ["light", "dark"]) {
     await p.theme(theme);
     for (const s of await p.eval(edges)) fail("UX-34", where + ", " + theme + ": " + s);
@@ -238,6 +239,7 @@ const lookAt = (p) => async (where) => {
       await p.still();
       const more = await p.eval(wide);
       if (more > 0) fail("", where + ", " + w + "x" + h + ": the page is " + more + " pixels wider than the window");
+      if (into) await p.eval((s) => { document.querySelector(s).scrollIntoView(); }, into);
       await p.shot("steps-" + where + "-" + theme + "-" + w);
     }
   }
@@ -340,7 +342,20 @@ const checks = {
     await p.until(() => /Undo which/.test(document.getElementById("headline").textContent), 5000);
     await p.still();
     await look("undo");
-    await p.press("Keep my changes");
+    // Undone, and back again: two files were changed since.
+    const act = "#task button.primary, #task button.danger";
+    await p.press((await p.eval(box, act)).text, "#task");
+    await p.until(() => /Bring it back/.test(document.body.innerText), 5000);
+    await p.still();
+    await look("undone");
+    await p.press("Bring it back");
+    await p.until(() => /Which ones do you want/.test(document.body.innerText), 5000);
+    await p.still();
+    await look("which");
+    await p.press("Bring back 1 file");
+    await p.until(() => /Brought back/.test(document.body.innerText), 5000);
+    await p.still();
+    await look("brought");
     // Every kind of row, open: before and now, a new file, one of many files.
     await p.press("Register pageRegister.aspx, Register.aspx.cs, Register.aspx.designer.csNew");
     await p.until(() => !!document.querySelector(".ba"), 5000);
@@ -354,9 +369,19 @@ const checks = {
     await p.press("End session", "header");
     await p.until(() => /End anyway/.test(document.body.innerText), 5000);
     await look("leaving");
+  },
+
+  // What happened, with lines open, and the help over a view with a list.
+  async history(p) {
+    const look = lookAt(p);
+    await p.size(1280, 800);
     await p.go("/#history");
     await p.until(() => !!document.querySelector(".event"), 5000);
     await look("history");
+    await p.eval(() => { for (const b of document.querySelectorAll(".event button.what")) if (/Undid the changes|Registration page|a long message/.test(b.textContent)) b.click(); });
+    await p.until(() => document.querySelectorAll(".event .touched").length >= 2, 5000);
+    await p.still();
+    await look("history-open");
     // Help, over a view with a list.
     await p.press("Help", "header");
     await look("help");
@@ -408,10 +433,12 @@ const checks = {
     await p.until(() => !!document.querySelector(".versions"), 5000);
     await p.still();
     await look("combine");
-    for (const what of ["Keep both", "Keep Rohan Iyer's version", "Keep your version", "Keep Rohan Iyer's version"]) {
+    for (const [i, what] of ["Keep both", "Keep Rohan Iyer's version", "Keep your version", "Keep Rohan Iyer's version"].entries()) {
       await p.press(what);
       await p.still();
+      if (i === 0) await look("result", ".settled");
     }
+    await look("chosen", ".settled");
     await p.press("Finish combining");
     await p.until(() => /Combined/.test(document.getElementById("task").innerText), 5000);
     await p.still();

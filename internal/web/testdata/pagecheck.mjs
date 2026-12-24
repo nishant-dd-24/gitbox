@@ -885,7 +885,10 @@ const scenarios = {
     audit("150 rows");
     await go("#history");
     expect(!shown().includes("x".repeat(200)), "a message of 500 characters takes the whole view");
-    await press("Show all");
+    const line = doc.body.querySelectorAll(".event button").find((b) => b.textContent.includes("x".repeat(100)));
+    expect(line && line.getAttribute("aria-expanded") === "false", "the long line does not open");
+    line.click();
+    await settle();
     expect(shown().includes("x".repeat(500)), "a message of 500 characters in full");
     audit("long subject");
   },
@@ -1079,6 +1082,13 @@ const scenarios = {
     expect(has("Everything is as it was before combining."), "gone back");
     audit("combine, gone back");
     await press("Get latest");
+    await press("Keep both");
+    expect(has("Both kept") && has("This is how the file is now") && has('<Content Include="About.aspx" />') && has("by hand") && buttonNamed("Hide the result"), "the result of keeping both: " + shown().slice(0, 900));
+    audit("combine, the result");
+    await press("Hide the result");
+    expect(!has("This is how the file is now"), "the result does not go");
+    await press("Choose again");
+    expect(buttonNamed("Keep your version") && buttonNamed("Keep both"), "nothing to choose again");
     await press("Keep both");
     expect(has("3 files with two versions") && headline() === "Choose what to keep in 3 files", "one settled: " + shown().slice(0, 300));
     await press("Keep Rohan Iyer's version");
@@ -1300,11 +1310,42 @@ const scenarios = {
     expect(doc.getElementById("who").textContent === "asha-k" && doc.getElementById("repo").textContent === "CampusEvents", "who is here, and which project");
   },
 
+  async bring() {
+    const undo = async () => {
+      await press("Undo changes");
+      await press("Undo changes to 3 files");
+    };
+    await undo();
+    expect(has("Undid the changes to 1 file") && buttonNamed("Bring it back"), "the way back, right there: " + shown().slice(0, 600));
+    audit("undone");
+    await press("Bring it back");
+    expect(has("Brought back 2 files.") && !buttonNamed("Bring it back"), "it is back: " + shown().slice(0, 600));
+    audit("brought back");
+    // Two were changed since.
+    let asked = 0;
+    answer = (p) => (p === "/api/bring" && !asked++ ? says({ files: 2, ask: [{ path: "a.go", what: "It was changed after the undo.", back: "Bring the earlier one back" }, { path: "Gone.aspx", what: "You had deleted it before the undo, and it was changed since.", back: "Delete it again" }] })
+      : p === "/api/bring" && asked === 2 ? says({ problem: { what: "Another program has files open.", safe: "Nothing was changed.", next: "Close them there, then try again." } }, 409) : null);
+    await undo();
+    await press("Bring it back");
+    expect(headline() === "Which ones do you want to keep?" && buttonNamed("Keep all of them as they are") && has("Delete it again"), "the question: " + shown().slice(0, 600));
+    audit("bring back, the question");
+    const radios = doc.body.querySelectorAll("#task input");
+    radios[1].checked = true;
+    radios[1].dispatch("change");
+    await settle();
+    expect(buttonNamed("Bring back 1 file"), "the button names the number: " + shown().slice(0, 400));
+    await press("Bring back 1 file");
+    expect(has("Another program has files open.") && buttonNamed("Bring back 1 file"), "a refusal keeps the answers");
+    audit("bring back, refused");
+    await press("Bring back 1 file");
+    expect(has("Brought back 1 file.") && mainAct() === "Save checkpoint", "done: " + shown().slice(0, 400));
+  },
+
   async waits() {
     let open = null;
     const hold = new Promise((done) => { open = done; });
     // Slow: the outline of what comes, with what is being done.
-    answer = async (p) => (p.startsWith("/api/history") ? hold.then(() => says({ commits: [], more: false })) : p.startsWith("/api/activity") ? says({ entries: [], unreadable: 0 }) : null);
+    answer = async (p) => (p.startsWith("/api/history") ? hold.then(() => says({ events: [], failed: [], unreadable: 0, more: false })) : null);
     loc.hash = "#history";
     await until("the outline", () => doc.body.querySelector("#events .outline"));
     expect(has("Still reading the history.") && doc.body.querySelector("#events .waiting").getAttribute("aria-busy") === "true", "nothing says what it waits for");
@@ -1322,14 +1363,34 @@ const scenarios = {
     expect(has("The history could not be read.") && buttonNamed("Try again"), "a history that fails");
     audit("history, failing");
     const now = Date.now() / 1000;
-    const commits = [["1111", true, "Registration page", 60, 1], ["2222", false, "Contact page", 120, 1], ["3333", false, "Combined two versions", 90000, 2]].map(([id, mine, subject, ago, parents]) => ({ id: id + "aaaa", short: "", mine, author: mine ? "Asha" : "Rohan", subject, when: now - ago, parents, waits: id === "1111" }));
-    answer = (p) => (p.startsWith("/api/history") ? says({ commits, more: false }) : p.startsWith("/api/branches") ? says({ branches: [{ name: "main", current: true, remote: false, ahead: 1, behind: 0, head: "1111aaaa" }], default: "main" })
-      : p === "/api/undo" ? says({ text: "Registration page", said: "Took back \u201cRegistration page\u201d", lines: [] })
-      : p.startsWith("/api/activity") ? says({ entries: [{ time: new Date((now - 59) * 1000), op: "save", summary: "Saved a checkpoint.", files: [], reversible: "yes" }, { time: new Date((now - 100) * 1000), op: "get", summary: "Got the latest.", files: [], reversible: "yes" }], unreadable: 0 }) : null);
+    const did = (time, who, what, more) => ({ time: now - time, who, what, checkpoint: false, rows: [], ...more });
+    const events = [did(60, "You", "Registration page", { checkpoint: true, id: "1111aaaa", shared: "no", undo: "1111aaaa" }),
+      did(100, "This PC", "Undid the changes to 2 files", { bring: "20270105-abc", rows: [{ id: "a", name: "Register page", files: ["Register.aspx", "Register.aspx.cs"], short: "Register.aspx, Register.aspx.cs" }] }),
+      did(120, "Rohan Iyer", "Contact page", { checkpoint: true, id: "2222aaaa", shared: "yes", new: true }),
+      did(130, "This PC", "Got 1 checkpoint from Rohan Iyer"),
+      did(90000, "Rohan Iyer", "x".repeat(300), { checkpoint: true, id: "3333aaaa", shared: "yes" })];
+    let reads = 0;
+    answer = (p) => (p.startsWith("/api/history") ? says({ events, failed: [], unreadable: 0, more: false })
+      : p.startsWith("/api/event?id=2222") ? (reads++, says(reads === 1 ? { problem: { what: "It could not be read." } } : { rows: [{ id: "c", name: "Contact page", files: ["Contact.aspx"], short: "Contact.aspx" }], first: false }, reads === 1 ? 500 : 200))
+      : p === "/api/undo" ? says({ text: "Registration page", said: "Took back \u201cRegistration page\u201d", lines: [] }) : null);
     await press("Try again");
-    const events = doc.body.querySelectorAll(".event").map((e) => e.textContent.replace(/^\d\d:\d\d/, ""));
-    expect(JSON.stringify(events) === JSON.stringify(["YouRegistration pageNot uploaded yetUndo", "This PCGot the latest", "RohanContact page", "RohanCombined two versions"]), "the events: " + JSON.stringify(events));
+    const seen = doc.body.querySelectorAll(".event").map((e) => e.textContent.replace(/^\d\d:\d\d/, ""));
+    expect(JSON.stringify(seen) === JSON.stringify(["YouRegistration pageNot uploaded yetUndo", "This PCUndid the changes to 2 filesBring them back", "Rohan IyerContact page", "This PCGot 1 checkpoint from Rohan Iyer", "Rohan Iyer" + "x".repeat(120) + "\u2026"]), "the events: " + JSON.stringify(seen));
     audit("history");
+    // A line opens in place, and says what can be done about it.
+    const line = (what) => doc.body.querySelectorAll("button.what").find((b) => b.textContent === what);
+    line("Contact page").click();
+    await settle();
+    expect(has("It could not be read.") && buttonNamed("Try again"), "a line that fails");
+    await press("Try again");
+    expect(line("Contact page").getAttribute("aria-expanded") === "true" && has("Contact.aspx") && has("On GitHub.") && buttonNamed("Undo with a new checkpoint"), "an open checkpoint: " + shown().slice(0, 600));
+    line("Undid the changes to 2 files").click();
+    await settle();
+    expect(has("Register.aspx, Register.aspx.cs"), "an open action");
+    audit("history, open");
+    line("Contact page").click();
+    await settle();
+    expect(!buttonNamed("Undo with a new checkpoint") && reads === 2, "it does not close, or was read " + reads + " times");
     await press("Undo");
     await until("Work, with what was taken back", () => has("Took back") && mainAct() === "Save checkpoint");
     audit("taken back in History");

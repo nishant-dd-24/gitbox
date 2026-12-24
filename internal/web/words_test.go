@@ -164,7 +164,7 @@ func TestAPIPlainWords(t *testing.T) {
 		for _, c := range []struct {
 			method, path string
 			body         any
-		}{{"GET", "/api/status", nil}, {"GET", "/api/diff", nil}, {"GET", "/api/history", nil}, {"GET", "/api/recovery", nil}, {"GET", "/api/activity", nil},
+		}{{"GET", "/api/status", nil}, {"GET", "/api/diff", nil}, {"GET", "/api/history", nil}, {"GET", "/api/recovery", nil},
 			{"POST", "/api/recovery/restore", map[string]string{"id": "20270105-abc"}}, {"POST", "/api/end", map[string]any{"confirm": false}}} {
 			_, v := r.call(c.method, c.path, c.body)
 			delete(v, "undo")

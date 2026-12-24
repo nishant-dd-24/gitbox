@@ -152,6 +152,9 @@ func (a *API) got(mv *gitop.Moved, l *gitop.Log) *result {
 	default:
 		r.Said += " from " + who
 	}
+	if a.managed() {
+		r.Undo = back(mv.New, mv.Old)
+	}
 	if a.plain() {
 		const most = 3
 		var names []string
