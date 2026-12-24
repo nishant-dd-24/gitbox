@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nishant-dd-24/gitbox/internal/activity"
 	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/uiview"
@@ -68,6 +69,17 @@ func studentFiles(n int) []gitop.File {
 	return out
 }
 
+// datedRecovery has a copy that was made at a known time, just before what
+// the history says.
+type datedRecovery struct {
+	uiview.Recovery
+	at time.Time
+}
+
+func (d datedRecovery) State() (*uiview.RecoveryState, error) {
+	return &uiview.RecoveryState{Snapshots: []uiview.Snapshot{{ID: "20270105-abc", When: d.at, Why: "kept before changes were undone", Summary: "2 files", Usable: true}}}, nil
+}
+
 // The page in a real browser (F-09): testdata/browsercheck.mjs opens it in
 // an installed Chrome or Edge. Without one, or without Node, the test is
 // skipped and says so, unless GITBOX_TEST_REQUIRE names "browser", as in CI.
@@ -106,7 +118,24 @@ func TestPageInABrowser(t *testing.T) {
 		r := newAPIRig(t, func(o *Options) {
 			ws := o.App.(*fakeWS)
 			ws.st.Files = studentFiles(files)
-			ws.hist = &gitop.Log{Commits: []gitop.Commit{{ID: "eeeeeeeeeeee", Subject: "Event list with dates", Author: "Rohan Iyer", When: 1767600000}, {ID: "ffffffffffff", Subject: strings.Repeat("a long message ", 33), Author: "Asha Kulkarni", When: 1767500000}}}
+			ago := func(d time.Duration) int64 { return time.Now().Add(-d).Unix() }
+			ws.head = "eeeeeeeeeeee"
+			ws.hist = &gitop.Log{Commits: []gitop.Commit{
+				{ID: "eeeeeeeeeeee", Parents: []string{"a"}, Subject: "Registration page with a check of the email address", Author: "Asha Kulkarni", When: ago(10 * time.Minute)},
+				{ID: "dddddddddddd", Parents: []string{"a"}, Subject: "छात्र पंजीकरण का पन्ना", Author: "Asha Kulkarni", When: ago(50 * time.Minute)},
+				{ID: "cccccccccccc", Parents: []string{"a"}, Subject: "Contact page", Author: "Rohan Iyer", When: ago(100 * time.Minute)},
+				{ID: "bbbbbbbbbbbb", Parents: []string{"a"}, Subject: "Event list with dates", Author: "Asha Kulkarni", When: ago(25 * time.Hour)},
+				{ID: "aaaaaaaaaaaa", Parents: []string{"a"}, Subject: "Colours and logo", Author: "Padmanabhan Venkataraghavan", When: ago(26 * time.Hour)},
+				{ID: "ffffffffffff", Subject: strings.TrimSpace(strings.Repeat("a long message ", 33)), Author: "Asha Kulkarni", When: 1766500000}}}
+			r := o.Recovery
+			o.Recovery = datedRecovery{r, time.Now().Add(-31 * time.Minute)}
+			o.Activity = func(int) ([]activity.Entry, int, error) {
+				return []activity.Entry{
+					{Op: "save", Summary: "Saved a checkpoint.", Branch: "main", Files: []string{"CampusEvents/Register.aspx"}, Where: activity.Local, Reversible: activity.Reversible, Undo: "Undo its changes with revert, or, before uploading, go back with reset.", Time: time.Now().Add(-10*time.Minute + 2*time.Second)},
+					{Op: "discard", Summary: "Undid the changes to 2 files.", Files: []string{"CampusEvents/Site.Master"}, Where: activity.Local, Reversible: activity.Partly, Undo: "A recovery snapshot of them is kept.", Time: time.Now().Add(-31*time.Minute + 3*time.Second)},
+					{Op: "get", Summary: "Got the latest from GitHub: 1 checkpoint.", Branch: "main", Where: activity.Local, Reversible: activity.Reversible, Time: time.Now().Add(-90 * time.Minute)},
+				}, 0, nil
+			}
 			if linux {
 				return
 			}

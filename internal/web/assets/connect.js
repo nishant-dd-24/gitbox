@@ -170,7 +170,7 @@ export function signOutButton() {
     }
     S.signingOut = false;
     gotBackup(b || S.state.backup);
-    if (S.view === "workbench") loadStatus();
+    if (S.view === "work") loadStatus();
   }, "small");
   out.disabled = S.ending;
   return out;

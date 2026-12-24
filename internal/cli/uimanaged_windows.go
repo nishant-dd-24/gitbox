@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -12,8 +13,10 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/courier"
+	"github.com/nishant-dd-24/gitbox/internal/managed"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/tui"
+	"github.com/nishant-dd-24/gitbox/internal/uistate"
 	"github.com/nishant-dd-24/gitbox/internal/version"
 	"github.com/nishant-dd-24/gitbox/internal/web"
 )
@@ -82,10 +85,16 @@ func (s *managedSession) web(ctx context.Context, stop func(), opts *Options, se
 	if hasPeople() {
 		idle, since = set.idle, sinceInput
 	}
+	var prefs func() (uistate.Prefs, bool)
+	var savePrefs func(uistate.Prefs) error
+	if root, err := managed.Root(); err == nil {
+		prefs, savePrefs = prefsIn(root, s.whoIsHere, s.env)
+	}
 	return serveWeb(ctx, opts, env, s.Project.Repo, base, web.Options{
 		Idle: idle, SinceInput: since,
 		Repo: s.Project.Repo, Version: version.String(), App: a,
-		Level: set.level, LevelChosen: set.chosen, SaveLevel: set.save, Explain: set.explain,
+		// The level is each student's own, not the Windows account's (D-087).
+		Level: set.level, LevelChosen: set.chosen, Prefs: prefs, SavePrefs: savePrefs, Explain: set.explain,
 		Trusted: s.view(), Watch: func() (string, error) { return a.Seen(ctx) }, Editor: editorOf(a),
 		Activity: s.readHistory, Recovery: s.recovery(s.env),
 		Sandbox: noSandbox, End: stop, Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
@@ -111,6 +120,20 @@ func (s *managedSession) web(ctx context.Context, stop func(), opts *Options, se
 		// The page itself offers the sign-in first (W-06): a code that
 		// nobody asked for would run out unseen.
 	})
+}
+
+// whoIsHere is the number of the GitHub account that is signed in, "" for
+// nobody: a name on the checkpoints alone may be from the last time.
+func (s *managedSession) whoIsHere() string {
+	if s.backupState().Account == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.account == nil {
+		return ""
+	}
+	return strconv.FormatInt(s.account.ID, 10)
 }
 
 // otherHistory is the folder of the project in which another program made a

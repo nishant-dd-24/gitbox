@@ -34,6 +34,7 @@ var uiReaders = map[string]bool{
 var presentation = map[string]bool{
 	"internal/app": true, "internal/uistate": true, "internal/cli": true,
 	"internal/tui": true, "internal/web": true,
+	"internal/uiview": true, // the words of a state and its next step, for all interfaces (W-02)
 }
 
 var uiNames = map[string]bool{"UI": true, "Experience": true, "Explanations": true}

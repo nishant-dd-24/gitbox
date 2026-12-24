@@ -4,7 +4,7 @@
 
 import { S, el, byId, update, button, api } from "./core.js";
 import { plural, lab, plain, beginner, managedMode } from "./words.js";
-import { problem, lines, setMain, sign, working, focusHeading } from "./parts.js";
+import { problem, lines, setMain, sign, working, waiting, focusHeading } from "./parts.js";
 import { signIn, putOff, bring, drop, dropTask } from "./connect.js";
 import { drawFacts, saveInEditor } from "./facts.js";
 import { drawChanges, loadCounts } from "./rows.js";
@@ -14,7 +14,7 @@ import { goSettle, finishCombining } from "./combine.js";
 export function drawWork() {
   setMain(el("div", { class: "work" },
     el("section", { class: "task", id: "task", "aria-labelledby": "headline", onpointerleave: () => { S.over = false; if (S.waits) drawTask(); } },
-      el("div", { class: "lead", "data-key": "lead" }, el("h1", { id: "headline", text: S.state.repo.split("/").pop() }), el("p", { text: "Reading the project." }))),
+      el("div", { class: "lead", "data-key": "lead" }, el("h1", { id: "headline", text: S.state.repo.split("/").pop() })), waiting(3, "Still reading the project.", loadStatus)),
     el("aside", { class: "where", id: "where", "aria-labelledby": "where-h", hidden: true }),
     el("section", { class: "changes", id: "changes", "aria-labelledby": "changes-h", hidden: true })));
   S.said = "";
@@ -24,7 +24,7 @@ export function drawWork() {
 }
 
 export function drawAll() {
-  if (S.view !== "workbench" || !S.status) return;
+  if (S.view !== "work" || !S.status) return;
   drawTask();
   drawFacts();
   drawChanges();
@@ -40,7 +40,9 @@ export async function loadStatus(done) {
   try {
     st = await api("status");
   } catch (e) {
-    if (seq !== S.statusSeq || S.view !== "workbench" || !byId("task")) return;
+    if (seq !== S.statusSeq || S.view !== "work" || !byId("task")) return;
+    S.status = null; // what was known is not true any more
+    byId("where").hidden = byId("changes").hidden = true;
     update(byId("task"), el("div", { class: "lead", "data-key": "lead" }, el("h1", { id: "headline", text: "Gitbox cannot read the project" })),
       problem(e), el("div", { class: "actions" }, button("Try again", loadStatus, "primary")));
     return;
@@ -72,7 +74,7 @@ export async function loadStatus(done) {
 // What the user's editor has not saved. Typing changes nothing on the
 // disk that Gitbox could watch, so it asks when the page is looked at.
 export async function loadEditor() {
-  if (!S.state || !S.state.editor || S.view !== "workbench") return;
+  if (!S.state || !S.state.editor || S.view !== "work") return;
   try {
     gotEditor(await api("editor"));
   } catch {
@@ -83,20 +85,20 @@ export async function loadEditor() {
 export function gotEditor(r) {
   S.editor = r;
   if (r.next && S.status) S.status.next = r.next;
-  if (S.view === "workbench" && S.status) {
+  if (S.view === "work" && S.status) {
     drawTask();
     drawFacts();
   }
 }
 
 export async function loadDatabases() {
-  if (!S.state || !S.state.databases || S.view !== "workbench") return;
+  if (!S.state || !S.state.databases || S.view !== "work") return;
   try {
     S.databases = (await api("databases")).databases;
   } catch {
     return; // the next look asks again
   }
-  if (S.view === "workbench" && S.status) drawFacts();
+  if (S.view === "work" && S.status) drawFacts();
 }
 
 // ---- The task: one headline, one sentence, one main button. ----
@@ -135,7 +137,7 @@ export function drawTask() {
   S.waits = S.pressed = false;
   S.mainWas = main;
   const task = S.review ? reviewTask(S.review) : S.undoing ? undoTask() : S.dropping ? dropTask() : stateTask(n);
-  update(box, told(), ...task);
+  update(box, told(), ...task, S.review || S.undoing || S.dropping ? null : hint(n.hint));
   if (!S.review && !S.undoing && !S.dropping) document.title = n.title || "Gitbox";
   const said = [S.told && S.told.said, byId("headline").textContent].filter(Boolean).join(". ") + ".";
   if (S.said && S.said !== said) byId("live").textContent = said;
@@ -152,6 +154,22 @@ function told() {
     el("p", { class: "said" }, sign("ok"), el("span", { dir: "auto", text: t.said + (t.undo ? "" : ".") }), undo),
     t.problem ? problem(t.problem) : null,
     t.lines.length ? lines(t.lines) : null);
+}
+
+// hint is what somebody new is told once. Those that no step of theirs ends
+// can be closed.
+function hint(h) {
+  if (!h) return null;
+  return el("div", { class: "hint", "data-key": "hint:" + h.id }, el("p", { text: h.text }), !h.close ? null : button("Got it", async () => {
+    S.status.next.hint = null;
+    drawTask();
+    focusHeading(byId("task"));
+    try {
+      await api("hint", { id: h.id });
+    } catch {
+      return; // it comes once more
+    }
+  }, "quiet small"));
 }
 
 async function takeBack() {
@@ -185,7 +203,8 @@ function stateTask(n) {
       b.disabled = !!S.doing || !!S.busy || S.ending;
       return b;
     }) : null),
-    means(n.main.do)];
+    means(n.main.do),
+    ["upload", "get", "combine", "bring"].includes(S.doing) ? el("p", { class: "second longer", "data-key": "longer", text: "This can take a few minutes on a slow connection. Leave Gitbox open; you can go on working meanwhile." }) : null];
 }
 
 const doingWords = { save: "Saving\u2026", upload: "Uploading\u2026", get: "Getting the latest\u2026", combine: "Combining\u2026", finish: "Finishing\u2026", bring: "Bringing it back\u2026", connect: "Asking GitHub\u2026" };
@@ -231,8 +250,8 @@ export function showChanges() {
   S.review = null;
   S.undoing = S.dropping = false;
   S.pressed = true;
-  if (S.view !== "workbench") {
-    location.hash = "#workbench";
+  if (S.view !== "work") {
+    location.hash = "#work";
     return;
   }
   drawAll();

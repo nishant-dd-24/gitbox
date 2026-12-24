@@ -20,6 +20,7 @@ import (
 
 // fakeWS stands in for internal/app; it records what was run.
 type fakeWS struct {
+	head    string // of main, as the list of branches has it
 	mu      sync.Mutex
 	st      gitop.Status
 	saved   []string // messages
@@ -205,7 +206,7 @@ func (f *fakeWS) GetLatestNow(ctx context.Context) (*gitop.Moved, *gitop.Log, er
 }
 
 func (f *fakeWS) Branches(ctx context.Context) (*gitop.Branches, error) {
-	return &gitop.Branches{Branches: []gitop.Branch{{Name: "origin/main", Remote: true, Head: "feedfeedfeed"}, {Name: "feature"}, {Name: "main", Current: true, Ahead: 2}}}, nil
+	return &gitop.Branches{Branches: []gitop.Branch{{Name: "origin/main", Remote: true, Head: "feedfeedfeed"}, {Name: "feature"}, {Name: "main", Current: true, Ahead: 2, Head: f.head}}}, nil
 }
 
 func (f *fakeWS) History(ctx context.Context, rev string, limit int) (*gitop.Log, error) {

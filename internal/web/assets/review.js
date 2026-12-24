@@ -45,7 +45,7 @@ function show(rv) {
   S.doing = "";
   S.review = rv;
   S.pressed = true;
-  if (S.view !== "workbench") return;
+  if (S.view !== "work") return;
   drawAll();
   focusHeading(byId("task"));
 }

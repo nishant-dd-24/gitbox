@@ -1,23 +1,14 @@
-// The inspector (spec E), and the preflight before the work (spec A): it
-// fails closed, and the level is presentation.
+// Details: what somebody needs once, and what helps whoever helps. Before the
+// work, where a sandbox is needed, the preflight (spec A): it fails closed,
+// and the level is presentation.
 
-import { S, el, byId, fill, button, api } from "./core.js";
-import { plural, when, beginner } from "./words.js";
+import { S, el, byId, fill, update, button, api } from "./core.js";
+import { plural, when, beginner, managedMode } from "./words.js";
 import { problem, setMain, focusHeading } from "./parts.js";
 import { askEnd, removeOffer } from "./finish.js";
-import { chooseLevel, refreshState, route } from "./main.js";
-
-// levelChoice is the choice of the level where it is no question before the
-// work: it takes effect at once.
-function levelChoice() {
-  return el("fieldset", { id: "levels" },
-    el("legend", { text: "How much should Gitbox show?" }),
-    S.state.levels.map((l) => el("label", { class: "choice" },
-      el("input", { type: "radio", name: "level", value: l.id, checked: l.id === S.state.level, onchange: () => chooseLevel(l.id) }),
-      el("span", { class: "strong", text: l.name }),
-      el("span", { class: "second", text: l.summary }))),
-    el("p", { class: "second small", text: "This changes the words and how much is shown, nothing else." }));
-}
+import { chooseLevel, refreshState, route, setTheme } from "./main.js";
+import { signInButton, signOutButton } from "./connect.js";
+import { copyReport } from "./help.js";
 
 // ---- A. Preflight (spec A): fail closed, level as presentation. ----
 
@@ -50,7 +41,7 @@ export function drawPreflight() {
         cont.disabled = false;
         fill(out, el("p", { class: "ok", text: "Gitbox will use the " + choice + " level." }));
       } else {
-        location.hash = "#workbench";
+        location.hash = "#work";
         route();
       }
     } catch (e) {
@@ -87,8 +78,6 @@ export function drawPreflight() {
   focusHeading(gate);
 }
 
-// ---- B. Device sign-in to GitHub (spec B; no QR, P-ADR-12 waits). ----
-
 function contractRows(c) {
   return el("ul", { class: "checklist" }, c.rows.map((r) => el("li", {},
     el("span", { class: "mark " + (r.enforced ? "ok" : "warn"), text: r.enforced ? "ENFORCED" : "NOT ENFORCED" }),
@@ -111,7 +100,7 @@ function teardownList(tds) {
     })))));
 }
 
-function report() {
+export function report() {
   const st = S.state;
   const out = ["Gitbox " + st.version + " · " + st.repo];
   if (st.trusted) out.push(st.trusted.managed ? "Mode: " + st.trusted.git : "Mode: Trusted, Git as you on " + st.trusted.path);
@@ -131,74 +120,105 @@ function report() {
   return out.join("\n");
 }
 
-export function drawInspector() {
-  const st = S.state;
-  const c = st.contract;
-  const diag = el("div", { role: "status" });
-  if (S.diagnosis) diag.append(el("pre", { class: "log", text: S.diagnosis.lines.join("\n") }), el("p", { class: "when", text: "Checked " + when(S.diagnosis.at) }));
-  const rerun = st.canDiagnose ? button("Re-run security check", async () => {
-    rerun.disabled = true;
-    fill(diag, el("p", { class: "second", text: "Checking this computer." }));
-    try {
-      S.diagnosis = await api("diagnose", {});
-      fill(diag, el("pre", { class: "log", text: S.diagnosis.lines.join("\n") }),
-        S.diagnosis.problem ? el("p", { class: "danger", text: S.diagnosis.problem }) : null,
-        el("p", { class: "when", text: "Checked " + when(S.diagnosis.at) }));
-    } catch (e) {
-      fill(diag, problem(e));
-    }
-    rerun.disabled = false;
-  }) : null;
-  const tables = el("div", { class: "grid2" },
-    el("section", { "aria-labelledby": "prot-h" }, el("h2", { id: "prot-h", text: "Protections" }),
-      c ? contractRows(c) : el("p", { class: "second", text: "No sandbox has been set up; the preflight check says why." })),
-    el("section", { "aria-labelledby": "lim-h" }, el("h2", { id: "lim-h", text: "Limits and network" }),
-      c && c.limits.length ? el("ul", {}, c.limits.map((l) => el("li", { class: "small", text: l }))) : el("p", { class: "second small", text: "None listed." }),
-      el("p", { class: "second small", text: "Each operation's sandbox lasts only as long as the operation, so there are no live meters here; these are what every sandbox gets." })),
-    el("section", { "aria-labelledby": "td-h" }, el("h2", { id: "td-h", text: "Sandboxes taken apart" }), teardownList(st.teardowns)),
-    el("section", { "aria-labelledby": "diag-h" }, el("h2", { id: "diag-h", text: "This computer, checked again" }),
-      diag.childNodes.length ? diag : (diag.append(el("p", { class: "second small", text: "Not checked again in this session." })), diag)));
-  let body = tables;
-  // Managed Mode has no sandbox, so there is nothing to list about one.
-  const managed = !!(st.trusted && st.trusted.managed);
-  if (managed) body = null;
-  // A Trusted session says what it means before anything else.
-  const mode = st.trusted ? el("section", { class: "lines", "aria-labelledby": "mode-h" },
-    el("h2", { id: "mode-h", text: st.trusted.name + ", on " + st.trusted.path }),
-    st.trusted.facts.map((f, i) => el("p", { class: i === st.trusted.facts.length - 1 ? "warn" : "", text: f })),
-    st.trusted.managed ? null : el("p", { text: c ? "Uploads and fetches run in a sandbox (" + st.sandbox + ") that holds only a copy made for them." : "This repository has no GitHub repository, so nothing is uploaded or fetched." })) : null;
-  if (beginner() && !managed) {
-    const on = c ? c.rows.filter((r) => r.enforced).length : 0;
-    const done = st.teardowns.filter((t) => t.destroyed).length;
-    body = el("div", { class: "lines" },
-      st.trusted ? null : el("p", { text: c ? "Each operation runs in its own sandbox (" + st.sandbox + "), which is taken apart when the operation ends." : "No sandbox can start on this computer yet." }),
-      c ? el("p", { text: on + " of " + plural(c.rows.length, "protection") + " are enforced on this computer." }) : null,
-      el("p", { class: st.broken ? "danger" : "", text: plural(done, "sandbox") + " taken apart so far in this session" + (st.broken ? "; " + st.broken + " not fully, which the details below show." : ".") }),
-      el("p", { text: "Network access from a sandbox goes only to the hosts its profile allows." }),
-      el("details", {}, el("summary", { text: "Inspect technical details" }), tables));
-  }
-  // What a student needs once is here, and not on the way to the work.
-  const own = managed ? el("div", { class: "grid2" },
-    el("section", { "aria-label": "How much Gitbox shows" }, levelChoice()),
-    S.state.removable ? el("section", { "aria-labelledby": "off-h" }, el("h2", { id: "off-h", text: "Remove the project from this PC" }), removeOffer()) : null) : null;
-  const log = el("pre", { class: "log", id: "log", text: st.notes.join("\n") || "Nothing logged yet." });
-  const copy = button("Copy report", async () => {
-    try {
-      await navigator.clipboard.writeText(report());
-      copy.textContent = "Report copied";
-    } catch (e) {
-      copy.textContent = "The browser refused; select the log to copy it";
-    }
-  });
-  const pane = el("div", { class: "pane" },
-    el("header", { class: "actions" },
-      el("h1", { class: managed ? null : "mono", text: managed ? "This session" : "ISOLATION CONTRACT · VERIFIED AT " + (c ? when(c.checked) || "an unrecorded time" : "never") }), rerun),
-    mode, own, body,
-    el("section", { "aria-labelledby": "log-h", class: "lines" },
-      el("h2", { id: "log-h", text: "Session log" }),
-      el("p", { class: "second small", text: "What each operation's session wrote. Gitbox never writes tokens or passwords here." }),
-      log, el("div", { class: "actions" }, copy)));
-  setMain(pane);
+// ---- The choices: how much is shown, and how it looks. ----
+
+function choices(id, name, all, now, choose) {
+  return el("fieldset", { id }, el("legend", { class: "visually-hidden", text: name }), all.map((c) => el("label", { class: "choice", "data-key": c.id },
+    el("input", { type: "radio", name: id, value: c.id, checked: c.id === now, onchange: () => choose(c.id) }),
+    el("span", { class: "strong", text: c.name }),
+    c.summary ? el("span", { class: "second", text: c.summary[0].toUpperCase() + c.summary.slice(1) + "." }) : null)));
 }
 
-// ---- F. Ending (spec F; D-069). ----
+const themes = [{ id: "", name: "Same as " }, { id: "light", name: "Light" }, { id: "dark", name: "Dark" }];
+
+async function chooseTheme(theme) {
+  const was = S.state.theme;
+  setTheme(theme);
+  S.themeNote = null;
+  try {
+    S.themeNote = (await api("theme", { theme })).note || null;
+  } catch (e) {
+    setTheme(was);
+    S.themeNote = e.what;
+  }
+  if (S.view === "details") drawDetails();
+}
+
+// ---- The page. ----
+
+const part = (id, title, ...kids) => el("section", { class: "part", "data-key": id, "aria-labelledby": id + "-h" }, el("h2", { id: id + "-h", text: title }), el("div", { class: "body" }, kids));
+
+const fact = (name, value, mono) => el("div", {}, el("dt", { text: name }), el("dd", { class: mono ? "mono" : null, dir: "auto", text: value }));
+
+function github() {
+  const b = S.state.backup;
+  if (!b) return null;
+  return part("github", "GitHub",
+    el("p", { text: b.account ? "You are signed in as " + b.account + "." : "Nobody is signed in to GitHub here." }),
+    el("p", { class: "second", text: b.explain }),
+    el("div", { class: "actions" }, b.signOut ? signOutButton() : b.signIn ? signInButton() : null));
+}
+
+// isolation is what the sandboxes of this computer enforce, and what became
+// of those that ran. Managed Mode has none.
+function isolation() {
+  const st = S.state;
+  const c = st.contract;
+  const checked = (d) => [el("pre", { class: "log", text: d.lines.join("\n") }), d.problem ? el("p", { class: "danger", text: d.problem }) : null, el("p", { class: "second small", text: "Checked " + when(d.at) + "." })];
+  const diag = el("div", { role: "status", class: "lines wide", "data-key": "diag" }, S.diagnosis ? checked(S.diagnosis) : el("p", { class: "second", text: "Not checked again in this session." }));
+  const rerun = st.canDiagnose ? button("Re-run security check", async (ev) => {
+    const b = ev.currentTarget;
+    b.disabled = true;
+    fill(byId("diag"), el("p", { class: "second", text: "Checking this computer." }));
+    try {
+      S.diagnosis = await api("diagnose", {});
+      fill(byId("diag"), checked(S.diagnosis));
+    } catch (e) {
+      fill(byId("diag"), problem(e));
+    }
+    b.disabled = false;
+  }) : null;
+  diag.setAttribute("id", "diag");
+  const full = [
+    part("prot", "Protections", el("p", { class: "second", text: c ? "Checked " + (when(c.checked) || "at an unrecorded time") + "." : "Never checked." }),
+      c ? contractRows(c) : el("p", { class: "second", text: "No sandbox has been set up; the preflight check says why." })),
+    part("lim", "Limits and network",
+      c && c.limits.length ? el("ul", {}, c.limits.map((l) => el("li", { text: l }))) : el("p", { class: "second", text: "None listed." }),
+      el("p", { class: "second", text: "Each operation's sandbox lasts only as long as the operation, so there are no live meters here; these are what every sandbox gets." })),
+    part("td", "Sandboxes taken apart", teardownList(st.teardowns)),
+    part("diagnosis", "This computer, checked again", diag, el("div", { class: "actions" }, rerun))];
+  if (!beginner()) return full;
+  const on = c ? c.rows.filter((r) => r.enforced).length : 0;
+  const done = st.teardowns.filter((t) => t.destroyed).length;
+  return part("iso", "Isolation",
+    st.trusted ? null : el("p", { text: c ? "Each operation runs in its own sandbox (" + st.sandbox + "), which is taken apart when the operation ends." : "No sandbox can start on this computer yet." }),
+    c ? el("p", { text: on + " of " + plural(c.rows.length, "protection") + " are enforced on this computer." }) : null,
+    el("p", { class: st.broken ? "danger" : "", text: plural(done, "sandbox") + " taken apart so far in this session" + (st.broken ? "; " + st.broken + " not fully, which the details below show." : ".") }),
+    el("p", { text: "Network access from a sandbox goes only to the hosts its profile allows." }),
+    el("details", {}, el("summary", { text: "Inspect technical details" }), full));
+}
+
+export function drawDetails() {
+  const st = S.state;
+  const t = st.trusted;
+  const managed = managedMode();
+  const system = managed ? "Windows" : "the system";
+  const view = [el("h1", { text: "Details" }),
+    part("project", "This project",
+      el("dl", { class: "about" }, fact("Name", st.repo.split("/").pop()), t ? fact("Folder", t.path, true) : null, st.repo.includes("/") ? fact("On GitHub", "github.com/" + st.repo, true) : null),
+      st.removable ? removeOffer() : null),
+    github(),
+    part("how", "How much to show", choices("levels", "How much to show", st.levels, st.level, chooseLevel),
+      el("p", { class: "second", text: "This changes the words and how much is shown, nothing else." })),
+    part("look", "How it looks", choices("themes", "How it looks", themes.map((x) => (x.id ? x : { id: "", name: x.name + system })), st.theme || "", chooseTheme),
+      S.themeNote ? el("p", { class: "warn", role: "status", text: S.themeNote }) : null),
+    t ? part("mode", managed ? "How Gitbox works here" : t.name, t.facts.map((f) => el("p", { text: f })),
+      managed ? null : el("p", { text: st.contract ? "Uploads and fetches run in a sandbox (" + st.sandbox + ") that holds only a copy made for them." : "This repository has no GitHub repository, so nothing is uploaded or fetched." })) : null,
+    managed ? null : isolation(),
+    part("support", "For support", el("p", { text: "Gitbox " + st.version.replace(/^gitbox /, "") + ". A report has what happened in this session, and never a password." }),
+      el("details", {}, el("summary", { text: "What happened in this session" }), el("pre", { class: "log", id: "log", text: st.notes.join("\n") || "Nothing yet." })),
+      el("div", { class: "actions" }, copyReport()))];
+  const there = S.view === "details" && byId("details-page");
+  if (there) return update(there, view);
+  setMain(el("div", { class: "page", id: "details-page" }, view));
+}

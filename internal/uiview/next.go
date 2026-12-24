@@ -107,6 +107,44 @@ type Step struct {
 	Other    []Action `json:"other,omitempty"`
 	Facts    []Fact   `json:"facts"`
 	Title    string   `json:"title"` // of the window, the state first
+	Hint     *Hint    `json:"hint,omitempty"`
+}
+
+// Hint is said once to somebody new, when its situation first arises.
+type Hint struct {
+	ID    string `json:"id"`
+	Text  string `json:"text"`
+	Close bool   `json:"close"` // the reader closes it; the others go by themselves
+}
+
+// The four hints, in their order. Each goes when its step is done.
+const (
+	HintStart      = "start"
+	HintCheckpoint = "checkpoint"
+	HintBackup     = "backup"
+	HintGit        = "git"
+)
+
+// HintFor is the hint that fits the state, nil for none. There is never more
+// than one, and none while something has to be decided.
+func HintFor(w Work, s Step, seen func(id string) bool) *Hint {
+	b := w.Backup
+	switch {
+	case s.State == StateChanged && !seen(HintCheckpoint):
+		if w.Last == nil { // the sentence says it already
+			return nil
+		}
+		return &Hint{ID: HintCheckpoint, Text: "A checkpoint keeps your project as it is now, so that you can come back to it."}
+	case s.State != StateChanged && s.State != StateReady && s.State != StateDone && s.State != StateAhead:
+		return nil
+	case (s.State == StateReady || s.State == StateDone) && !seen(HintStart):
+		return &Hint{ID: HintStart, Text: "Work in Visual Studio as always, and save there with Ctrl+S. Come back here to save a checkpoint."}
+	case b != nil && b.Safe() && !b.All && !seen(HintBackup):
+		return &Hint{ID: HintBackup, Text: "\u201cBacked up\u201d means that it is safe on GitHub. Your team does not get it until you upload it.", Close: true}
+	case w.Editor != nil && w.Editor.Silent == "" && seen(HintCheckpoint) && !seen(HintGit):
+		return &Hint{ID: HintGit, Text: "Visual Studio has a Git menu of its own. You do not need it; Gitbox does that part.", Close: true}
+	}
+	return nil
 }
 
 // The words of buttons that a word test may still change (roadmap, Q2).

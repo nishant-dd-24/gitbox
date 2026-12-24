@@ -222,6 +222,7 @@ function parse(html, into) {
 }
 
 const doc = {
+  documentElement: new Element("html"),
   activeElement: null,
   body: new Element("body"),
   createElement: (t) => new Element(t),
@@ -254,13 +255,20 @@ const clip = [];
 let inflight = 0;
 let dead = false; // Gitbox does not answer
 let fast = false; // waits of a second and more are cut to a twentieth
+let answer = null; // answers some requests in the place of Gitbox
+const says = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
+let state = null; // what the page was told last: is it a student's?
 async function pageFetch(p, opt = {}) {
   if (dead) throw new TypeError("Failed to fetch");
+  const instead = answer && await answer(p, opt);
+  if (instead) return instead;
   const headers = { ...(opt.headers || {}), Cookie: cookie };
   if (opt.method === "POST") headers.Origin = base;
   inflight++;
   try {
-    return await fetch(base + p, { ...opt, headers });
+    const r = await fetch(base + p, { ...opt, headers });
+    if (p === "/api/state" && r.ok) state = await r.clone().json();
+    return r;
   } finally {
     inflight--;
   }
@@ -364,13 +372,14 @@ const has = (s) => shown().includes(s);
 // audit runs after every step: what any view must hold (spec §5, §6).
 function audit(step) {
   // A student does not know what a terminal is (UX-23).
-  if (doc.getElementById("isolation").textContent.startsWith("Managed Mode") && /terminal/i.test(shown())) failures.push(scenario + ": " + step + ": the page speaks of a terminal");
+  const managed = !!(state && state.trusted && state.trusted.managed);
+  if (managed && /terminal/i.test(shown())) failures.push(scenario + ": " + step + ": the page speaks of a terminal");
   // Nor what Git calls things (F-07; the list is that of words_test.go). The
-  // Inspector may, and so may what is behind "Details", and names of files.
-  if (doc.getElementById("isolation").textContent.startsWith("Managed Mode") && doc.getElementById("level").value === "beginner" && hash !== "#inspector") {
-    const skip = (n) => n.tagName === "DETAILS" || n.tagName === "TEXTAREA" || n.id === "isolation" || n.id === "ledger" || /\b(name|dir|mono|path|commit|t|n|f)\b/.test(n.className || "") || (n.hidden === true);
+  // Details may, and so may what is behind "Details", and names of files.
+  if (managed && state.plain && hash !== "#details") {
+    const skip = (n) => n.tagName === "DETAILS" || n.tagName === "TEXTAREA" || n.id === "ledger" || /\b(name|dir|mono|path|commit|t|n|f)\b/.test(n.className || "") || (n.hidden === true);
     const read = (n) => n.childNodes.map((c) => (c.nodeType === 3 ? c.data : skip(c) ? "" : read(c))).join(" ");
-    const said = read(doc.body).replace(/"Create Git Repository"/g, "");
+    const said = read(doc.body).replace(/"Create Git Repository"|its own Git menu/gi, "").replace(/Visual Studio has a Git menu/g, "");
     const w = said.match(/.{0,60}\b(git|origin\/\S*|HEAD|staged|tracked|untracked|diff|hunks?|revert(ed)?|reset|amend(ed)?|commit(s|ted)?|snapshots?|sandbox(es)?|repositor(y|ies)|workspaces?|merg(e|es|ed|ing)|conflicts?|branch(es)?|fetch(ed)?|push(ed)?|pull|rebase|abort|recovery strip)\b.{0,60}/i);
     if (w) failures.push(scenario + ": " + step + ": Git's words on a student's page: \"" + w[0].trim() + "\"");
   }
@@ -509,13 +518,21 @@ function parseCompound(s) {
       else if (name === "disabled") { c.tests.push((e) => e.disabled); c.spec = add(c.spec, [0, 1, 0]); }
       else if (name === "checked") { c.tests.push((e) => e.checked); c.spec = add(c.spec, [0, 1, 0]); }
       else if (name === "focus-visible" || name === "focus") { c.tests.push((e, x) => x.focused === e); c.spec = add(c.spec, [0, 1, 0]); }
-      else if (name === "not") {
+      else if (name === "empty") { c.tests.push((e) => !e.childNodes.length); c.spec = add(c.spec, [0, 1, 0]); }
+      else if (name === "first-child") { c.tests.push((e) => !!e.parentNode && e.parentNode.children[0] === e); c.spec = add(c.spec, [0, 1, 0]); }
+      else if (name === "nth-child") c.tests.push(() => false); // only of outlines, which hold no text
+      else if (name === "active") { c.tests.push((e, x) => x.hovered.has(e)); c.spec = add(c.spec, [0, 1, 0]); }
+      else if (name === "is") {
+        const inner = splitTop(arg, ",").map((x) => parseSelector(x.trim()));
+        c.tests.push((e, x) => inner.some((s) => matchSel(e, s, x)));
+        c.spec = add(c.spec, inner[0].spec);
+      } else if (name === "not") {
         const inner = parseSelector(arg);
         c.tests.push((e, x) => !matchSel(e, inner, x));
         c.spec = add(c.spec, inner.spec);
       } else if (name === "has") {
-        const inner = parseSelector(arg);
-        c.tests.push((e, x) => e.querySelectorAll("*").some((d) => matchSel(d, inner, x)));
+        const own = arg.startsWith(">"), inner = parseSelector(arg.replace(/^>\s*/, ""));
+        c.tests.push((e, x) => (own ? e.children : e.querySelectorAll("*")).some((d) => matchSel(d, inner, x)));
         c.spec = add(c.spec, inner.spec);
       } else throw new Error("pseudo-class not handled: :" + name);
     } else throw new Error("selector not handled: " + s);
@@ -676,7 +693,7 @@ async function until(what, f, ms = 3000) {
 }
 
 const scenarios = {
-  // Work, a checkpoint and its way back, undoing, activity, inspector, end.
+  // Work, a checkpoint and its way back, undoing, History, Details, the end.
   async workbench() {
     expect(doc.getElementById("ledger").hidden === false, "the ledger bar is hidden");
     expect(doc.getElementById("isolation").textContent === "Isolated · bwrap", "beginner ledger: " + doc.getElementById("isolation").textContent);
@@ -736,22 +753,38 @@ const scenarios = {
     expect(has("/tmp/restored-20270105-abc"), "where the snapshot was restored");
     audit("snapshot");
     await press("Back to the list");
-    // Activity.
-    expect(has("REMOTE · PUBLISHED") && has("LOCAL · REVERSIBLE"), "reversibility labels");
+    // History: one list by day; a checkpoint and that it was saved are one.
+    expect(doc.title === "History, hello" && has("REMOTE · PUBLISHED") && has("LOCAL · REVERSIBLE"), "reversibility labels");
     expect(has("main (current)") && has("↑2 ↓0"), "the work areas");
     expect(has("1 line of the activity log could not be read and is left out."), "unreadable lines are not counted");
-    audit("activity");
-    await press("Remote");
-    expect(!has("LOCAL · REVERSIBLE") && has("REMOTE · PUBLISHED"), "the Remote filter");
-    await press("All");
-    // Inspector.
-    await go("#inspector");
-    expect(has("Inspect technical details") && has("1 of 2 protections are enforced") && has("0 sandboxes taken apart"), "the beginner's inspector");
+    audit("history");
+    await press("Only checkpoints");
+    expect(!has("REMOTE · PUBLISHED") && has("Old work"), "only the checkpoints");
+    await press("Everything");
+    // Details.
+    await go("#details");
+    expect(doc.title === "Details, hello" && has("Inspect technical details") && has("1 of 2 protections are enforced") && has("0 sandboxes taken apart"), "a beginner's details");
     await press("Re-run security check");
     expect(has("user namespaces"), "the host check's lines");
-    await press("Copy report");
-    expect(clip.some((c) => c.includes("NOT ENFORCED  memory limit")), "the copied report");
-    audit("inspector");
+    await press("Copy a report");
+    expect(clip.some((c) => c.includes("NOT ENFORCED  memory limit")) && buttonNamed("Copied"), "the copied report");
+    audit("details");
+    // Help is at the same place in every view, and Escape closes it.
+    await press("Help");
+    expect(doc.getElementById("help").getAttribute("aria-expanded") === "true" && has("What is a checkpoint?") && has("What does combining do?") && !has("Who can see my backup?") && doc.activeElement.id === "help-h", "help: " + shown(doc.getElementById("help-box")));
+    audit("help");
+    await go("#work");
+    expect(has("What is a checkpoint?"), "help closes by itself");
+    for (const f of winListeners.keydown) f({ key: "Escape", preventDefault() {} });
+    expect(!has("What is a checkpoint?") && doc.activeElement.id === "help", "Escape does not close help");
+    // The first stop leads to what is to do.
+    doc.getElementById("skip").click();
+    expect(doc.activeElement.id === "msg", "the first stop leads to " + doc.activeElement.id);
+    // The old addresses lead to the new places.
+    for (const [old, now] of [["#activity", "nav-history"], ["#inspector", "nav-details"], ["#workbench", "nav-work"]]) {
+      await go(old);
+      expect(doc.getElementById(now).getAttribute("aria-current") === "page", old + " does not lead to " + now);
+    }
     // The level, from the ledger: words change, the sandbox does not.
     const sel = doc.getElementById("level");
     sel.value = "expert";
@@ -759,7 +792,7 @@ const scenarios = {
     await settle();
     await sleep(100);
     await settle();
-    await go("#workbench");
+    await go("#work");
     expect(buttonNamed("Commit") && buttonNamed("Pull") && buttonNamed("Discard changes"), "expert labels");
     expect(doc.getElementById("isolation").textContent.startsWith("bwrap · strict · 1/2 enforced"), "expert ledger: " + doc.getElementById("isolation").textContent);
     expect(buttonNamed("Discard snapshot"), "an expert does not see Discard snapshot");
@@ -811,8 +844,10 @@ const scenarios = {
     await press("Show 110 more");
     expect(doc.body.querySelectorAll("button.row").length === 150 && rowNamed("both.go").textContent.includes("Two versions") && doc.activeElement === doc.body.querySelectorAll("button.row")[40], "all 150");
     audit("150 rows");
-    await go("#activity");
-    expect(shown().includes("x".repeat(300)), "a 500-character commit subject");
+    await go("#history");
+    expect(!shown().includes("x".repeat(200)), "a message of 500 characters takes the whole view");
+    await press("Show all");
+    expect(shown().includes("x".repeat(500)), "a message of 500 characters in full");
     audit("long subject");
   },
 
@@ -838,11 +873,11 @@ const scenarios = {
 
   async teardown() {
     expect(has("1 sandbox not fully taken apart."), "the ledger does not say a sandbox was left");
-    audit("teardown, workbench");
-    await go("#inspector");
+    audit("teardown, Work");
+    await go("#details");
     expect(has("1 sandbox taken apart so far in this session; 1 not fully"), "the beginner's summary of teardowns");
     expect(has("NOT FULLY TAKEN APART") && has("FAILED remove the session directory") && has("device or resource busy") && has("(3 tries)"), "the failed step");
-    audit("teardown, inspector");
+    audit("teardown, details");
     // Another tab ends the session: this one hears it on the stream.
     const { csrf } = await (await fetch(base + "/api/session", { headers: { Cookie: cookie } })).json();
     const res = await fetch(base + "/api/end", { method: "POST", headers: { Cookie: cookie, Origin: base, "Content-Type": "application/json", "X-Gitbox-CSRF": csrf }, body: JSON.stringify({ confirm: true }) });
@@ -859,21 +894,21 @@ const scenarios = {
     // Nothing is asked before the work (UX-18).
     expect(!has("PREFLIGHT") && !has("How much should Gitbox show?") && buttonNamed("Save checkpoint") && doc.body.querySelectorAll("button.row").length === 3, "the first page is not the work: " + shown().slice(0, 400));
     expect(doc.getElementById("level-label").hidden, "the level is still in the bar");
-    for (const v of ["#workbench", "#activity", "#inspector"]) {
+    for (const v of ["#work", "#history", "#details"]) {
       await go(v);
-      expect(doc.getElementById("isolation").textContent === "Managed Mode · your own folder", v + ": the bar names the mode");
+      expect(doc.getElementById("isolation").hidden, v + ": the bar names the mode");
       expect(!speaks(), "a sandbox in " + v);
       audit("managed, " + v);
     }
-    expect(has("Managed Mode, on C:") && has("Third fact."), "the Inspector's statements");
-    await press("Copy report");
+    expect(has("How Gitbox works here") && has("C:\\") && has("Third fact."), "what Details says");
+    await press("Copy a report");
     expect(clip.some((c) => c.includes("Mode: Managed: Gitbox's own Git on C:")), "the report names the mode");
-    // The level is chosen in the Inspector, and takes effect at once.
-    expect(has("How much should Gitbox show?"), "no choice of the level");
+    // The level is chosen in Details, and takes effect at once.
+    expect(has("How much to show"), "no choice of the level");
     doc.body.querySelectorAll("input").find((i) => i.getAttribute("value") === "advanced").click();
     await settle();
     expect(doc.body.querySelectorAll("input").find((i) => i.getAttribute("value") === "advanced").checked, "the chosen level is not shown");
-    await go("#workbench");
+    await go("#work");
     expect(buttonNamed("Commit"), "the level has no effect");
   },
 
@@ -1043,22 +1078,22 @@ const scenarios = {
     audit("unsaved, saved");
   },
 
-  // A Trusted session: the bar says so on every view, the Inspector gives
+  // A Trusted session: the bar says so on every view, Details gives
   // the addendum's three statements, the report names the mode.
   async trusted() {
     const iso = () => doc.getElementById("isolation");
-    for (const v of ["#workbench", "#activity", "#inspector"]) {
+    for (const v of ["#work", "#history", "#details"]) {
       await go(v);
       expect(iso().textContent === "Trusted Mode · your own folder" && iso().classList.contains("trusted"), v + ": the bar: " + iso().textContent);
     }
-    expect(has("Trusted Mode, on /home/ada/proj") && has("First fact.") && has("Second fact.") && has("Third fact."), "the Inspector's statements");
+    expect(has("/home/ada/proj") && has("First fact.") && has("Second fact.") && has("Third fact."), "what Details says");
     expect(has("Uploads and fetches run in a sandbox (bwrap, strict profile)"), "where uploads run");
     expect(!has("Each operation runs in its own sandbox"), "an Isolated sentence in Trusted Mode");
-    await press("Copy report");
+    await press("Copy a report");
     expect(clip.some((c) => c.includes("Mode: Trusted, Git as you on /home/ada/proj")), "the report names the mode");
-    audit("trusted, inspector");
-    await go("#workbench");
-    audit("trusted, workbench");
+    audit("trusted, details");
+    await go("#work");
+    audit("trusted, Work");
     expect(doc.activeElement && doc.activeElement.tagName === "H1", "the keyboard goes to the new view's heading");
     // Another program changes files while somebody types: the same box is
     // there, with the keyboard and the text (UX-02).
@@ -1154,8 +1189,8 @@ const scenarios = {
     await press("Save checkpoint");
     expect(headline() === "The checkpoint is not saved yet" && has("Gitbox does not know your name yet") && has("Gitbox goes on with this by itself") && mainAct() === "Sign in to GitHub", "the refusal: " + shown().slice(0, 600));
     audit("refused for want of a name");
-    await go("#activity");
-    await go("#workbench");
+    await go("#history");
+    await go("#work");
     expect(mainAct() === "Sign in to GitHub" && has("Gitbox does not know your name yet"), "the refusal is gone after another view");
     await press("Go back");
     expect(doc.getElementById("msg").value === "Registration page, with a photo", "the refusal took the message away");
@@ -1196,6 +1231,81 @@ const scenarios = {
     expect(has("The project changed after the review. This is how it looks now.") && buttonNamed("Save checkpoint") && !has("Saved “"), "a change after the question: " + shown().slice(0, 600));
     expect(doc.getElementById("review-msg").value === "My own words", "the message is gone: " + doc.getElementById("review-msg").value);
     audit("review again after a change");
+  },
+
+  async hints() {
+    const hint = () => doc.body.querySelectorAll(".hint");
+    const one = (words, close) => expect(hint().length === 1 && hint()[0].textContent.includes(words) && !!buttonNamed("Got it") === close, "the hint is not \"" + words + "\": " + hint().map((h) => h.textContent).join(" | "));
+    // Files changed already, so what comes before that is known.
+    one("A checkpoint keeps your project as it is now", false);
+    audit("hint, checkpoint");
+    await press("Save checkpoint");
+    one("means that it is safe on GitHub", true);
+    await press("Got it");
+    one("Visual Studio has a Git menu of its own", true);
+    audit("hint, Git menu");
+    await press("Got it");
+    expect(hint().length === 0, "a fifth hint");
+    // The look: at once, and from now on in the page as it is sent.
+    await go("#details");
+    const pick = async (v) => {
+      doc.getElementById("themes").querySelectorAll("input").find((i) => i.getAttribute("value") === v).click();
+      await settle();
+    };
+    await pick("dark");
+    expect(doc.documentElement.getAttribute("data-theme") === "dark", "the page is not dark");
+    let sent = await (await fetch(base + "/", { headers: { Cookie: cookie } })).text();
+    expect(sent.includes('<html lang="en" data-theme="dark">'), "the page is sent without the choice: " + sent.slice(0, 80));
+    audit("details, dark");
+    await pick("");
+    sent = await (await fetch(base + "/", { headers: { Cookie: cookie } })).text();
+    expect(!doc.documentElement.hasAttribute("data-theme") && sent.includes('<html lang="en">'), "the page does not follow Windows again");
+    await pick("dark");
+    expect(doc.getElementById("who").textContent === "asha-k" && doc.getElementById("repo").textContent === "CampusEvents", "who is here, and which project");
+  },
+
+  async waits() {
+    let open = null;
+    const hold = new Promise((done) => { open = done; });
+    // Slow: the outline of what comes, with what is being done.
+    answer = async (p) => (p.startsWith("/api/history") ? hold.then(() => says({ commits: [], more: false })) : p.startsWith("/api/activity") ? says({ entries: [], unreadable: 0 }) : null);
+    loc.hash = "#history";
+    await until("the outline", () => doc.body.querySelector("#events .outline"));
+    expect(has("Still reading the history.") && doc.body.querySelector("#events .waiting").getAttribute("aria-busy") === "true", "nothing says what it waits for");
+    audit("history, slow");
+    open();
+    await settle();
+    // Empty: what will be here, and the way to it.
+    expect(has("Your checkpoints will appear here. Save the first one on Work.") && buttonNamed("Go to Work") && !buttonNamed("Everything"), "the empty history: " + shown().slice(0, 500));
+    audit("history, empty");
+    await press("Go to Work");
+    expect(mainAct() === "Save checkpoint", "the button leads to Work");
+    // Failing: why, and again.
+    answer = (p) => (p.startsWith("/api/history") ? says({ problem: { what: "The history could not be read.", safe: "Your files are as they were." } }, 500) : null);
+    await go("#history");
+    expect(has("The history could not be read.") && buttonNamed("Try again"), "a history that fails");
+    audit("history, failing");
+    const now = Date.now() / 1000;
+    const commits = [["1111", true, "Registration page", 60, 1], ["2222", false, "Contact page", 120, 1], ["3333", false, "Combined two versions", 90000, 2]].map(([id, mine, subject, ago, parents]) => ({ id: id + "aaaa", short: "", mine, author: mine ? "Asha" : "Rohan", subject, when: now - ago, parents }));
+    answer = (p) => (p.startsWith("/api/history") ? says({ commits, more: false }) : p.startsWith("/api/branches") ? says({ branches: [{ name: "main", current: true, remote: false, ahead: 1, behind: 0, head: "1111aaaa" }], default: "main" })
+      : p === "/api/undo" ? says({ text: "Registration page", said: "Took back \u201cRegistration page\u201d", lines: [] })
+      : p.startsWith("/api/activity") ? says({ entries: [{ time: new Date((now - 59) * 1000), op: "save", summary: "Saved a checkpoint.", files: [], reversible: "yes" }, { time: new Date((now - 100) * 1000), op: "get", summary: "Got the latest.", files: [], reversible: "yes" }], unreadable: 0 }) : null);
+    await press("Try again");
+    const events = doc.body.querySelectorAll(".event").map((e) => e.textContent.replace(/^\d\d:\d\d/, ""));
+    expect(JSON.stringify(events) === JSON.stringify(["YouRegistration pageNot uploaded yetUndo", "This PCGot the latest", "RohanContact page", "RohanCombined two versions"]), "the events: " + JSON.stringify(events));
+    audit("history");
+    await press("Undo");
+    await until("Work, with what was taken back", () => has("Took back") && mainAct() === "Save checkpoint");
+    audit("taken back in History");
+    // The project itself cannot be read.
+    answer = (p) => (p === "/api/status" ? says({ problem: { what: "The project's folder cannot be read." } }, 500) : null);
+    await go("#details");
+    await go("#work");
+    expect(headline() === "Gitbox cannot read the project" && mainAct(true) !== "" && buttonNamed("Try again") && !has("Where your work is"), "Work, failing: " + shown().slice(0, 300));
+    audit("work, failing");
+    answer = null;
+    await press("Try again");
+    expect(mainAct() === "Save checkpoint", "Work, after trying again");
   },
 
   async signin() {
@@ -1254,8 +1364,9 @@ if (FakeEventSource.last) FakeEventSource.last.close();
 // taken away for this), and a diff's added line must pass.
 {
   const probe = new Element("header");
-  probe.className = "ledger";
+  probe.className = "help";
   const faint = new Element("span"); faint.className = "self-test-faint"; faint.append("too faint");
+  if (!styles) contrast("self-test", []); // the scenario failed before the first look
   styles = [...styles, ...cssRules(".self-test-faint { color: var(--border-strong); }", null, [])];
   const a = new Element("a"); a.setAttribute("href", "#x"); a.append("a link");
   const line = new Element("div"); line.className = "dl add";

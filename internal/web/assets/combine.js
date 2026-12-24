@@ -3,7 +3,7 @@
 
 import { S, el, byId, fill, button, api } from "./core.js";
 import { plural } from "./words.js";
-import { problem, focusHeading } from "./parts.js";
+import { problem, focusHeading, waiting } from "./parts.js";
 import { loadStatus, drawAll } from "./work.js";
 import { tell } from "./review.js";
 
@@ -19,7 +19,7 @@ export async function drawSettle() {
   S.settling = c.conflicts.join("\n");
   if (!c.conflicts.includes(S.settle)) S.settle = c.conflicts[0] || "";
   const slot = el("div", { id: "settle-problem", role: "status" });
-  const open = el("div", { class: "versions-of" }, el("p", { class: "second", text: "Reading both versions." }));
+  const open = el("div", { class: "versions-of" }, waiting(3, "Still reading both versions."));
   fill(box, el("div", { class: "settle" },
     el("h2", { id: "changes-h", "data-settle": "", text: c.conflicts.length ? plural(c.conflicts.length, "file") + " with two versions" : "Every file has one version" }),
     el("div", { class: "lines" }, c.words.map((w, i) => el("p", { class: i ? "second small" : null, text: w }))),

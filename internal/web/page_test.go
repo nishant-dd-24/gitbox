@@ -18,6 +18,7 @@ import (
 
 	"github.com/nishant-dd-24/gitbox/internal/app"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
+	"github.com/nishant-dd-24/gitbox/internal/uistate"
 	"github.com/nishant-dd-24/gitbox/internal/uiview"
 )
 
@@ -35,6 +36,7 @@ func TestPageDrawsEveryView(t *testing.T) {
 	assets, _ := filepath.Abs("assets")
 	script, _ := filepath.Abs("testdata/pagecheck.mjs")
 	long := strings.Repeat("deeply/nested/", 8) + "file-with-a-long-name.go"
+	var kept uistate.Prefs
 	cases := []struct {
 		name  string
 		mod   func(*Options)
@@ -235,6 +237,24 @@ func TestPageDrawsEveryView(t *testing.T) {
 				t.Errorf("checkpoints saved: %q", r.ws.saved)
 			}
 		}},
+		// The page of somebody new: four hints, one at a time, and a look of
+		// their own (W-11, W-12).
+		{name: "hints", mod: func(o *Options) {
+			managedPage(o)
+			o.SaveLevel = nil
+			o.Prefs = func() (uistate.Prefs, bool) { return uistate.Prefs{}, false }
+			o.SavePrefs = func(p uistate.Prefs) error { kept = p; return nil }
+			o.Backup = &app.BackupLink{State: func() app.BackupState {
+				return app.BackupState{Repo: o.Repo, Editor: "Visual Studio", CanSign: true, Account: "asha-k", Time: time.Now(), Branch: "x"}
+			}, SignOut: func(context.Context) error { return nil }, Later: func() {}}
+			o.Editor = o.App.(*fakeWS).editor()
+		}, after: func(t *testing.T, r *apiRig) {
+			if kept.Level != "" || kept.Theme != "dark" || strings.Join(kept.Hints, " ") != "start checkpoint backup git" {
+				t.Errorf("what is kept for the account: %+v", kept)
+			}
+		}},
+		// Slow, empty and failing answers (W-10).
+		{name: "waits", mod: managedPage},
 		{name: "signin", after: nil},
 		{name: "teardown", after: nil},
 	}

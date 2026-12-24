@@ -38,6 +38,20 @@ export function lines(ls) {
   }));
 }
 
+// waiting stands where an answer will be. The style sheet shows the outline
+// after 0.3 seconds, so that nothing blinks, says after 3 seconds what takes
+// so long, and after 10 offers to ask again.
+export function waiting(rows, doing, again) {
+  return el("div", { class: "waiting", "data-key": "waiting", "aria-busy": "true" },
+    el("div", { class: "outline", "aria-hidden": "true" }, Array.from({ length: rows }, () => el("span", {}))),
+    el("p", { class: "second long", role: "status", text: doing }),
+    again ? el("div", { class: "longer actions" }, el("p", { class: "second", text: "It takes longer than usual. Your files are safe meanwhile." }), el("button", { type: "button", onclick: again }, "Ask again")) : null);
+}
+
+// empty says what will be here, and leads to where it comes from.
+export const empty = (text, label, onclick) => el("div", { class: "empty", "data-key": "empty" }, el("p", { class: "second", text }),
+  label ? el("div", { class: "actions" }, el("button", { type: "button", onclick }, label)) : null);
+
 export function setMain(...kids) {
   const m = el("main", { id: "main", class: "view", inert: !!S.closed }, kids);
   byId("main").replaceWith(m);

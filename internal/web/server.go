@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -613,11 +614,27 @@ func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// theme is "light" or "dark" where the user chose one, else "".
+func (s *Server) theme() string {
+	a, ok := s.cfg.API.(interface{ Theme() string })
+	if !ok {
+		return ""
+	}
+	if t := a.Theme(); t == "light" || t == "dark" {
+		return t
+	}
+	return ""
+}
+
 // serve writes one file of the page's; false is none of that name.
 func (s *Server) serve(w http.ResponseWriter, name string) bool {
 	b, err := fs.ReadFile(Assets(), name)
 	if err != nil {
 		return false
+	}
+	if t := s.theme(); t != "" && strings.HasSuffix(name, ".html") {
+		// In the page as it is sent, so that nothing flashes (W-12).
+		b = bytes.Replace(b, []byte(`<html lang="en">`), []byte(`<html lang="en" data-theme="`+t+`">`), 1)
 	}
 	w.Header().Set("Content-Type", contentType(name))
 	w.Write(b)

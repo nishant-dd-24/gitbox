@@ -18,6 +18,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/textsafe"
+	"github.com/nishant-dd-24/gitbox/internal/uistate"
 	"github.com/nishant-dd-24/gitbox/internal/uiview"
 )
 
@@ -64,13 +65,18 @@ type Options struct {
 	Level       string
 	LevelChosen bool
 	SaveLevel   func(level string) error
+	// Prefs, when set, are the choices of whoever is signed in to GitHub, or
+	// of the one who uses this PC; known is false for nobody and for
+	// somebody new. SavePrefs keeps them (D-087).
+	Prefs     func() (p uistate.Prefs, known bool)
+	SavePrefs func(uistate.Prefs) error
 	// Explain shows what each operation does (ui.explanations); what is
 	// lost or set aside is shown either way (D-062).
 	Explain bool
 	// Sandbox says what each operation runs in.
 	Sandbox string
 	// Trusted, when set, is a Trusted Mode session: the page says so in
-	// its top bar on every view, and the Inspector says what it means.
+	// its top bar on every view, and Details says what it means.
 	Trusted *uiview.Trusted
 	// Watch, in Trusted Mode, reads the repository's state and status
 	// (app.App.Seen); the page is told when it changes, as other
@@ -151,6 +157,8 @@ type API struct {
 	plans     map[string]*plan
 	ending    bool
 	draft     string // the message being written, for a page opened again
+	prefs     uistate.Prefs
+	whose     string // the account that prefs are of
 	seen      seen   // what the state in words was made of last
 
 	op   sync.Mutex // one operation at a time, as in the TUI
@@ -192,6 +200,8 @@ func NewAPI(ctx context.Context, o Options) *API {
 	if !config.ValidLevel(a.level) {
 		a.level = config.Beginner
 	}
+	a.o.Level = a.level
+	a.whoIsHere()
 	if o.Watch != nil {
 		every := o.WatchEvery
 		if every <= 0 {
@@ -290,6 +300,7 @@ func (a *API) ShowSignIn(c *SignInCode) {
 // ShowBackup tells the page where the backup to GitHub stands now.
 func (a *API) ShowBackup() {
 	if b := a.backupOut(); b != nil {
+		a.whoIsHere()
 		a.publish("backup", b)
 		a.restate()
 	}
@@ -523,6 +534,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"state":            {"GET", a.state, false},
 		"events":           {"GET", a.events, false},
 		"level":            {"POST", a.setLevel, false},
+		"theme":            {"POST", a.setTheme, false},
+		"hint":             {"POST", a.closeHint, false},
 		"draft":            {"POST", a.setDraft, false},
 		"status":           {"GET", a.status, true},
 		"diff":             {"GET", a.diff, true},
@@ -693,7 +706,7 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 	for _, t := range a.teardowns {
 		tds = append(tds, teardownJSON(t))
 	}
-	broken, signIn, busy, ending, draft := a.broken, a.signIn, a.busy, a.ending, a.draft
+	broken, signIn, busy, ending, draft, theme := a.broken, a.signIn, a.busy, a.ending, a.draft, a.prefs.Theme
 	a.mu.Unlock()
 	blocked := []string{}
 	for _, b := range a.o.Blocked {
@@ -730,6 +743,7 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		"busy":        busy,
 		"ending":      ending,
 		"draft":       draft,
+		"theme":       theme,
 		"labels":      a.labels(level, a.o.Explain),
 		"canDiagnose": a.o.Diagnose != nil,
 		"edit":        editCommand(a.o.EditCommand),
@@ -825,6 +839,8 @@ func (a *API) setLevel(w http.ResponseWriter, r *http.Request) {
 	var saveErr error
 	if a.o.SaveLevel != nil {
 		saveErr = a.o.SaveLevel(in.Level)
+	} else {
+		saveErr = a.choose(func(p *uistate.Prefs) { p.Level = in.Level })
 	}
 	a.mu.Lock()
 	a.level, a.chosen = in.Level, true
@@ -1094,10 +1110,12 @@ type commitJSON struct {
 	Subject string `json:"subject"`
 	Author  string `json:"author"`
 	When    int64  `json:"when"`
+	Mine    bool   `json:"mine"`    // of the one who works here
+	Parents int    `json:"parents"` // more than one: two versions combined
 }
 
 func commitOut(c gitop.Commit) commitJSON {
-	return commitJSON{c.ID, short(c.ID), textsafe.Line(c.Subject, 300), textsafe.Line(c.Author, 100), c.When}
+	return commitJSON{ID: c.ID, Short: short(c.ID), Subject: textsafe.Line(c.Subject, 600), Author: textsafe.Line(c.Author, 100), When: c.When, Parents: len(c.Parents)}
 }
 
 func short(id string) string {
@@ -1122,8 +1140,10 @@ func (a *API) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cs := []commitJSON{}
+	me := a.o.App.Me()
 	for _, c := range l.Commits {
 		o := commitOut(c)
+		o.Mine = me != "" && c.Author == me
 		if a.plain() {
 			o.Short, o.Subject = "", plainSubject(o.Subject)
 		}
@@ -1164,9 +1184,9 @@ func (a *API) branches(w http.ResponseWriter, r *http.Request) {
 // the history says what can be undone, and here nothing: the commands that do
 // it are not for a student.
 var plainUndo = map[string]string{
-	"discard":    "Gitbox made a copy first. Choose the one of that time beside this list, and restore it into a new folder.",
-	"abort":      "Gitbox made a copy first. Choose the one of that time beside this list, and restore it into a new folder.",
-	"bring-back": "Gitbox made a copy first. Choose the one of that time beside this list, and restore it into a new folder.",
+	"discard":    "Gitbox made a copy first. It is one of the copies on this PC, with the same time.",
+	"abort":      "Gitbox made a copy first. It is one of the copies on this PC, with the same time.",
+	"bring-back": "Gitbox made a copy first. It is one of the copies on this PC, with the same time.",
 	"upload":     "Others may already have it. To take a change back, change the files again, save a checkpoint and upload that.",
 }
 
@@ -1380,7 +1400,7 @@ func (a *API) plan(w http.ResponseWriter, r *http.Request) {
 				return nil, err
 			}
 			return &result{Said: "Undid the changes to " + plural(len(p.Files), "file"), Lines: []Line{
-				say("second", "A recovery snapshot of them is kept; to get something back, open Activity, choose the newest one under Recovery snapshots, and restore it into a new folder.")}}, nil
+				say("second", "A recovery snapshot of them is kept; to get something back, open History, choose the newest one under Recovery snapshots, and restore it into a new folder.")}}, nil
 		}
 	case "combine":
 		p, err := a.planCombine(ctx)
@@ -1542,6 +1562,9 @@ func (a *API) run(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := p.run(a.opContext(), in.Text)
 	a.asked(p.op, err)
+	if hint := map[string]string{"save": uiview.HintCheckpoint, "upload": uiview.HintBackup}[p.op]; hint != "" && err == nil {
+		a.sawHint(hint)
+	}
 	if err != nil {
 		// Refused before anything was done, for want of a sign-in: the
 		// review holds for after it. That nothing has changed since is

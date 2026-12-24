@@ -127,9 +127,6 @@ The views of section 3 stay as they are until the tasks of [`docs/product-ux/IMP
   /* Focus: a line, not a shadow, so that high contrast keeps it */
   --focus-width: 2px;
   --focus-offset: 2px;
-
-  /* Until Work is rebuilt (W-03), then it goes */
-  --rail-width: 20rem;         /* 320px */
 }
 
 :root[data-theme="light"] {

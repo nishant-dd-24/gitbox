@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,26 +12,32 @@
 </head>
 <body>
 <div id="closed" class="closed" role="alert" hidden></div>
-<header class="ledger" id="ledger" hidden>
-  <span class="repo" id="repo"></span>
-  <nav aria-label="Views">
-    <ul>
-      <li><a href="#workbench" id="nav-workbench">Workbench</a></li>
-      <li><a href="#activity" id="nav-activity">Activity</a></li>
-      <li><a href="#inspector" id="nav-inspector">Inspector</a></li>
-    </ul>
-  </nav>
-  <span class="isolation" id="isolation"></span>
-  <span class="busy" id="busy" role="status" aria-live="polite"></span>
-  <span class="spacer"></span>
-  <label for="level" id="level-label">Experience <select id="level"></select></label>
-  <button type="button" id="end">End session</button>
+<a class="skip" id="skip" href="#main">Skip to the next step</a>
+<header class="bar" id="ledger" hidden>
+  <div class="in">
+    <span class="repo" id="repo" dir="auto"></span>
+    <nav aria-label="Places">
+      <ul>
+        <li><a href="#work" id="nav-work">Work</a></li>
+        <li><a href="#history" id="nav-history">History</a></li>
+        <li><a href="#details" id="nav-details">Details</a></li>
+      </ul>
+    </nav>
+    <span class="isolation" id="isolation"></span>
+    <span class="busy" id="busy" role="status" aria-live="polite"></span>
+    <span class="gap"></span>
+    <label for="level" id="level-label">Experience <select id="level"></select></label>
+    <button type="button" class="quiet" id="help" aria-expanded="false" aria-controls="help-box">Help</button>
+    <span class="who" id="who"></span>
+    <button type="button" id="end">End session</button>
+  </div>
 </header>
+<section id="help-box" class="help" aria-labelledby="help" hidden></section>
 <div id="strip" class="strip" hidden></div>
 <main id="main" class="view">
   <div class="gate">
     <h1>Gitbox</h1>
-    <p id="loading">Loading the project.</p>
+    <p id="loading" class="wait">Loading the project.</p>
     <noscript><p>This page needs JavaScript, which Gitbox serves from this computer only. Gitbox's other interface, 'gitbox ui', works without it.</p></noscript>
   </div>
 </main>

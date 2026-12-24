@@ -38,7 +38,7 @@ export async function askEnd() {
 export function removeOffer() {
   return S.state.removable ? el("section", { class: "lines" },
     el("p", { text: "Finished with this project here? Gitbox can take it off this PC once GitHub has all of it." }),
-    el("div", { class: "actions" }, button("See what would be removed", askRemove))) : null;
+    el("div", { class: "actions" }, button("See what would be removed", askRemove, "small"))) : null;
 }
 
 // askLeave asks only when something would stay on this PC. The main button
@@ -99,7 +99,7 @@ async function askRemove() {
 }
 
 function keepWorking() {
-  location.hash = "#workbench";
+  location.hash = "#work";
   S.view = "";
   route();
 }

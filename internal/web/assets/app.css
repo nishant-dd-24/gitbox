@@ -3,7 +3,7 @@
 
 /* 100% is the size the student chose in the browser; every rem counts from it. */
 html { background: var(--bg-base); color: var(--ink-primary); font-family: var(--font-sans); font-size: 100%; line-height: var(--leading-body); }
-/* As high as the window: the panes scroll, and what is to do stays in view
+/* As high as the window: the view scrolls, and the bar stays in sight
    (F-01). Only a low or narrow window scrolls as a whole; see the end. */
 body { margin: 0; font-size: var(--text-base); height: 100vh; display: flex; flex-direction: column; }
 h1, h2, h3 { margin: 0; font-weight: var(--weight-semibold); }
@@ -68,24 +68,46 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent-primary
 h1:focus-visible, h2:focus-visible { outline: var(--focus-width) solid var(--accent-primary); outline-color: transparent; }
 .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 
-/* Top ledger bar: what lasts only this session (spec §1). */
-.ledger { background: var(--bg-recessed); border-bottom: var(--border-width) solid var(--border-hairline); min-height: var(--topbar-height);
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--space-4); box-sizing: border-box; }
-.ledger, .strip, .closed { flex: none; }
-.ledger .repo { font-family: var(--font-mono); font-weight: var(--weight-semibold); font-size: var(--text-sm); }
-.ledger nav ul { display: flex; gap: var(--space-1); }
-.ledger nav a { display: block; padding: var(--space-1) var(--space-3); border-radius: var(--radius-control); color: var(--ink-secondary);
+/* The bar: the project, three places, and what belongs to the session. Its
+   edges are those of the page below. */
+.bar { border-bottom: var(--border-width) solid var(--border-hairline); }
+.bar, .help, .strip, .closed { flex: none; }
+/* They keep the same room at both sides as the view that scrolls below. */
+.bar, .help, .strip { overflow: hidden; scrollbar-gutter: stable both-edges; }
+.bar .in, .help .in, .strip .in { box-sizing: border-box; width: 100%; max-width: var(--page-width); margin: 0 auto; padding: 0 var(--space-8); }
+.bar .in { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--topbar-height); padding-block: var(--space-2); }
+.bar .repo { font-weight: var(--weight-semibold); margin-right: var(--space-4); }
+.bar nav ul { display: flex; gap: var(--space-1); }
+.bar nav a { display: flex; align-items: center; box-sizing: border-box; min-height: var(--control-height); padding: 0 var(--space-3); border-radius: var(--radius-control); color: var(--ink-secondary);
   text-decoration: none; font-weight: var(--weight-medium); font-size: var(--text-ui); border: var(--border-width) solid transparent; }
-.ledger nav a:hover { background: var(--bg-hover); color: var(--ink-primary); }
-/* What is chosen has an edge, as a contrast theme shows no tint. */
-.ledger nav a[aria-current="page"] { color: var(--ink-primary); background: var(--bg-base); border-color: var(--border-soft); }
-.ledger .isolation { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--ink-secondary); }
+.bar nav a:hover { background: var(--bg-hover); color: var(--ink-primary); }
+/* What is chosen has an edge in a contrast theme, which shows no tint. */
+.bar nav a[aria-current="page"] { color: var(--ink-primary); background: var(--bg-hover); }
+.bar .gap { flex: 1; }
+.bar .who { color: var(--ink-secondary); font-size: var(--text-ui); margin: 0 var(--space-3); }
+.bar .who:empty { display: none; }
+.bar button.quiet { margin: 0; color: var(--ink-secondary); }
+.bar button.quiet:hover:not(:disabled), .bar button.quiet[aria-expanded="true"] { background: var(--bg-hover); color: var(--ink-primary); }
+.bar .isolation { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--ink-secondary); margin-left: var(--space-2); }
 /* Trusted Mode works on the user's own folder: the bar marks it on every view. */
-.ledger .isolation.trusted { color: var(--ink-primary); font-weight: var(--weight-semibold);
+.bar .isolation.trusted { color: var(--ink-primary); font-weight: var(--weight-semibold);
   border: var(--border-width) solid var(--border-strong); border-radius: var(--radius-control); padding: 0 var(--space-2); }
-.ledger .busy { font-size: var(--text-sm); }
-.ledger .spacer { flex: 1; }
-.ledger label { font-size: var(--text-sm); color: var(--ink-secondary); display: flex; gap: var(--space-1); align-items: center; }
+.bar .busy { font-size: var(--text-sm); }
+.bar .busy:empty { margin-left: calc(-1 * var(--space-2)); }
+.bar label { font-size: var(--text-sm); color: var(--ink-secondary); display: flex; gap: var(--space-1); align-items: center; }
+/* The first stop of the keyboard, seen only while it is there. */
+.skip { position: absolute; z-index: 1; top: var(--space-2); left: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-elevated); box-shadow: var(--shadow-float); font-size: var(--text-ui); font-weight: var(--weight-medium); }
+.skip:not(:focus) { clip-path: inset(50%); }
+
+.help { background: var(--bg-recessed); border-bottom: var(--border-width) solid var(--border-hairline); }
+.help .in { display: grid; gap: var(--space-4); padding-block: var(--space-6); font-size: var(--text-ui); }
+.help header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+.help dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4) var(--space-12); }
+.help dt { font-weight: var(--weight-semibold); }
+.help dd { margin: 0; color: var(--ink-secondary); overflow-wrap: anywhere; max-width: var(--measure-prose); }
+.help-foot { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4) var(--space-12); border-top: var(--border-width) solid var(--border-hairline); padding-top: var(--space-4); color: var(--ink-secondary); }
+.help-foot button { margin-left: var(--space-1); }
+kbd { font: inherit; font-weight: var(--weight-medium); color: var(--ink-primary); }
 
 /* Gitbox no longer answers: said above everything, and what is below can
    neither be used nor read as if it were still true (F-03). */
@@ -95,7 +117,8 @@ h1:focus-visible, h2:focus-visible { outline: var(--focus-width) solid var(--acc
 [inert] { opacity: 0.45; }
 
 /* One entrance per view, opacity and transform only (spec §1). */
-.view { flex: 1 0 auto; height: 0; min-height: 20rem; overflow: auto; display: flex; flex-direction: column; animation: enter var(--duration-view) var(--ease-out); }
+/* Relative, so that what is hidden for the eye stays inside and makes no second scroll bar. */
+.view { position: relative; flex: 1 0 auto; height: 0; min-height: 20rem; overflow: auto; scrollbar-gutter: stable both-edges; display: flex; flex-direction: column; animation: enter var(--duration-view) var(--ease-out); }
 @keyframes enter { from { opacity: 0; transform: translateY(var(--space-1)); } to { opacity: 1; transform: none; } }
 
 /* Gates: preflight, sign-in, ending (spec A, B, F). */
@@ -135,18 +158,24 @@ legend { font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 .qr svg { display: block; width: 100%; }
 .fine { font-size: var(--text-ui); overflow-wrap: anywhere; }
 
-/* Recovery strip (spec C). */
-.strip { background: var(--bg-base); border-bottom: var(--border-width) solid var(--border-hairline); padding: var(--space-2) var(--space-4);
-  display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; }
-.strip p { flex: 1 1 20rem; }
-.strip-text { flex: 1 1 20rem; max-width: var(--measure-prose); display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
+/* Work from a session that was cut off (spec C). */
+.strip { background: var(--bg-recessed); border-bottom: var(--border-width) solid var(--border-hairline); }
+.strip .in { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); align-items: center; padding-block: var(--space-2); font-size: var(--text-ui); }
+.strip p { flex: 1 1 20rem; overflow-wrap: anywhere; }
+.strip button.quiet { margin: 0; }
 
-/* Split panes (spec C, D). */
-.split { flex: 1; display: grid; grid-template-columns: var(--rail-width) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
-.rail { background: var(--bg-base); border-right: var(--border-width) solid var(--border-hairline); display: flex; flex-direction: column; min-height: 0; }
-.pane { background: var(--bg-elevated); min-width: 0; overflow: auto; padding: var(--space-4) var(--space-6); display: grid; align-content: start; gap: var(--space-4); }
-.view > .pane { flex: 1 0 auto; }
-.rail-section { padding: var(--space-3) var(--space-4); display: grid; gap: var(--space-2); border-bottom: var(--border-width) solid var(--border-hairline); }
+/* Before the answer is there: nothing, then the outline of what will come,
+   then what takes so long, then a way on. The times are not motion. */
+.waiting { display: grid; gap: var(--space-4); }
+.outline { display: grid; gap: var(--space-4); animation: appear 1ms linear 300ms both; }
+.outline span { height: var(--icon-size); border-radius: var(--radius-control); background: var(--bg-hover); }
+.outline span:nth-child(3n) { width: 58%; }
+.outline span:nth-child(3n + 2) { width: 76%; }
+.waiting .long, .wait { animation: appear 1ms linear 3s both; }
+.longer { animation: appear 1ms linear 10s both; }
+.wait { animation-delay: 300ms; }
+@keyframes appear { from { visibility: hidden; opacity: 0; } to { visibility: visible; opacity: 1; } }
+.empty { display: grid; gap: var(--space-4); }
 
 /* Work: the task at the left, where the work is at the right, and below the
    task what changed. No cards: the message box is the only box. */
@@ -161,6 +190,8 @@ legend { font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 .next, .asked .actions { gap: var(--space-3) var(--space-4); margin-top: var(--space-2); }
 /* Buttons in one row share one height. */
 .next button, .asked .actions button { min-height: var(--control-height-main); }
+/* Something new is said once, without a ground or a sign of its own. */
+.hint { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-4); font-size: var(--text-ui); color: var(--ink-secondary); }
 .told { display: grid; gap: var(--space-1); margin-bottom: calc(-1 * var(--space-2)); min-width: 0; }
 .told .said { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-ui); overflow-wrap: anywhere; }
 .told .said span { min-width: 0; }
@@ -244,7 +275,7 @@ button.row:hover:not(:disabled) { background: var(--bg-hover); }
 .review label { font-weight: var(--weight-medium); }
 .command { font-family: var(--font-mono); font-size: var(--text-sm); background: var(--bg-recessed); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); }
 
-/* Tables and ledgers (spec D, E). */
+/* Lists. */
 .rows { display: grid; border-top: var(--border-width) solid var(--border-hairline); }
 .rows > li { padding: var(--space-2) 0; border-bottom: var(--border-width) solid var(--border-hairline); display: grid; gap: var(--space-1); }
 .row-head { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); align-items: baseline; }
@@ -254,21 +285,55 @@ button.row:hover:not(:disabled) { background: var(--bg-hover); }
 #rv-said { display: grid; gap: var(--space-2); }
 .when { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
 .filters { display: flex; gap: var(--space-1); }
-.filters button[aria-pressed="true"] { background: var(--accent-subtle); border-color: var(--accent-primary); color: var(--accent-primary); }
+.filters button.quiet { margin: 0; color: var(--ink-secondary); }
+.filters button.quiet[aria-pressed="true"] { background: var(--bg-hover); color: var(--ink-primary); }
+
+/* History: no lines between events, as they follow each other; one below
+   each day. The user's own words are the ones that stand out. */
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-6); }
+.events { display: grid; gap: var(--space-8); align-content: start; }
+.failed { display: grid; gap: var(--space-3); justify-items: start; }
+.day > h2 { font-size: var(--text-ui); padding-bottom: var(--space-2); margin-bottom: var(--space-1); border-bottom: var(--border-width) solid var(--border-hairline); }
+.event { display: grid; grid-template-columns: 3rem 7.5rem minmax(0, 1fr) auto; gap: 0 var(--space-3); align-items: baseline; padding: var(--space-2) 0; font-size: var(--text-ui); }
+.event time { color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
+.event .who { color: var(--ink-secondary); overflow-wrap: anywhere; }
+.event .what { overflow-wrap: anywhere; }
+.event .own { font-weight: var(--weight-medium); }
+.event .do { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: var(--space-1) var(--space-3); }
+.event .more { grid-column: 3 / -1; display: grid; gap: var(--space-1); color: var(--ink-secondary); font-size: var(--text-sm); overflow-wrap: anywhere; min-width: 0; }
+.event .more p:first-child { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); }
+.copies li { padding: var(--space-2) 0; font-size: var(--text-ui); }
+#copies { display: grid; gap: var(--space-8); }
 .branches li { display: flex; gap: var(--space-2); justify-content: space-between; font-size: var(--text-ui); padding: var(--space-1) 0; }
 .branches .b { font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .branches .current { font-weight: var(--weight-semibold); }
-.snaps li { display: grid; justify-items: start; font-size: var(--text-sm); padding: var(--space-1) 0; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--space-6); }
-.grid2 > section { border-top: var(--border-width) solid var(--border-hairline); padding: var(--space-3) 0; display: grid; gap: var(--space-2); align-content: start; }
+/* Details: the name of a part at the left, what it holds at the right. */
+.page .part { display: grid; grid-template-columns: 14rem minmax(0, 1fr); gap: var(--space-4) var(--space-8); padding-top: var(--space-6); border-top: var(--border-width) solid var(--border-hairline); }
+.part .body { display: grid; gap: var(--space-4); min-width: 0; max-width: var(--reading-width); overflow-wrap: anywhere; }
+.part .part { grid-template-columns: minmax(0, 1fr); padding-top: var(--space-4); margin-top: var(--space-4); }
+.part h2 { font-size: var(--text-base); }
+.part .part h2 { font-size: var(--text-ui); }
+.about { margin: 0; display: grid; gap: var(--space-2); }
+.about > div { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 0 var(--space-3); }
+.about dt { color: var(--ink-secondary); }
+.about dd { margin: 0; overflow-wrap: anywhere; }
+.about dd.mono { font-size: var(--text-code); line-height: 1.72; }
+.part .wide { max-width: none; }
+/* A list to choose from needs no boxes: the round button says it. */
+.part .choice, .part .choice:has(input:checked) { border-color: transparent; background: none; padding: 0; }
+.part fieldset { gap: var(--space-3); }
+.part details > .log { margin-top: var(--space-3); }
 .log { font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg-recessed);
   padding: var(--space-2) var(--space-3); border-radius: var(--radius-container); max-height: 20rem; overflow: auto; margin: 0; }
 details > summary { cursor: pointer; color: var(--accent-primary); }
 
 /* Narrower screens: stacked grids, then the 2-tab bar (spec C, 360 wide). */
 @media (max-width: 59.99rem) {
+  .bar .isolation, .bar .busy, .bar label { order: 2; margin-left: 0; }
+  .bar .isolation:not(.trusted) { flex: 1 0 40%; }
   .work { grid-template: "task" "where" "changes" / minmax(0, 1fr); gap: var(--space-8); }
   .where { padding: 0; }
+  .work:has(> .events) { grid-template: "task" "changes" "where" / minmax(0, 1fr); }
   .facts { border-top: var(--border-width) solid var(--border-hairline); }
   .facts li { grid-template-columns: var(--icon-size) 8rem minmax(0, 1fr) auto; border-bottom: var(--border-width) solid var(--border-hairline); align-items: center; }
   .facts li > .k { grid-column: 2; }
@@ -278,12 +343,22 @@ details > summary { cursor: pointer; color: var(--accent-primary); }
   .connect { grid-template-columns: minmax(0, 1fr) 12rem; gap: var(--space-8); }
 }
 @media (max-width: 47.99rem) {
-  .grid2 { grid-template-columns: 1fr; }
-  .pane { padding: var(--space-3) var(--space-4); }
+  /* Two rows: the project and the way out, then the places and Help. */
+  .bar .in { padding: var(--space-2) var(--space-4); }
+  .bar .repo { flex: 1; margin: 0; }
+  .bar .gap, .bar .who { display: none; }
+  .bar nav { order: 1; flex: 1; margin-left: calc(-1 * var(--space-3)); }
+  .bar #help { order: 1; }
+  .help .in, .strip .in { padding-inline: var(--space-4); }
+  .help dl, .help-foot { grid-template-columns: minmax(0, 1fr); }
+  .page .part { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 39.99rem) {
-  .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
-  .rail { border-right: 0; }
+  .event { grid-template-columns: 3rem minmax(0, 1fr); }
+  .event > * { grid-column: 2; }
+  .event > time { grid-column: 1; }
+  .event .do { justify-content: flex-start; }
+  .event .more { grid-column: 2; }
   h1 { font-size: 1.5rem; }
   #msg-hint { flex: 1 0 100%; }
   .work { padding: var(--space-6) var(--space-4) var(--space-12); }
@@ -302,12 +377,15 @@ details > summary { cursor: pointer; color: var(--accent-primary); }
 }
 
 /* A low window, or text at twice its size: the page scrolls as one, so that
-   nothing is squeezed into a pane too small to read. */
+   nothing is squeezed into a view too small to read. */
 @media (max-width: 39.99rem), (max-height: 39.99rem) {
   body { height: auto; min-height: 100vh; }
-  .view, .pane { height: auto; max-height: none; overflow: visible; }
-  .rail, .split { min-height: auto; }
+  .view { height: auto; max-height: none; overflow: visible; }
+  .bar, .help, .strip { overflow: visible; }
 }
+/* So does it with Help open, which is long. */
+body:has(> .help:not([hidden])) { height: auto; min-height: 100vh; }
+body:has(> .help:not([hidden])) > :is(.view, .bar, .help, .strip) { height: auto; max-height: none; overflow: visible; }
 
 /* The facts stay beside a long list, where there is room for all of them. */
 @media (min-width: 60rem) and (min-height: 40rem) {
@@ -320,7 +398,7 @@ details > summary { cursor: pointer; color: var(--accent-primary); }
   svg.i { color: CanvasText; }
   button.quiet, button.row, .composer textarea { border-color: Canvas; }
   .composer textarea:focus-visible { outline-color: Highlight; }
-  .ledger nav a:not([aria-current="page"]) { border-color: Canvas; }
+  .bar nav a:not([aria-current="page"]) { border-color: Canvas; }
   button[aria-pressed="true"], .choice:has(input:checked) { border-color: Highlight; box-shadow: none; text-decoration: underline; }
 }
 

@@ -3,7 +3,7 @@
 
 import { S, el, byId, update, button, api } from "./core.js";
 import { plural, managedMode } from "./words.js";
-import { problem, sign } from "./parts.js";
+import { problem, sign, waiting } from "./parts.js";
 import { act, drawAll, undoWord } from "./work.js";
 import { drawSettle } from "./combine.js";
 
@@ -120,11 +120,11 @@ export async function loadCounts() {
   } catch {
     return; // the rows say less, and nothing wrong
   }
-  if (S.view === "workbench" && S.status === st) drawChanges();
+  if (S.view === "work" && S.status === st) drawChanges();
 }
 
 function body(r, d) {
-  if (!d) return el("p", { class: "second small", text: "Reading what changed." });
+  if (!d) return waiting(2, "Still reading what changed.");
   if (d.problem) return [problem(d.problem), el("div", { class: "actions" }, button("Try again", () => read(r)))];
   const more = d.more > 0 || d.truncated ? el("p", { class: "second small", text: (d.more > 0 ? "And " + plural(d.more, "more line") + "." : "That is not all of it.") + (managedMode() ? " The file itself has all of it." : " 'gitbox git diff' in the terminal shows all of it.") }) : null;
   if (d.places) {

@@ -17,6 +17,8 @@ import (
 // it, and here is what it is told. The page gets it with the status, and as
 // an event when only the backup or the sign-in changed.
 
+var hints = []string{uiview.HintStart, uiview.HintCheckpoint, uiview.HintBackup, uiview.HintGit}
+
 // seen is what the state was made of last, under API.mu.
 type seen struct {
 	work  *uiview.Work // without what is asked anew each time
@@ -95,6 +97,12 @@ func (a *API) step() *uiview.Step {
 		w.Backup = &b
 	}
 	s := uiview.Next(w)
+	if a.plain() {
+		if s.State == uiview.StateChanged {
+			a.sawHint(uiview.HintStart)
+		}
+		s.Hint = uiview.HintFor(w, s, a.hinted)
+	}
 	for _, p := range []*string{&s.Headline, &s.Sentence, &s.Note} {
 		*p = a.words(*p)
 	}

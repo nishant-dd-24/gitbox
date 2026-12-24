@@ -5,8 +5,9 @@ import { plural, managedMode } from "./words.js";
 import { problem, setMain, focusHeading } from "./parts.js";
 import { drawSignIn } from "./connect.js";
 import { drawWork, loadEditor, toMessage } from "./work.js";
-import { loadRecovery, drawActivity } from "./history.js";
-import { drawPreflight, drawInspector } from "./details.js";
+import { loadRecovery, drawHistory } from "./history.js";
+import { drawPreflight, drawDetails } from "./details.js";
+import { drawHelp, showHelp } from "./help.js";
 import { askEnd, drawEnding } from "./finish.js";
 import { openEvents } from "./live.js";
 
@@ -14,9 +15,9 @@ function isolation() {
   const st = S.state;
   const c = st.contract;
   if (st.trusted) {
-    // Trusted and Managed Mode work on the user's own folder; the bar
-    // says so on every view (addendum §6).
-    if (st.trusted.managed) return "Managed Mode · your own folder";
+    // Trusted Mode works on the user's own folder; the bar says so on every
+    // view (addendum §6). In Managed Mode there is no other: Details says it.
+    if (st.trusted.managed) return "";
     if (!c) return "Trusted Mode · your own folder · local only";
     switch (st.level) {
       case "beginner":
@@ -39,16 +40,22 @@ function isolation() {
   }
 }
 
+// middle shortens a long name in its middle: what tells two of them apart is
+// mostly at the end.
+export const middle = (s, n) => (s.length <= n ? s : s.slice(0, Math.ceil(n / 2) - 1) + "\u2026" + s.slice(-Math.floor(n / 2)));
+
 export function drawLedger() {
   const st = S.state;
   byId("ledger").hidden = false;
-  byId("repo").textContent = st.repo;
-  for (const v of ["workbench", "activity", "inspector"]) {
+  const name = managedMode() ? st.repo.split("/").pop() : st.repo;
+  byId("repo").textContent = middle(name, 24); // the whole of it is in Details
+  for (const v of ["work", "history", "details"]) {
     const a = byId("nav-" + v);
     if (S.view === v) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
   byId("isolation").textContent = isolation();
+  byId("isolation").hidden = !isolation();
   byId("isolation").classList.toggle("trusted", !!st.trusted);
   const sel = byId("level");
   if (!sel.options.length) {
@@ -56,20 +63,25 @@ export function drawLedger() {
     sel.addEventListener("change", () => chooseLevel(sel.value));
   }
   sel.value = st.level;
-  byId("level-label").hidden = managedMode(); // the Inspector has it
+  byId("level-label").hidden = managedMode(); // Details has it
   byId("end").onclick = askEnd;
+  byId("help").onclick = () => showHelp(!S.help);
+  byId("who").textContent = st.backup ? middle(st.backup.account, 24) : "";
   drawBusy();
+  drawHelp();
 }
 
 export function drawBusy() {
   const b = byId("busy");
   fill(b);
+  // On Work the button that was pressed says it.
+  if (S.busy && managedMode() && S.view === "work") return;
   if (S.busy) {
     b.append(el("span", { text: "Running: " + S.busy + "." }));
     if (S.lastNote) b.append(" ", el("span", { class: "second", text: S.lastNote }));
   } else if (S.state && S.state.broken > 0) {
     b.append(el("span", { class: "danger", text: plural(S.state.broken, "sandbox") + " not fully taken apart. " }),
-      el("a", { href: "#inspector", text: "See the Inspector" }));
+      el("a", { href: "#details", text: "See Details" }));
   }
 }
 
@@ -82,6 +94,14 @@ export async function chooseLevel(level) {
   } catch (e) {
     fill(byId("busy"), el("span", { class: "danger", text: e.what }));
   }
+}
+
+// setTheme shows the page in light or dark; "" is what Windows has. The
+// server sends the page with it, so this is only for a change (W-12).
+export function setTheme(theme) {
+  S.state.theme = theme;
+  if (theme) document.documentElement.setAttribute("data-theme", theme);
+  else document.documentElement.removeAttribute("data-theme");
 }
 
 // ---- Routing. ----
@@ -100,16 +120,26 @@ export function route() {
     return drawPreflight();
   }
   const v = location.hash.slice(1);
-  S.view = v === "activity" || v === "inspector" ? v : "workbench";
+  S.view = v === "history" || v === "activity" ? "history" : v === "details" || v === "inspector" ? "details" : "work";
   drawLedger();
   if (S.signIn && !S.putOff) {
     drawSignIn();
     if (S.view === "connect") return;
   }
   loadRecovery();
-  if (S.view === "workbench") drawWork();
-  else if (S.view === "activity") drawActivity();
-  else drawInspector();
+  if (S.view === "work") return drawWork();
+  document.title = (S.view === "history" ? "History" : "Details") + ", " + st.repo.split("/").pop();
+  if (S.view === "history") drawHistory();
+  else drawDetails();
+}
+
+// next is what the first stop of the page leads to: where something is to
+// be written or pressed, or the heading if nothing is.
+function next(ev) {
+  ev.preventDefault();
+  const to = byId("msg") || byId("main-act") || byId("main").querySelector("button.primary");
+  if (to && !to.disabled) to.focus();
+  else focusHeading(byId("main"));
 }
 
 async function start() {
@@ -128,6 +158,8 @@ async function start() {
   // The user comes back from the editor to this page.
   window.addEventListener("focus", loadEditor);
   window.addEventListener("keydown", toMessage);
+  window.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && S.help) showHelp(false); });
+  byId("skip").addEventListener("click", next);
   window.addEventListener("hashchange", () => {
     if (S.ending || S.view === "preflight") return;
     route();

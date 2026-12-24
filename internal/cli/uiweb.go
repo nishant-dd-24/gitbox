@@ -17,6 +17,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/config"
 	"github.com/nishant-dd-24/gitbox/internal/runtimedir"
 	"github.com/nishant-dd-24/gitbox/internal/session"
+	"github.com/nishant-dd-24/gitbox/internal/uistate"
 	"github.com/nishant-dd-24/gitbox/internal/version"
 	"github.com/nishant-dd-24/gitbox/internal/web"
 	"github.com/nishant-dd-24/gitbox/internal/workspace"
@@ -46,6 +47,9 @@ func runWeb(ctx context.Context, opts *Options, cfg *config.Config, env Env, set
 		Level: set.level, LevelChosen: set.chosen, SaveLevel: set.save, Explain: set.explain,
 		Diagnose: uiDiagnose(ctx, opts, cfg, env),
 		End:      stop,
+	}
+	if mgr, err := workspace.NewManager(cfg.WorkspaceRoot); err == nil {
+		wo.Prefs, wo.SavePrefs = prefsIn(mgr.StateDir, func() string { return uistate.Here }, senv)
 	}
 	var p *session.Params
 	name := opts.Repo

@@ -197,7 +197,7 @@ func TestAPIPlainWords(t *testing.T) {
 		json.Unmarshal([]byte(l), &v)
 		read("", v)
 	}
-	for _, want := range []string{"Combined two versions", `"line":"3"`, `"state":"changed"`, `"state":"new"`, "choose the newest copy", "Uploaded 2 checkpoints"} {
+	for _, want := range []string{"Combined two versions", `"line":"3"`, `"state":"changed"`, `"state":"new"`, "look at the copy there", "Uploaded 2 checkpoints"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %s in %s", want, got)
 		}

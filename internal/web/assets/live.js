@@ -6,9 +6,9 @@ import { managedMode } from "./words.js";
 import { drawSignIn, signInFailed, asked, gotBackup } from "./connect.js";
 import { loadStatus, drawAll } from "./work.js";
 import { loadRecovery } from "./history.js";
-import { drawInspector } from "./details.js";
+import { drawDetails } from "./details.js";
 import { drawEnding } from "./finish.js";
-import { drawBusy, refreshState, route } from "./main.js";
+import { drawBusy, drawLedger, refreshState, route, setTheme } from "./main.js";
 
 // lostContact is called when the stream of events breaks. A browser goes on
 // trying by itself and says nothing, so the page asks Gitbox directly: after
@@ -114,6 +114,7 @@ export function openEvents() {
   on("signinfailed", signInFailed);
   on("backup", (b) => {
     gotBackup(b);
+    if (!byId("ledger").hidden) drawLedger(); // who is signed in
     if (b.signOut && S.view === "connect" && !S.signIn) drawSignIn();
   });
   on("next", (n) => {
@@ -124,13 +125,14 @@ export function openEvents() {
     S.state.teardowns.push(t);
     if (!t.destroyed) S.state.broken++;
     drawBusy();
-    if (S.view === "inspector") drawInspector();
+    if (S.view === "details") drawDetails();
   });
   on("level", async (level) => {
     if (level === S.state.level) return;
     await refreshState();
     if (S.view !== "end" && S.view !== "preflight") route();
   });
+  on("theme", setTheme);
   on("busy", (what) => {
     const was = S.busy;
     S.busy = what || "";
@@ -139,12 +141,12 @@ export function openEvents() {
     drawAll();
     if (was && !S.busy && !S.ending) {
       loadRecovery();
-      if (S.view === "workbench" && !S.doing) loadStatus();
+      if (S.view === "work" && !S.doing) loadStatus();
     }
   });
   // Trusted Mode: another program changed the repository.
   on("changed", () => {
-    if (S.view === "workbench" && !S.busy && !S.doing && !S.ending) loadStatus();
+    if (S.view === "work" && !S.busy && !S.doing && !S.ending) loadStatus();
   });
   on("ending", () => { if (!S.endAsked) drawEnding(null, false); });
   es.onerror = () => lostContact(3000);
