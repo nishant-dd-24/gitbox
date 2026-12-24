@@ -183,6 +183,11 @@ func TestPageInABrowser(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
 		t.Fatalf("browsercheck: %v, %v\n%s\n%s", runErr, err, out.String(), errb.String())
 	}
+	// Windows starts no browser for a standard user who is signed in over SSH
+	// only. That is no fault of the page.
+	if n := len(res.Failures); n == 1 && !need && strings.Contains(res.Failures[0].Said, "ProcessSingleton") {
+		t.Skipf("the browser cannot run in this Windows session, so how the page looks is not checked here: %s", res.Failures[0].Said)
+	}
 	found := map[string]bool{}
 	for _, f := range res.Failures {
 		found[f.Issue] = true

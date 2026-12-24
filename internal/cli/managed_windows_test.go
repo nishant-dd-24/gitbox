@@ -434,7 +434,7 @@ func TestManagedAfterACrash(t *testing.T) {
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
-	until(t, "the other Gitbox runs", func() bool { return strings.Contains(out.String(), "Press Ctrl-C") })
+	until(t, "the other Gitbox runs", func() bool { return strings.Contains(out.String(), "Leave this window open") })
 	write(t, page, "two")
 	write(t, filepath.Join(pr.GitDir(), "index.lock"), "") // a Git that was cut off
 	c.Process.Kill()
@@ -471,7 +471,7 @@ func TestManagedPageAfterACrash(t *testing.T) {
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
-	until(t, "the other Gitbox runs", func() bool { return strings.Contains(out.String(), "Press Ctrl-C") })
+	until(t, "the other Gitbox runs", func() bool { return strings.Contains(out.String(), "Leave this window open") })
 	write(t, filepath.Join(pr.Folder, "Default.aspx"), "two")
 	c.Process.Kill()
 	c.Wait()
@@ -539,7 +539,7 @@ func askedToClose(t *testing.T, message uintptr) {
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
-	until(t, "the other Gitbox runs", func() bool { return strings.Contains(out.String(), "Press Ctrl-C") })
+	until(t, "the other Gitbox runs", func() bool { return strings.Contains(out.String(), "Leave this window open") })
 	write(t, page, "two")
 	if !tellWindow(c.Process.Pid, message, 1) {
 		c.Process.Kill()
