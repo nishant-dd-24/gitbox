@@ -124,35 +124,37 @@ func (s *managedSession) page(ctx context.Context, stop func(), set webSettings,
 	if root, err := managed.Root(); err == nil {
 		prefs, savePrefs = prefsIn(root, s.whoIsHere, s.env)
 	}
-	return web.Options{
-			Idle: idle, SinceInput: since,
-			Repo: s.Project.Repo, Version: version.String(), App: a,
-			// The level is each student's own, not the Windows account's (D-087).
-			Level: set.level, LevelChosen: set.chosen, Prefs: prefs, SavePrefs: savePrefs, Explain: set.explain,
-			Trusted: s.view(), Watch: func() (string, error) {
-				seen, err := a.Seen(ctx)
-				return s.Project.SecondNear() + "\x00" + seen, err
-			}, Editor: editorOf(a), Open: s.opens(),
-			Activity: s.readHistory, Recovery: s.recovery(s.env),
-			Sandbox: noSandbox, End: s.env.byPage(stop), Browse: openGitHub, Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
-			Before: s.before, Repair: s.repairs(), Size: s.sizeOf,
-			Last: func(ctx context.Context) ([]string, bool) {
-				w := s.finish(ctx)
-				lines := w.lines
-				// The page is what a student looks at when they leave.
-				if out := s.signOff(); out != "" && s.canSign {
-					lines = append(lines[:len(lines):len(lines)], out)
-				}
-				return lines, w.safe
-			},
-		}, func(api *web.API) {
-			s.onBackup(api.ShowBackup)
-			s.showOn(func(c *courier.Code) {
-				api.ShowSignIn(codeOf(c))
-			})
-			// The page itself offers the sign-in first (W-06): a code that
-			// nobody asked for would run out unseen.
-		}
+	wo := web.Options{
+		Idle: idle, SinceInput: since,
+		Repo: s.Project.Repo, Version: version.String(), App: a,
+		// The level is each student's own, not the Windows account's (D-087).
+		Level: set.level, LevelChosen: set.chosen, Prefs: prefs, SavePrefs: savePrefs, Explain: set.explain,
+		Trusted: s.view(), Watch: func() (string, error) {
+			seen, err := a.Seen(ctx)
+			return s.Project.SecondNear() + "\x00" + seen, err
+		}, Editor: editorOf(a), Open: s.opens(),
+		Activity: s.readHistory, Recovery: s.recovery(s.env),
+		Sandbox: noSandbox, End: s.env.byPage(stop), Browse: openGitHub, Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
+		Before: s.before, Repair: s.repairs(), Size: s.sizeOf,
+		Last: func(ctx context.Context) ([]string, bool) {
+			w := s.finish(ctx)
+			lines := w.lines
+			// The page is what a student looks at when they leave.
+			if out := s.signOff(); out != "" && s.canSign {
+				lines = append(lines[:len(lines):len(lines)], out)
+			}
+			return lines, w.safe
+		},
+	}
+	started = func(api *web.API) {
+		s.onBackup(api.ShowBackup)
+		s.showOn(func(c *courier.Code) {
+			api.ShowSignIn(codeOf(c))
+		})
+		// The page itself offers the sign-in first (W-06): a code that
+		// nobody asked for would run out unseen.
+	}
+	return wo, started
 }
 
 func codeOf(c *courier.Code) *web.SignInCode {
