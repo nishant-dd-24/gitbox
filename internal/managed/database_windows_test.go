@@ -51,8 +51,13 @@ $c.Close()`)
 
 // A database goes to another PC as a copy, also while the page runs.
 func TestDatabases(t *testing.T) {
-	if m, _ := filepath.Glob(`C:\Program Files\Microsoft SQL Server\*\Tools\Binn\SqlLocalDB.exe`); len(m) == 0 {
+	m, _ := filepath.Glob(`C:\Program Files\Microsoft SQL Server\*\Tools\Binn\SqlLocalDB.exe`)
+	if len(m) == 0 {
 		t.Skip("LocalDB is not installed")
+	}
+	// The first start in an account can take longer than a connection waits.
+	if out, err := exec.Command(m[len(m)-1], "start", "MSSQLLocalDB").CombinedOutput(); err != nil {
+		t.Logf("starting LocalDB: %v: %s", err, out)
 	}
 	o := newOnline(t)
 	o.teammate("main", map[string]string{"Web/Default.aspx": "<h1>School</h1>\n", "Web/App_Data/Starter.mdf": "in the repository"})
