@@ -81,6 +81,29 @@ func (d datedRecovery) State() (*uiview.RecoveryState, error) {
 	return &uiview.RecoveryState{Snapshots: []uiview.Snapshot{{ID: "20270105-abc", When: d.at, Why: "before you undid changes to 2 files", Summary: "2 files", Usable: true}}}, nil
 }
 
+// browserProfile is a folder for the browser's own files. On Windows the
+// browser's last processes hold some of them for a moment after its end,
+// where t.TempDir would fail the test.
+func browserProfile(t *testing.T) string {
+	dir, err := os.MkdirTemp("", "gitbox-browser-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for end := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+			err := os.RemoveAll(dir)
+			if err == nil {
+				return
+			}
+			if time.Now().After(end) {
+				t.Logf("the browser's folder stays: %v", err)
+				return
+			}
+		}
+	})
+	return dir
+}
+
 // The page in a real browser (F-09): testdata/browsercheck.mjs opens it in
 // an installed Chrome or Edge. Without one, or without Node, the test is
 // skipped and says so, unless GITBOX_TEST_REQUIRE names "browser", as in CI.
@@ -248,7 +271,7 @@ func TestPageInABrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, script)
-	cmd.Env = append(os.Environ(), "GITBOX_BROWSER="+browser, "GITBOX_SCENES="+string(js), "GITBOX_PROFILE="+t.TempDir())
+	cmd.Env = append(os.Environ(), "GITBOX_BROWSER="+browser, "GITBOX_SCENES="+string(js), "GITBOX_PROFILE="+browserProfile(t))
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	runErr := cmd.Run()
