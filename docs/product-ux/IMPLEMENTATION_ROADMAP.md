@@ -326,7 +326,7 @@ From the Start menu to an open project on a page. S-02 is the only task that cha
 **Built on 24 December 2026.** Used by hand on the Windows test PC (Windows 11, Edge, Visual Studio 2022 and 2026), and looked at in Chrome on Linux in both themes, from 360 to 1440 pixels. The decisions are in D-088. Different from what is written below, or still open:
 
 - S-02: a sign-in is good for one project. Somebody who stops a download and chooses another project signs in once more; the page says why. A mistyped address costs nothing.
-- S-02, S-03 were tried against a stand-in for GitHub. A sign-in at the real GitHub on this new way has still to be done once.
+- S-02, S-03: a sign-in at the real GitHub was done on 25 December on the Windows test PC, from Home to the end of the session: the code, a code that ran out, the account's list, a project that the account cannot reach with the message for its owner (S-06), and the sign-out, which GitHub confirmed. The only project on the list was on the PC already, so choosing one from the list and downloading it were tried only against the stand-in.
 - S-03: with an OAuth app instead of a GitHub App there is no list, only the address.
 - S-05: "Open in Visual Studio" stands below the four facts and is never the main button.
 - S-06: the message has a link for the owner only if `auth.app` is in the configuration.
