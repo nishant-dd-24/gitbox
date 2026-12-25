@@ -527,3 +527,15 @@ func TestManagedOpenAgain(t *testing.T) {
 		t.Error("an ID that leaves the folder")
 	}
 }
+
+// `gitbox ui --web` without a project is Home too, as `gitbox` alone.
+func TestHomeCommands(t *testing.T) {
+	for _, args := range [][]string{nil, {"--no-open"}, {"ui", "--web"}, {"ui", "--web", "--ui-port", "8795", "--no-open"}} {
+		if o, err := Parse(args); err != nil || o.Repo != "" || o.TrustedPath != "" || o.Command != CmdRun && o.Command != CmdUI {
+			t.Errorf("%q: %+v %v", args, o, err)
+		}
+	}
+	if _, err := Parse([]string{"ui"}); err == nil {
+		t.Error("the terminal interface needs a project")
+	}
+}

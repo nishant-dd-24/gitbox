@@ -162,7 +162,7 @@ func applyManaged(o *Options, operand *string) error {
 		return usageErr("Managed Mode has no shell to run a command in; your own tools run as they always do")
 	case o.AllowDebugging, o.InstallScripts != "", o.Backend != "", o.Profile != "":
 		return usageErr("Managed Mode has no sandbox, so the options for one do not apply")
-	case *operand == "" && (o.Command == CmdRecover || o.Command == CmdRun):
+	case *operand == "" && (o.Command == CmdRecover || o.Command == CmdRun || o.Command == CmdUI && o.Web):
 		return nil // of all projects, or of the one that the user is asked for
 	case *operand == "" || *operand == "default":
 		return usageErr("Managed Mode needs a project: OWNER/REPO, or the folder it is in. 'gitbox --list' shows those on this PC")
