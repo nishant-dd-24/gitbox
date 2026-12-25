@@ -1268,6 +1268,43 @@ const scenarios = {
     audit("leaving, safe");
   },
 
+  // Ending by itself, while a request is still on its way when Gitbox
+  // forgets the sign-in (lateRequest in page_test.go): its refusal must not
+  // take the page to /login, where nothing answers any more.
+  async endsLate() {
+    await press("End session");
+    await until("the page does not say that Gitbox has stopped", () => has("You can close this window."), 8000);
+    expect(!loc.assigned, "a late refusal takes the page to " + loc.assigned);
+    expect(has("GitHub has your work") && has("GitHub has all your work."), "what the end says: " + shown().slice(0, 500));
+    audit("ended, with a late refusal");
+  },
+
+  // The same for the question whether Gitbox is still there, which the page
+  // asks when its stream of events breaks.
+  async endsBroken() {
+    fast = true;
+    let go;
+    const held = new Promise((r) => { go = r; });
+    const confirms = (p, opt) => p === "/api/end" && JSON.parse(opt.body).confirm;
+    let refusals = 0;
+    answer = (p, opt) => (p === "/api/state" ? (refusals++, new Response(null, { status: 401 })) : confirms(p, opt) ? held.then(() => null) : null);
+    await press("End session");
+    FakeEventSource.last.onerror({});
+    await until("the page does not ask whether Gitbox is there", () => refusals > 0);
+    expect(!loc.assigned, "a broken stream takes the page to " + loc.assigned);
+    answer = null;
+    go();
+    await until("the page does not say that Gitbox has stopped", () => has("You can close this window."), 8000);
+  },
+
+  // The page's sign-in was over before the end was asked for: nothing ends,
+  // and the page goes to sign in again.
+  async endsSignedOut() {
+    answer = (p, opt) => (p === "/api/end" && JSON.parse(opt.body).confirm ? new Response(null, { status: 401 }) : null);
+    await press("End session");
+    await until("the sign-in page does not open", () => loc.assigned === "/login");
+  },
+
   async connectChanged() {
     await press("Not now");
     doc.getElementById("msg").value = "My own words"; doc.getElementById("msg").dispatch("input");

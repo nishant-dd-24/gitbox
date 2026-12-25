@@ -1,7 +1,7 @@
 // Events (SSE): sign-in codes, notes, teardowns, the level, what is running,
 // and the end; and noticing that Gitbox no longer answers.
 
-import { S, el, byId, fill } from "./core.js";
+import { S, el, byId, fill, toSignIn } from "./core.js";
 import { managedMode } from "./words.js";
 import { drawSignIn, signInFailed, asked, gotBackup } from "./connect.js";
 import { loadStatus, drawAll } from "./work.js";
@@ -51,7 +51,7 @@ async function answers() {
   try {
     const r = await fetch("/api/state", { credentials: "same-origin", cache: "no-store", signal: stop.signal });
     // The page took a break: say so, and do not look like a page that works.
-    if (r.status === 401 && managedMode()) location.assign("/login");
+    if (r.status === 401 && managedMode()) toSignIn();
     return r.ok || r.status === 401;
   } catch (e) {
     return false;

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,11 +37,13 @@ func TestPageDrawsEveryView(t *testing.T) {
 	long := strings.Repeat("deeply/nested/", 8) + "file-with-a-long-name.go"
 	var kept uistate.Prefs
 	toOpen := &opener{solutions: []string{"CampusEvents.sln", "tools/Import & Export.sln"}}
+	late := &lateRequest{came: make(chan struct{})}
 	cases := []struct {
 		name  string
 		mod   func(*Options)
 		ws    func(*fakeWS)
 		after func(*testing.T, *apiRig)
+		hold  func(*Server) http.Handler // in front of the server
 	}{
 		{name: "workbench", after: func(t *testing.T, r *apiRig) {
 			if len(r.ws.saved) != 1 || r.ws.saved[0] != "Second try" {
@@ -164,6 +167,26 @@ func TestPageDrawsEveryView(t *testing.T) {
 			}
 			o.Last = func(context.Context) ([]string, bool) { return []string{"GitHub has all your work."}, true }
 		}},
+		// Everything is on GitHub, so it ends without a question, while other
+		// requests are refused because the sign-in is gone already.
+		{name: "endsLate", hold: late.hold, mod: func(o *Options) {
+			ends(o)
+			before, last := o.Before, o.Last
+			o.Before = func(ctx context.Context) Ending { late.leaving.Store(true); return before(ctx) }
+			o.Last = func(ctx context.Context) ([]string, bool) {
+				select { // the session ends once the request is on its way
+				case <-late.came:
+				case <-time.After(5 * time.Second):
+				}
+				return last(ctx)
+			}
+		}, after: func(t *testing.T, r *apiRig) {
+			if !late.refused.Load() {
+				t.Error("no request was refused while the session ended, so this shows nothing")
+			}
+		}},
+		{name: "endsBroken", mod: ends},
+		{name: "endsSignedOut", mod: ends},
 		// Gitbox stops, or only seems to.
 		{name: "lost", mod: func(o *Options) {
 			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact."}, Managed: true}
@@ -331,6 +354,9 @@ func TestPageDrawsEveryView(t *testing.T) {
 			if lerr != nil {
 				t.Fatal(lerr)
 			}
+			if c.hold != nil {
+				srv.srv.Handler = c.hold(srv)
+			}
 			go srv.Serve()
 			t.Cleanup(func() { srv.Close() })
 			base := "http://127.0.0.1:" + strconv.Itoa(srv.Port())
@@ -366,6 +392,35 @@ func TestPageDrawsEveryView(t *testing.T) {
 			}
 		})
 	}
+}
+
+// lateRequest holds the page's request for the recovery copies, once the
+// session is being left, until Gitbox has forgotten the sign-in. On a busy
+// PC that happens by itself.
+type lateRequest struct {
+	leaving, refused atomic.Bool
+	once             sync.Once
+	came             chan struct{}
+}
+
+func (l *lateRequest) hold(s *Server) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if l.leaving.Load() && r.URL.Path == "/api/recovery" {
+			l.once.Do(func() { close(l.came) })
+			for end := time.Now().Add(5 * time.Second); s.signedIn(r) && time.Now().Before(end); {
+				time.Sleep(time.Millisecond)
+			}
+			l.refused.Store(!s.signedIn(r))
+		}
+		s.ServeHTTP(w, r)
+	})
+}
+
+// ends is a student's page with nothing that is only on this PC.
+func ends(o *Options) {
+	managedPage(o)
+	o.Before = func(context.Context) Ending { return Ending{Title: "GitHub has your work", Safe: true} }
+	o.Last = func(context.Context) ([]string, bool) { return []string{"GitHub has all your work."}, true }
 }
 
 // runPage runs one of pagecheck.mjs's scenarios against a running server.

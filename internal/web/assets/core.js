@@ -93,6 +93,14 @@ function morph(old, next) {
 
 export const button = (text, onclick, cls) => el("button", { type: "button", class: cls, onclick }, text);
 
+// toSignIn opens the sign-in page after a refusal for want of a sign-in.
+// While the session ends it stays here: Gitbox forgets the sign-in just
+// before it stops, so a request that was still on its way is refused, and
+// nothing answers at /login any more.
+export function toSignIn() {
+  if (!S.ending && !S.endAsked) location.assign("/login");
+}
+
 // api calls /api/<path>; a body makes it a POST with the CSRF header.
 // A refusal, {"problem": {what, safe, next, details}}, is thrown as
 // what is in it.
@@ -112,7 +120,8 @@ export async function api(path, body) {
     throw { what: "Gitbox did not answer.", next: "If it has stopped, this page says so in a moment.", gone: true };
   }
   if (res.status === 401) {
-    location.assign("/login");
+    if (path === "end") S.endAsked = false; // refused, so nothing ends
+    toSignIn();
     throw { what: "This page took a break.", next: "Open it again." };
   }
   let data = null;
