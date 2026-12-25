@@ -1,10 +1,8 @@
 # Gitbox
 
 [![CI](https://github.com/nishant-dd-24/gitbox/actions/workflows/ci.yml/badge.svg)](https://github.com/nishant-dd-24/gitbox/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Go 1.26+](https://img.shields.io/badge/go-1.26%2B-00ADD8.svg)](go.mod)
-![Platform: Linux x86_64, Windows 11](https://img.shields.io/badge/platform-linux%20x86__64%20%7C%20windows%2011-lightgrey.svg)
-![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange.svg)
+
+Go 1.26 or later. Linux x86_64 and Windows 11. MIT licence. Pre-release.
 
 Gitbox opens a disposable, isolated shell for one GitHub repository on a
 Linux machine you do not fully trust, or whose code you do not trust.
@@ -31,6 +29,33 @@ losing work or leaving a sign-in behind. There is no sandbox. See the
 The rest of this page is about Linux.
 
 ## How it works
+
+The default mode on Linux. The repository's code reaches the outside only
+through two Unix sockets and its terminal, and starts only after the
+sandbox has been checked.
+
+```mermaid
+flowchart LR
+    subgraph host["Host: Gitbox supervisor"]
+        sup["Session manager<br/>starts, checks and ends the sandbox"]
+        broker["Git broker<br/>holds the GitHub token in memory"]
+        proxy["Egress proxy<br/>allowlist, no private addresses"]
+    end
+    subgraph box["Sandbox: Bubblewrap namespaces, seccomp filter, cgroup v2 limits (strict profile)"]
+        init["Gitbox init<br/>reports what it can see"]
+        shell["Shell and repository code<br/>read-only root, size-limited tmpfs"]
+        ws[("/workspace<br/>writable and persistent")]
+    end
+    sup -->|"starts"| init
+    init -->|"report"| sup
+    sup -->|"go ahead, if every check passes"| init
+    init --> shell
+    shell --- ws
+    shell -->|"Git, without a token"| broker
+    shell -->|"other traffic"| proxy
+    broker -->|"token added, this repository only"| github["GitHub"]
+    proxy --> hosts["Allowlisted hosts"]
+```
 
 - **Sandbox.** Each session runs in [Bubblewrap](https://github.com/containers/bubblewrap)
   with its own user, mount, PID, network, IPC, UTS and cgroup namespaces, no
@@ -65,7 +90,29 @@ The rest of this page is about Linux.
   requires, Gitbox refuses to start and says why. It never silently uses a
   weaker backend or skips a control.
 
-Details: [design](docs/DESIGN.md), [threat model](docs/THREAT_MODEL.md),
+## Key trade-offs
+
+- **Check the sandbox instead of trusting its flags.** Bubblewrap or a
+  rootless container engine only sets the sandbox up. Gitbox inspects the
+  result from inside and outside, down to the hash of the system call
+  filter, before any repository code runs. The cost is that a host that
+  cannot enforce the profile is refused, not served with less.
+  ([Threat model, section 5](docs/THREAT_MODEL.md#5-verification-strategy-srs-42-g-62))
+- **A Git broker instead of a credential helper.** A helper would have to
+  hand the token to Git inside the sandbox. The broker adds it on the host
+  and only for the session's repository. The token has its own memory
+  page, kept out of core dumps and locked against swapping where the
+  system allows it. ([D-013, D-033](docs/DECISIONS.md))
+- **One exit instead of a filtered network.** The sandbox has no route
+  out. A host-side proxy resolves names itself and refuses private
+  addresses, so there are no firewall rules to manage and no root is
+  needed. ([D-010](docs/DECISIONS.md))
+- **Limits that are stated, not hidden.** The broker does not detect force
+  pushes, root on the host defeats any sandbox, and the Windows mode has
+  no sandbox at all.
+  ([Threat model, section 6](docs/THREAT_MODEL.md#6-residual-risks-and-documented-limitations-srs-84-15))
+
+More detail: [design](docs/DESIGN.md), [threat model](docs/THREAT_MODEL.md),
 [decisions](docs/DECISIONS.md), [host-side input review](docs/PARSER_REVIEW.md).
 
 ## Status
