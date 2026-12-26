@@ -38,6 +38,18 @@ type HomeRow struct {
 	Mine bool `json:"mine"`
 }
 
+// HomeRepos are the account's projects on GitHub that Gitbox may open.
+type HomeRepos struct {
+	Repos []HomeRepo
+	All   bool // it may open all of the account's own, also those made later
+}
+
+// HomeRepo is one of them: OWNER/REPO, and whether it has no files yet.
+type HomeRepo struct {
+	Name  string `json:"name"`
+	Empty bool   `json:"empty"`
+}
+
 // HomeOptions are what the command line hands Home.
 type HomeOptions struct {
 	Version string
@@ -56,7 +68,7 @@ type HomeOptions struct {
 	SignIn  func(ctx context.Context) (account string, err error)
 	Later   func()
 	SignOut func(ctx context.Context) error // Gitbox calls SignedOut before it returns
-	Repos   func(ctx context.Context) ([]string, error)
+	Repos   func(ctx context.Context) (HomeRepos, error)
 	// Browse opens SignInPage in the user's browser.
 	Browse func() error
 	// Theme is "light", "dark" or "" for what Windows has.
@@ -98,7 +110,7 @@ type Home struct {
 	reading  bool
 	unread   string // why the projects could not be listed
 	account  string
-	repos    []string
+	repos    HomeRepos
 	reposWhy string // why they could not be read
 	listing  bool
 	signIn   *SignInCode
@@ -116,7 +128,7 @@ type Home struct {
 
 // NewHome returns Home, which starts to read the projects.
 func NewHome(ctx context.Context, o HomeOptions) *Home {
-	h := &Home{o: o, ctx: ctx, chosen: make(chan Choice, 1), subs: map[chan event]bool{}, repos: []string{}}
+	h := &Home{o: o, ctx: ctx, chosen: make(chan Choice, 1), subs: map[chan event]bool{}}
 	h.Refresh()
 	return h
 }
@@ -293,7 +305,7 @@ func (h *Home) SignedIn(who string) {
 		return
 	}
 	if h.account = who; who == "" {
-		h.repos, h.reposWhy = []string{}, ""
+		h.repos, h.reposWhy = HomeRepos{}, ""
 	}
 	h.publishLocked("backup", h.backupLocked())
 	h.tellLocked()
@@ -302,7 +314,7 @@ func (h *Home) SignedIn(who string) {
 // SignedOut says that the sign-in is gone, and why.
 func (h *Home) SignedOut(why string) {
 	h.mu.Lock()
-	h.account, h.repos, h.reposWhy, h.told = "", []string{}, "", line(why)
+	h.account, h.repos, h.reposWhy, h.told = "", HomeRepos{}, "", line(why)
 	h.publishLocked("backup", h.backupLocked())
 	h.mu.Unlock()
 	h.Refresh()
@@ -367,14 +379,14 @@ func (h *Home) mainLocked() int {
 }
 
 // missingLocked are the account's projects that are not on this PC.
-func (h *Home) missingLocked() []string {
+func (h *Home) missingLocked() []HomeRepo {
 	here := map[string]bool{}
 	for _, r := range h.rows {
 		here[strings.ToLower(r.Repo)] = r.State != HomeGone
 	}
-	out := []string{}
-	for _, r := range h.repos {
-		if !here[strings.ToLower(r)] {
+	out := []HomeRepo{}
+	for _, r := range h.repos.Repos {
+		if !here[strings.ToLower(r.Name)] {
 			out = append(out, r)
 		}
 	}
@@ -705,13 +717,13 @@ func (h *Home) list() {
 	repos, err := h.o.Repos(h.ctx)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.listing, h.repos, h.reposWhy = false, []string{}, ""
+	h.listing, h.repos, h.reposWhy = false, HomeRepos{All: repos.All}, ""
 	if err != nil {
 		h.reposWhy = line(err.Error())
 	}
-	for _, r := range repos {
-		if h.o.Repo(r) == r { // a name that could not be opened is no choice
-			h.repos = append(h.repos, r)
+	for _, r := range repos.Repos {
+		if h.o.Repo(r.Name) == r.Name { // a name that could not be opened is no choice
+			h.repos.Repos = append(h.repos.Repos, r)
 		}
 	}
 	h.tellLocked()

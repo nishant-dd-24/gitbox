@@ -238,15 +238,15 @@ func (g *GitHub) Repo() string {
 
 // Repos are the projects that the account can open with Gitbox, asked for
 // before one is chosen. It makes way for whatever the user wants of GitHub.
-func (g *GitHub) Repos(ctx context.Context) (repos []string, err error) {
+func (g *GitHub) Repos(ctx context.Context) (l *courier.Listed, err error) {
 	err = g.quietly(ctx, true, func(ctx context.Context, c *courier.Client, _ auth.Account) error {
-		repos, err = c.List(ctx)
+		l, err = c.List(ctx)
 		return err
 	})
 	if errors.Is(err, errYield) || errors.Is(err, ErrLater) {
-		return nil, nil // the page has something else to show
+		return &courier.Listed{}, nil // the page has something else to show
 	}
-	return repos, err
+	return l, err
 }
 
 // Bind chooses the project, once and for good: the sign-in, if there is one,

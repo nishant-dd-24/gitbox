@@ -132,20 +132,30 @@ type Reach struct {
 	Includes     bool // the session's repository is among them
 	// Names are the repositories, OWNER/REPO, but no more than 2000 of them.
 	Names []string `json:",omitempty"`
+	// Empty are those of Names in which GitHub sees no files yet.
+	Empty []string `json:",omitempty"`
+	// All: the app may open all of the account's own repositories, also those
+	// that are made later.
+	All bool `json:",omitempty"`
 }
 
 // Reach asks GitHub which repositories tok reaches (GET
 // /user/installations and each installation's repositories) and
 // looks for the session's repository among them, by full name, and by
-// id when id is not zero. It works for GitHub App tokens only.
-func (f *Flow) Reach(ctx context.Context, tok *Token, fullName string, id int64) (*Reach, error) {
+// id when id is not zero. me is the account's number, or 0 if it is not
+// known. It works for GitHub App tokens only.
+func (f *Flow) Reach(ctx context.Context, tok *Token, fullName string, id, me int64) (*Reach, error) {
 	if tok.Kind != KindApp {
 		return nil, errors.New("only a GitHub App credential can be checked this way")
 	}
 	var inst struct {
 		Total         int `json:"total_count"`
 		Installations []struct {
-			ID int64 `json:"id"`
+			ID        int64  `json:"id"`
+			Selection string `json:"repository_selection"`
+			Account   struct {
+				ID int64 `json:"id"`
+			} `json:"account"`
 		} `json:"installations"`
 	}
 	if err := f.getJSON(ctx, "/user/installations?per_page=100", tok.Secret, &inst); err != nil {
@@ -159,6 +169,9 @@ func (f *Flow) Reach(ctx context.Context, tok *Token, fullName string, id int64)
 		if in.ID <= 0 {
 			return nil, errors.New("GitHub's installation list is malformed")
 		}
+		if me > 0 && in.Account.ID == me && in.Selection == "all" {
+			r.All = true
+		}
 		total, seen := -1, 0
 		for page := 1; seen != total; page++ {
 			if page > maxReachPages {
@@ -169,6 +182,7 @@ func (f *Flow) Reach(ctx context.Context, tok *Token, fullName string, id int64)
 				Repos []struct {
 					ID       int64  `json:"id"`
 					FullName string `json:"full_name"`
+					Size     *int64 `json:"size"`
 				} `json:"repositories"`
 			}
 			path := "/user/installations/" + strconv.FormatInt(in.ID, 10) + "/repositories?per_page=100&page=" + strconv.Itoa(page)
@@ -184,6 +198,9 @@ func (f *Flow) Reach(ctx context.Context, tok *Token, fullName string, id int64)
 			for _, rp := range repos.Repos {
 				if len(r.Names) < maxNames && len(rp.FullName) <= maxFullName {
 					r.Names = append(r.Names, rp.FullName)
+					if rp.Size != nil && *rp.Size == 0 {
+						r.Empty = append(r.Empty, rp.FullName)
+					}
 				}
 				if (id > 0 && rp.ID == id) || (id == 0 && strings.EqualFold(rp.FullName, fullName)) {
 					r.Includes = true

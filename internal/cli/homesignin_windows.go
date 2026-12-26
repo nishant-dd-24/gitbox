@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,7 +31,7 @@ type homeSignIn struct {
 	mu      sync.Mutex
 	g       *managed.GitHub // nil while a project has it
 	s       *managedSession // that project's; it hears what Windows says
-	repos   []string        // as last listed
+	repos   web.HomeRepos   // as last listed
 	leaving *leaving
 	unwatch func()
 
@@ -124,19 +123,23 @@ func (h *homeSignIn) later() {
 }
 
 // list is which projects the account can open.
-func (h *homeSignIn) list(ctx context.Context) ([]string, error) {
+func (h *homeSignIn) list(ctx context.Context) (web.HomeRepos, error) {
 	h.mu.Lock()
-	g, last := h.g, slices.Clone(h.repos)
+	g, last := h.g, h.repos
 	h.mu.Unlock()
 	if g == nil || g.Repo() != "" {
 		return last, nil // the sign-in lists nothing any more
 	}
-	repos, err := g.Repos(ctx)
+	l, err := g.Repos(ctx)
 	if err != nil {
-		return nil, g.Explain(err)
+		return web.HomeRepos{}, g.Explain(err)
+	}
+	repos := web.HomeRepos{All: l.All}
+	for _, r := range l.Repos {
+		repos.Repos = append(repos.Repos, web.HomeRepo(r))
 	}
 	h.mu.Lock()
-	h.repos = slices.Clone(repos)
+	h.repos = repos
 	h.mu.Unlock()
 	return repos, nil
 }
@@ -179,7 +182,7 @@ func (h *homeSignIn) leave(why string, hurry bool) *leaving {
 			r, grant = revoke(ctx, g)
 		}
 		h.mu.Lock()
-		h.leaving, h.repos = nil, nil
+		h.leaving, h.repos = nil, web.HomeRepos{}
 		h.mu.Unlock()
 		if grant != nil {
 			_, left := r.Result.Report(r.Why, grant.Kind, grant.Expires)

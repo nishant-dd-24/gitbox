@@ -222,7 +222,7 @@ func TestManagedHomeSignIn(t *testing.T) {
 	type said struct {
 		Home *struct {
 			Account, Told, ReposWhy string
-			Repos                   []string
+			Repos                   []struct{ Name string }
 			Listing                 bool
 			Problem                 *struct{ What, Ask string }
 			Doing                   *struct{ Said string }
@@ -269,7 +269,7 @@ func TestManagedHomeSignIn(t *testing.T) {
 		l, p, r, is := begin(t, signsIn)
 		r.b.post("/api/backup/signin")
 		s := is("the projects to choose from", listed)
-		if s.Home.Repos[0] != "octo/StudentWeb" || s.Home.ReposWhy != "" {
+		if s.Home.Repos[0].Name != "octo/StudentWeb" || s.Home.ReposWhy != "" {
 			t.Errorf("the projects: %+v", s.Home)
 		}
 		if g := git(l, "nothing"); len(g) != 0 {

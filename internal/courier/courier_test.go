@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,9 +37,11 @@ type fake struct {
 	works   bool     // the credential is accepted
 	pushed  []byte
 	fetched []byte
-	repos   []string      // what the app may open; octo/web without any
-	hold    chan struct{} // git-upload-pack waits for it
-	big     []byte        // what git-upload-pack answers
+	repos   []string       // what the app may open; octo/web without any
+	sizes   map[string]int // of some of them; GitHub says nothing of the others
+	all     bool           // the app may open all of the account's
+	hold    chan struct{}  // git-upload-pack waits for it
+	big     []byte         // what git-upload-pack answers
 }
 
 func newFake(t *testing.T) *fake {
@@ -87,17 +90,26 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, `{"total_count":0,"installations":[]}`)
 			return
 		}
-		io.WriteString(w, `{"total_count":1,"installations":[{"id":5}]}`)
+		selection := "selected"
+		if f.all {
+			selection = "all"
+		}
+		fmt.Fprintf(w, `{"total_count":1,"installations":[{"id":5,"repository_selection":%q,"account":{"id":7}}]}`, selection)
 	case "/api/user/installations/5/repositories":
 		if f.repos != nil {
 			type repo struct {
 				ID   int    `json:"id"`
 				Name string `json:"full_name"`
+				Size *int   `json:"size,omitempty"`
 			}
 			page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 			var some []repo
 			for i := (page - 1) * 100; i < min(page*100, len(f.repos)); i++ {
-				some = append(some, repo{i + 1, f.repos[i]})
+				one := repo{ID: i + 1, Name: f.repos[i]}
+				if n, ok := f.sizes[one.Name]; ok {
+					one.Size = &n
+				}
+				some = append(some, one)
 			}
 			json.NewEncoder(w).Encode(map[string]any{"total_count": len(f.repos), "repositories": some})
 			return
@@ -343,7 +355,7 @@ func TestHangingCourier(t *testing.T) {
 // Anything but a question in its place ends the courier.
 func TestNotTheProtocol(t *testing.T) {
 	newFake(t)
-	open := `{"ID":1,"Op":"open","Open":{"Version":2,"Owner":"octo","Repo":"web","ClientID":"","Scopes":null,"Proxy":""}}`
+	open := `{"ID":1,"Op":"open","Open":{"Version":3,"Owner":"octo","Repo":"web","ClientID":"","Scopes":null,"Proxy":""}}`
 	raw := func(kind byte, s string) string {
 		var b bytes.Buffer
 		(&frames{w: &b}).send(kind, []byte(s))
@@ -567,8 +579,15 @@ func TestChosenLater(t *testing.T) {
 			f, cl := begin(t, true)
 			f.repos = c.there
 			got, err := cl.List(t.Context())
-			if err != nil || strings.Join(got, " ") != strings.Join(c.want, " ") {
-				t.Errorf("%d of %d: %.200q %v", len(got), len(c.want), got, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, r := range got.Repos {
+				names = append(names, r.Name)
+			}
+			if strings.Join(names, " ") != strings.Join(c.want, " ") {
+				t.Errorf("%d of %d: %.200q", len(names), len(c.want), names)
 			}
 			if name != "many" {
 				return
@@ -581,5 +600,31 @@ func TestChosenLater(t *testing.T) {
 				t.Errorf("a listed one was looked for %d times", n)
 			}
 		})
+	}
+}
+
+// The list says which projects have no files yet, and whether the app may open
+// all of the account's own.
+func TestListEmpty(t *testing.T) {
+	for _, all := range []bool{true, false} {
+		f := newFake(t)
+		f.repos = []string{"octo-student/New", "octo-student/Old", "octo-student/Unsaid"}
+		f.sizes = map[string]int{"octo-student/New": 0, "octo-student/Old": 12}
+		f.all = all
+		c, _ := serveHere(t)
+		if err := c.Open(t.Context(), Settings{ClientID: "Iv1.fake"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.SignIn(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		got, err := c.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []Repo{{Name: "octo-student/New", Empty: true}, {Name: "octo-student/Old"}, {Name: "octo-student/Unsaid"}}
+		if !slices.Equal(got.Repos, want) || got.All != all {
+			t.Errorf("all %v: %+v", all, got)
+		}
 	}
 }

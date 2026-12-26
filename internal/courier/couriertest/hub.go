@@ -40,6 +40,8 @@ type Hub struct {
 	answer   string // to the token request, instead of the token
 	readOnly bool   // it takes no upload
 	reaches  []string
+	empty    map[string]bool // those of them without files
+	all      bool            // the app may open all of the account's own
 	signIns  int
 	requests []string
 	before   func(r *http.Request) // runs before each request of Git's
@@ -98,6 +100,19 @@ func (h *Hub) ReadOnly(yes bool) { h.mu.Lock(); h.readOnly = yes; h.mu.Unlock() 
 // Reaches has the app be allowed for these repositories, OWNER/REPO.
 func (h *Hub) Reaches(repos ...string) { h.mu.Lock(); h.reaches = repos; h.mu.Unlock() }
 
+// Empty has GitHub say that these repositories have no files yet.
+func (h *Hub) Empty(repos ...string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.empty = map[string]bool{}
+	for _, r := range repos {
+		h.empty[r] = true
+	}
+}
+
+// AllowsAll has the app be allowed for all of the account's repositories.
+func (h *Hub) AllowsAll(yes bool) { h.mu.Lock(); h.all = yes; h.mu.Unlock() }
+
 // Before has f run before each request of Git's.
 func (h *Hub) Before(f func(r *http.Request)) { h.mu.Lock(); h.before = f; h.mu.Unlock() }
 
@@ -125,6 +140,10 @@ func (h *Hub) serve(git http.Handler, w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	h.requests = append(h.requests, r.Method+" "+r.URL.RequestURI())
 	private, revoked, answer, before, readOnly, reaches := h.private, h.revoked, h.answer, h.before, h.readOnly, h.reaches
+	empty, selection := h.empty, "selected"
+	if h.all {
+		selection = "all"
+	}
 	h.mu.Unlock()
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+Token))
 	a := r.Header.Get("Authorization")
@@ -164,11 +183,12 @@ func (h *Hub) serve(git http.Handler, w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, `{"total_count":0,"installations":[]}`)
 			return
 		}
-		io.WriteString(w, `{"total_count":1,"installations":[{"id":1}]}`)
+		io.WriteString(w, `{"total_count":1,"installations":[{"id":1,"repository_selection":"`+selection+`","account":{"id":4711}}]}`)
 	case r.URL.Path == "/user/installations/1/repositories" && signedIn:
 		type repo struct {
 			ID   int    `json:"id"`
 			Name string `json:"full_name"`
+			Size int    `json:"size"`
 		}
 		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 		out := struct {
@@ -176,7 +196,11 @@ func (h *Hub) serve(git http.Handler, w http.ResponseWriter, r *http.Request) {
 			Repos []repo `json:"repositories"`
 		}{Total: len(reaches), Repos: []repo{}}
 		for i := (page - 1) * 100; i < min(page*100, len(reaches)); i++ {
-			out.Repos = append(out.Repos, repo{i + 1, reaches[i]})
+			size := 12
+			if empty[reaches[i]] {
+				size = 0
+			}
+			out.Repos = append(out.Repos, repo{i + 1, reaches[i], size})
 		}
 		json.NewEncoder(w).Encode(out)
 	case readOnly && strings.Contains(r.URL.RequestURI(), "git-receive-pack"):

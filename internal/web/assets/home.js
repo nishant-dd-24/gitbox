@@ -136,8 +136,8 @@ function first(h) {
 
 function others(h, title) {
   const find = (S.find || "").trim().toLowerCase();
-  const fit = h.repos.filter((r) => r.toLowerCase().includes(find));
-  const get = (r) => {
+  const fit = h.repos.filter((r) => r.name.toLowerCase().includes(find));
+  const get = ({ name: r }) => {
     const [owner, name] = r.split("/");
     const b = button("Get", () => ask("home/get", { address: r }), h.repos.length === 1 && !h.rows.length ? "primary" : "");
     b.setAttribute("aria-label", "Get " + name + ", of " + owner);

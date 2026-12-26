@@ -27,7 +27,7 @@ type homeRig struct {
 	mu     sync.Mutex
 	did    []string
 	rows   []HomeRow
-	repos  []string
+	repos  HomeRepos
 	signIn func(context.Context) (string, error)
 }
 
@@ -165,15 +165,24 @@ func signsInHome(r *homeRig, o *HomeOptions) {
 	o.Later = func() { yes <- true }
 	o.Browse = func() error { r.say("browser"); return nil }
 	o.SignOut = func(context.Context) error { r.say("signout"); r.SignedOut("Signed out of GitHub."); return nil }
-	o.Repos = func(context.Context) ([]string, error) { return r.repos, nil }
+	o.Repos = func(context.Context) (HomeRepos, error) { return r.repos, nil }
 }
 
-func manyRepos() []string {
+// hubNames are projects of these names, which have files.
+func hubNames(names ...string) HomeRepos {
+	var out HomeRepos
+	for _, n := range names {
+		out.Repos = append(out.Repos, HomeRepo{Name: n})
+	}
+	return out
+}
+
+func manyRepos() HomeRepos {
 	var out []string
 	for i := 0; i < 250; i++ {
 		out = append(out, fmt.Sprintf("team-%d/Project%d", i%9, i))
 	}
-	return append(out, "octo/StudentWeb") // it is here already
+	return hubNames(append(out, "octo/StudentWeb")...) // it is here already
 }
 
 func TestHomePage(t *testing.T) {
@@ -183,11 +192,11 @@ func TestHomePage(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		rows  []HomeRow
-		repos []string
+		repos HomeRepos
 		mod   func(*homeRig, *HomeOptions)
 		did   string
 	}{
-		"homeFirst":   {repos: []string{"wad-lab/CampusEvents"}, mod: signsInHome, did: "signin browser signin open:wad-lab/CampusEvents"},
+		"homeFirst":   {repos: hubNames("wad-lab/CampusEvents"), mod: signsInHome, did: "signin browser signin open:wad-lab/CampusEvents"},
 		"homeAddress": {did: "open:octo/Broken open:octo/Slow open:octo/StudentWeb"},
 		"homeList":    {rows: homeRows(), mod: signsInHome, did: "open:sick signin signin signout open:one"},
 		"homeOpen": {rows: append(homeRows(), HomeRow{ID: "dead", Repo: "octo/Dead", Name: "Dead", State: HomeOpen, Words: "It is open in a Gitbox window."},

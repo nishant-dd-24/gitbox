@@ -67,14 +67,16 @@ func (c *Client) SignIn(ctx context.Context, shown func(Code)) (*auth.Grant, err
 	return a.Grant, nil
 }
 
-// List are the repositories to choose from, OWNER/REPO, while the courier has
-// none.
-func (c *Client) List(ctx context.Context) ([]string, error) {
+// List are the repositories to choose from while the courier has none.
+func (c *Client) List(ctx context.Context) (*Listed, error) {
 	a, err := c.ask(ctx, ask{Op: opList}, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}
-	return a.Repos, nil
+	if a.Listed == nil {
+		return nil, c.gone(errFrame)
+	}
+	return a.Listed, nil
 }
 
 // Bind chooses the courier's repository, if Open named none. That works once.

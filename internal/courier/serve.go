@@ -281,21 +281,25 @@ func (s *server) list(q *question) (*answer, error) {
 	case s.tok == nil:
 		return nil, &Problem{NoSignIn, "there is no sign-in"}
 	}
-	r, err := s.flow.Reach(q.ctx, s.tok, "", 0)
+	r, err := s.flow.Reach(q.ctx, s.tok, "", 0, s.who.ID)
 	if err != nil {
 		return nil, s.lostSignIn(err)
 	}
 	s.names = map[string]bool{}
-	a := &answer{Repos: []string{}}
+	empty := map[string]bool{}
+	for _, n := range r.Empty {
+		empty[n] = true
+	}
+	l := &Listed{Repos: []Repo{}, All: r.All}
 	for _, n := range r.Names {
 		owner, repo, _ := strings.Cut(n, "/")
 		if low := strings.ToLower(n); validName(owner, repo) == nil && !s.names[low] {
 			s.names[low] = true
-			a.Repos = append(a.Repos, n)
+			l.Repos = append(l.Repos, Repo{n, empty[n]})
 		}
 	}
 	s.reach = r.Repositories
-	return a, nil
+	return &answer{Listed: l}, nil
 }
 
 // lostSignIn erases the credential if err says that it is of no use.

@@ -99,13 +99,13 @@ func (f *Flow) SignIn(ctx context.Context, owner, repo string, shown func(*Code)
 // AskReach notes in g what a GitHub App credential reaches, and whether id
 // is among it.
 func (f *Flow) AskReach(ctx context.Context, tok *Token, g *Grant, id string) {
-	r, err := f.Reach(ctx, tok, id, f.RepositoryID)
+	r, err := f.Reach(ctx, tok, id, f.RepositoryID, 0)
 	if err != nil {
 		g.Reach, g.ReachProblem = nil, err.Error()
 		f.Log.Infof("credential: GitHub App, reach not confirmed: %v", err)
 		return
 	}
-	r.Names = nil // one is enough
+	r.Names, r.Empty = nil, nil // one is enough
 	g.Reach, g.ReachProblem = r, ""
 	f.Log.Infof("credential: GitHub App, reaches %d repositories, includes %s: %v, only it: %v", r.Repositories, id, r.Includes, r.Only)
 }

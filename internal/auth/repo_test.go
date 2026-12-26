@@ -134,26 +134,26 @@ func TestReach(t *testing.T) {
 	tok := appToken(t)
 
 	only := reachFake(t, map[int][]string{11: {"42:octo/hello"}}, nil)
-	if r, err := only.Reach(ctx, tok, "octo/hello", 42); err != nil || !r.Only || r.Repositories != 1 {
+	if r, err := only.Reach(ctx, tok, "octo/hello", 42, 0); err != nil || !r.Only || r.Repositories != 1 {
 		t.Fatalf("bound: %+v %v", r, err)
 	}
-	if r, err := only.Reach(ctx, tok, "Octo/Hello", 0); err != nil || !r.Only {
+	if r, err := only.Reach(ctx, tok, "Octo/Hello", 0, 0); err != nil || !r.Only {
 		t.Fatalf("by name: %+v %v", r, err)
 	}
-	if r, err := only.Reach(ctx, tok, "octo/hello", 43); err != nil || r.Includes || r.Only {
+	if r, err := only.Reach(ctx, tok, "octo/hello", 43, 0); err != nil || r.Includes || r.Only {
 		t.Fatalf("wrong id: %+v %v", r, err)
 	}
 
 	many := reachFake(t, map[int][]string{11: {"42:octo/hello", "1:octo/a", "2:octo/b"}, 12: {"3:org/c", "4:org/d"}}, nil)
-	r, err := many.Reach(ctx, tok, "octo/hello", 42)
+	r, err := many.Reach(ctx, tok, "octo/hello", 42, 0)
 	if err != nil || !r.Includes || r.Only || r.Repositories != 5 {
 		t.Fatalf("many: %+v %v", r, err)
 	}
-	if r, err := many.Reach(ctx, tok, "octo/missing", 0); err != nil || r.Includes {
+	if r, err := many.Reach(ctx, tok, "octo/missing", 0, 0); err != nil || r.Includes {
 		t.Fatalf("not installed: %+v %v", r, err)
 	}
 
-	if _, err := many.Reach(ctx, &Token{Secret: tok.Secret, Kind: KindOAuth}, "octo/hello", 42); err == nil {
+	if _, err := many.Reach(ctx, &Token{Secret: tok.Secret, Kind: KindOAuth}, "octo/hello", 42, 0); err == nil {
 		t.Fatal("OAuth token checked as an app token")
 	}
 
@@ -164,25 +164,60 @@ func TestReach(t *testing.T) {
 		}
 		return false
 	})
-	if _, err := short.Reach(ctx, tok, "octo/hello", 42); err == nil {
+	if _, err := short.Reach(ctx, tok, "octo/hello", 42, 0); err == nil {
 		t.Fatal("inconsistent repository list accepted")
 	}
 	tooMany := reachFake(t, nil, func(w http.ResponseWriter, r *http.Request) bool {
 		fmt.Fprint(w, `{"total_count":500,"installations":[]}`)
 		return true
 	})
-	if _, err := tooMany.Reach(ctx, tok, "octo/hello", 42); err == nil {
+	if _, err := tooMany.Reach(ctx, tok, "octo/hello", 42, 0); err == nil {
 		t.Fatal("installation count mismatch accepted")
 	}
 	refused := reachFake(t, nil, func(w http.ResponseWriter, r *http.Request) bool {
 		w.WriteHeader(http.StatusUnauthorized)
 		return true
 	})
-	if _, err := refused.Reach(ctx, tok, "octo/hello", 42); err == nil || strings.Contains(err.Error(), fakeToken) {
+	if _, err := refused.Reach(ctx, tok, "octo/hello", 42, 0); err == nil || strings.Contains(err.Error(), fakeToken) {
 		t.Fatalf("refused: %v", err)
 	}
 	tok.Secret.Wipe()
-	if _, err := many.Reach(ctx, tok, "octo/hello", 42); !errors.Is(err, ErrWiped) {
+	if _, err := many.Reach(ctx, tok, "octo/hello", 42, 0); !errors.Is(err, ErrWiped) {
 		t.Fatalf("wiped token used: %v", err)
+	}
+}
+
+// A project of size 0 has no files yet; one whose size GitHub leaves out is
+// not taken for one. "All" counts on the account's own installation only.
+func TestReachEmptyAndAll(t *testing.T) {
+	const me = 4711
+	install := func(selection string, account int64) string {
+		return fmt.Sprintf(`{"id":11,"repository_selection":%q,"account":{"id":%d}}`, selection, account)
+	}
+	for name, c := range map[string]struct {
+		install string
+		me      int64
+		all     bool
+	}{
+		"all of the account's own":  {install("all", me), me, true},
+		"all of another account's":  {install("all", 99), me, false},
+		"some of the account's own": {install("selected", me), me, false},
+		"nobody knows whose":        {install("all", 0), 0, false},
+		"GitHub says nothing of it": {`{"id":11}`, me, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fl := reachFake(t, nil, func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path == "/user/installations" {
+					fmt.Fprintf(w, `{"total_count":1,"installations":[%s]}`, c.install)
+				} else {
+					fmt.Fprint(w, `{"total_count":3,"repositories":[{"id":1,"full_name":"octo-student/New","size":0},{"id":2,"full_name":"octo-student/Old","size":12},{"id":3,"full_name":"octo-student/Unsaid"}]}`)
+				}
+				return true
+			})
+			r, err := fl.Reach(context.Background(), appToken(t), "", 0, c.me)
+			if err != nil || len(r.Names) != 3 || strings.Join(r.Empty, " ") != "octo-student/New" || r.All != c.all {
+				t.Errorf("%+v %v", r, err)
+			}
+		})
 	}
 }

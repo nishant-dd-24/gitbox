@@ -255,7 +255,7 @@ func TestPageInABrowser(t *testing.T) {
 		}
 		h := newHomeRig(t, rows, signsInHome)
 		h.mu.Lock()
-		h.repos = []string{"wad-lab/CampusEvents"}
+		h.repos = hubNames("wad-lab/CampusEvents")
 		if name == "home" {
 			h.repos = manyRepos()
 		}

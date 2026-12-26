@@ -104,7 +104,19 @@ type answer struct {
 	Problem *Problem    `json:",omitempty"`
 	Grant   *auth.Grant `json:",omitempty"`
 	Revoked *Revoked    `json:",omitempty"`
-	Repos   []string    `json:",omitempty"`
+	Listed  *Listed     `json:",omitempty"`
+}
+
+// Listed is what there is to choose from.
+type Listed struct {
+	Repos []Repo
+	All   bool // the app may open all of the account's own repositories
+}
+
+// Repo is one of them: OWNER/REPO, and whether it has no files yet.
+type Repo struct {
+	Name  string
+	Empty bool `json:",omitempty"`
 }
 
 // Revoked is what became of the credential at GitHub. The courier's own
