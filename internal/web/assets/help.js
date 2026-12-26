@@ -4,11 +4,12 @@
 import { S, el, byId, fill, button } from "./core.js";
 import { lab, beginner, managedMode } from "./words.js";
 import { report } from "./details.js";
-import { homeAnswers } from "./home.js";
+import { homeAnswers, newFolder } from "./home.js";
 
 function answers() {
   const up = lab("upload");
   const out = [
+    S.state.arrived ? newFolder : null,
     managedMode() && S.state.editor ? ["How do I work with this?",
       "Work in " + S.state.editor + " as always, and save there with Ctrl+S. Come back here to save a checkpoint. Its own Git menu is not needed; Gitbox does that part."] : null,
     [beginner() ? "What is a checkpoint?" : "What does " + lab("save") + " do?",

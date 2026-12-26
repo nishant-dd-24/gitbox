@@ -3,7 +3,7 @@
 
 import { S, el, byId, button, api } from "./core.js";
 import { problem, headline, focusHeading, working } from "./parts.js";
-import { drawAll, drawTask } from "./work.js";
+import { drawAll } from "./work.js";
 
 export async function openProject(what, choice) {
   if (S.doing) return;
@@ -27,7 +27,7 @@ export async function openProject(what, choice) {
   S.doing = "";
   S.pressed = true;
   drawAll();
-  if (S.view === "work" && (asks || picked)) focusHeading(byId("task"));
+  if (["work", "arrived"].includes(S.view) && (asks || picked)) focusHeading(byId("main"));
 }
 
 // pickTask asks which solution, where there are several.
@@ -42,8 +42,8 @@ export function pickTask(names) {
     el("div", { class: "actions", "data-key": "pick-acts" }, button("Open none", () => {
       S.picking = null;
       S.pressed = true;
-      drawTask();
-      focusHeading(byId("task"));
+      drawAll();
+      focusHeading(byId("main"));
     }, "quiet"))];
 }
 

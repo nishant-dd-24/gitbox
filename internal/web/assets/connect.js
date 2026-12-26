@@ -2,7 +2,7 @@
 // (DESIGN_SYSTEM.md, section 6.9), and what else belongs to the account.
 
 import { S, el, byId, button, api } from "./core.js";
-import { problem, working, setMain, focusHeading, headline } from "./parts.js";
+import { problem, working, setMain, focusHeading, headline, ownPC } from "./parts.js";
 import { drawAll, drawTask, loadStatus, showChanges } from "./work.js";
 import { drawFacts } from "./facts.js";
 import { runReview, tell } from "./review.js";
@@ -72,7 +72,7 @@ function drawConnect(c) {
       known ? el("div", { class: "qr" }, byId("qr").content.firstElementChild.cloneNode(true)) : null),
     el("p", { class: "second fine", text: (backup ? backup.explain + " " : "What you started needs GitHub, and goes on after this. ") + "Your password stays on your phone." }),
     backup ? el("div", { class: "actions" }, button("Not now", putOff)) : null,
-    c && known && S.state.browse ? ownPC(c) : null);
+    c && known && S.state.browse ? onThisPC(c) : null);
   setMain(view);
   focusHeading(view);
   if (!c) return;
@@ -88,10 +88,10 @@ function drawConnect(c) {
 
 export const worksFor = (min) => !min ? "Works for less than a minute." : min === 1 ? "Works for one more minute." : "Works for " + min + " more minutes.";
 
-// ownPC is the way without a phone, for a PC that nobody else uses.
-function ownPC(c) {
-  const out = el("p", { class: "second fine", role: "status" });
-  const go = button("This is my own PC", async () => {
+// onThisPC opens GitHub here, with the code ready to be pasted.
+function onThisPC(c) {
+  const out = el("div", {});
+  return ownPC(async () => {
     let copied = true;
     try {
       await navigator.clipboard.writeText(c.code);
@@ -105,9 +105,7 @@ function ownPC(c) {
       return;
     }
     out.textContent = "GitHub is open in your browser. " + (copied ? "The code is copied: paste it there with Ctrl+V." : "Type the code there.");
-  }, "quiet");
-  return el("section", { class: "own" }, el("p", { class: "second fine", text: "Without your phone: Gitbox opens GitHub in the browser of this PC. Do that only on a PC of your own, because the browser stays signed in to GitHub." }),
-    el("div", { class: "actions" }, go), out);
+  }, out);
 }
 
 // newCode lets the code go that waits, and asks for another.

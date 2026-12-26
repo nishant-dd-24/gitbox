@@ -263,6 +263,38 @@ func TestPageInABrowser(t *testing.T) {
 		scenes = append(scenes, scene{name, "home", h.base, pageSignIn(t, h.srv, h.base), ""})
 	}
 
+	// The way of a folder to GitHub: a good one through every stage, and
+	// those that are not ready.
+	long, not := studentWeb(), troubled()
+	long.History = true
+	not = append(not[:1], not[2:]...)
+	for name, mod := range map[string]func(*homeRig, *HomeOptions){
+		"place":     placesHome([]HomeFolder{long}, emptyOnes(true, "asha-k/"+strings.Repeat("Hostel-Management-System-", 4)), HomeRepos{}, HomeRepos{}, HomeRepos{All: true}, manyRepos()),
+		"place-not": placesHome(not, HomeRepos{}),
+	} {
+		h := newHomeRig(t, nil, mod)
+		scenes = append(scenes, scene{name, "toGitHub", h.base, pageSignIn(t, h.srv, h.base), ""})
+	}
+	for _, name := range []string{"arrived", "arrived-not"} {
+		r := newAPIRig(t, func(o *Options) {
+			arrives(o)
+			if name == "arrived-not" {
+				o.Arrived.Uploaded = false
+				o.Arrived.Problem = &app.Problem{What: "GitHub did not take the upload.", Safe: "Your files are in the new folder on this PC.", Next: "Open the project and upload it from there."}
+			}
+		})
+		dir := t.TempDir()
+		os.Chmod(dir, 0o700)
+		srv, err := Listen(Config{RuntimeDir: dir, API: r.api})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go srv.Serve()
+		t.Cleanup(func() { srv.Close() })
+		base := "http://127.0.0.1:" + strconv.Itoa(srv.Port())
+		scenes = append(scenes, scene{name, "arrived", base, pageSignIn(t, srv, base), ""})
+	}
+
 	if only := os.Getenv("GITBOX_SCENE"); only != "" { // while working on one
 		scenes = slices.DeleteFunc(scenes, func(s scene) bool { return !strings.HasPrefix(s.Name, only) })
 	}

@@ -380,7 +380,7 @@ function audit(step) {
   if (managed && state.plain && hash !== "#details") {
     const skip = (n) => n.tagName === "DETAILS" || n.tagName === "TEXTAREA" || n.id === "ledger" || /\b(name|dir|mono|path|commit|t|n|f)\b/.test(n.className || "") || (n.hidden === true);
     const read = (n) => n.childNodes.map((c) => (c.nodeType === 3 ? c.data : skip(c) ? "" : read(c))).join(" ");
-    const said = read(doc.body).replace(/"Create Git Repository"|its own Git menu/gi, "").replace(/Visual Studio has a Git menu/g, "");
+    const said = read(doc.body).replace(/"Create Git Repository"|its own Git menu/gi, "").replace(/(I pressed |Press |pressed )Create repository|(All|Only select) repositories/g, "").replace(/Visual Studio has a Git menu/g, "");
     const w = said.match(/.{0,60}\b(git|origin\/\S*|HEAD|staged|tracked|untracked|diff|hunks?|revert(ed)?|reset|amend(ed)?|commit(s|ted)?|snapshots?|sandbox(es)?|repositor(y|ies)|workspaces?|merg(e|es|ed|ing)|conflicts?|branch(es)?|fetch(ed)?|push(ed)?|pull|rebase|abort|recovery strip)\b.{0,60}/i);
     if (w) failures.push(scenario + ": " + step + ": Git's words on a student's page: \"" + w[0].trim() + "\"");
   }
@@ -1448,13 +1448,9 @@ const scenarios = {
 
   // Home, the first time: sign in, choose the one project, and its page.
   async homeFirst() {
-    expect(headline() === "Get your project in three steps" && mainAct() === "Sign in to GitHub" && doc.title === "Gitbox", "the first start: " + shown());
+    expect(headline() === "Get your project in three steps" && mainAct() === "Sign in to GitHub" && doc.title === "Gitbox" && !buttonNamed("How to begin"), "the first start: " + shown());
     expect(doc.getElementById("places").hidden && buttonNamed("Close Gitbox") && !buttonNamed("End session"), "the bar of Home: " + shown(doc.getElementById("ledger")));
     audit("home, the first time");
-    await press("How to begin");
-    expect(has("Create an empty project on github.com") && buttonNamed("How to begin").getAttribute("aria-expanded") === "true", "how to begin");
-    audit("home, how to begin");
-    await press("How to begin");
     await press("Or paste its address");
     expect(doc.activeElement === doc.getElementById("address"), "the keyboard is not in the address");
     await press("Sign in to GitHub");
@@ -1464,7 +1460,7 @@ const scenarios = {
     expect(clip.at(-1) === "ABCD-1231" && has("GitHub is open in your browser. The code is copied: paste it there with Ctrl+V."), "signing in on this PC: " + shown().slice(0, 900));
     await press("Get a new code");
     await until("another code", () => has("ABCD-1232"));
-    await until("the project to choose", () => headline() === "Choose your project" && mainAct() === "Get");
+    await until("the project to choose", () => headline() === "Where is your project?" && mainAct() === "On this PC");
     expect(has("CampusEvents") && has("of wad-lab") && has("asha-k") && buttonNamed("Sign out"), "the one project: " + shown());
     audit("home, one project");
     await press("Get");
@@ -1528,6 +1524,156 @@ const scenarios = {
     await until("signed out", () => buttonNamed("Close Gitbox") && has("Signed out of GitHub."));
     open("CampusEvents").click();
     await until("the project's page", () => loc.reloads === 1);
+  },
+
+  // A folder goes to GitHub: chosen before the sign-in, looked at, a place
+  // made for it, Gitbox let in, and waited for.
+  async placeFolder() {
+    expect(mainAct() === "Sign in to GitHub" && buttonNamed("On this PC"), "the first page: " + shown());
+    await press("On this PC");
+    await until("the look", () => headline() === "StudentWeb is ready to go to GitHub");
+    expect(mainAct() === "Put it on GitHub" && buttonNamed("Choose another folder") && buttonNamed("Cancel"), "what can be done: " + mainAct());
+    expect(has("212 files go to GitHub.") && has("4.1 MB") && has("Passwords and keys") && has("keys/key-0.pfx") && has("App_Data/School.mdf") && has("\u091b\u093e\u0924\u094d\u0930"), "what is in it: " + shown());
+    expect(!has("keys/key-39.pfx") && !has("history") && !has("no solution"), "too much of it: " + shown());
+    audit("place, ready");
+    await press("Show all 40");
+    expect(has("keys/key-39.pfx"), "all that stays");
+    audit("place, all that stays");
+    await press("Put it on GitHub");
+    await until("the place for it", () => headline() === "Make a place for it on GitHub");
+    expect(mainAct() === "I pressed Create repository" && has("github.com/new?name=StudentWeb&visibility=private") && has("Private") && doc.body.querySelectorAll(".qr svg").length === 1, "the way to GitHub: " + shown());
+    expect(doc.body.querySelector(".qr svg").getAttribute("viewbox").startsWith("0 0 ") && doc.body.querySelector(".qr path").getAttribute("d").length > 500, "the picture");
+    audit("place, make");
+    await press("This is my own PC");
+    expect(has("GitHub is open in your browser."), "on this PC: " + shown());
+    audit("place, make, own PC");
+    await press("I pressed Create repository");
+    await until("the permission", () => headline() === "Let Gitbox use it");
+    expect(mainAct() === "Look again" && has("All repositories") && has("Only select repositories") && has("github.com/apps/gitbox-lab/installations/new") && !has("GitHub is open in your browser."), "letting it in: " + shown());
+    audit("place, allow");
+    await press("This is my own PC");
+    await press("Look again");
+    await until("the waiting", () => headline() === "Waiting for StudentWeb to appear on GitHub");
+    expect(mainAct() === "Look again" && buttonNamed("Cancel"), "waiting: " + shown());
+    audit("place, wait");
+    await press("Look again");
+    await until("the project's page", () => loc.reloads === 1);
+  },
+
+  // Folders that are not ready, one after the other, and a copy that failed.
+  async placeTroubles() {
+    await press("Sign in to GitHub");
+    await until("the question", () => headline() === "Where is your project?");
+    expect(mainAct() === "On this PC" && has("On GitHub") && has("of asha-k. It looks empty.") && buttonNamed("Put my project in it") && buttonNamed("Start a new one"), "signed in: " + shown());
+    audit("place, where");
+    await press("On this PC");
+    await until("no project", () => headline() === "There is no Visual Studio project in this folder");
+    expect(mainAct() === "Choose another folder" && has("D:\\Photos"), "no project: " + mainAct());
+    audit("place, no project");
+    await press("Use it all the same");
+    expect(headline() === "Photos is ready to go to GitHub" && has("no solution"), "all the same: " + shown());
+    audit("place, no solution");
+    await press("Choose another folder");
+    await until("the folder above", () => headline() === "The solution is one folder up");
+    expect(mainAct() === "Use that folder" && has("D:\\Shop\\Web"), "above: " + shown());
+    audit("place, above");
+    await press("Keep this one");
+    expect(headline() === "Web is ready to go to GitHub", "kept: " + headline());
+    await press("Choose another folder");
+    await until("the folder above again", () => headline() === "The solution is one folder up");
+    await press("Use that folder");
+    await until("the open files", () => headline() === "Save everything and close Visual Studio first");
+    expect(mainAct() === "Look again" && has("Default.aspx") && has("App_Data/Shop.mdf"), "held: " + shown());
+    audit("place, held");
+    await press("Look again");
+    await until("the look at last", () => headline() === "Shop is ready to go to GitHub");
+    expect(has("Its files come along. Its history does not, and stays in the old folder.") && has("12 solutions"), "history: " + shown());
+    audit("place, history");
+    await press("Cancel");
+    expect(headline() === "Where is your project?" && doc.activeElement && doc.activeElement.id === "headline", "given up: " + headline());
+    await press("Put my project in it");
+    await until("the look for the empty one", () => headline() === "Broken is ready to go to GitHub");
+    expect(has("asha-k/Broken"), "where it goes: " + shown());
+    await press("Put it on GitHub");
+    await until("why it failed", () => has("GitHub did not allow that for octo/Broken.") && headline() === "Broken is ready to go to GitHub");
+    audit("place, failed");
+  },
+
+  // Gitbox was let in everywhere, so that many projects are new to it.
+  async placeWhich() {
+    await press("On this PC");
+    await until("the look", () => headline() === "StudentWeb is ready to go to GitHub");
+    await press("Put it on GitHub");
+    await until("the place for it", () => headline() === "Make a place for it on GitHub");
+    await press("I pressed Create repository");
+    await until("the question", () => headline() === "Which one is it?");
+    const rows = () => doc.body.querySelectorAll("#home li").length;
+    expect(rows() === 40 && has("And 22 more projects.") && buttonNamed("Stud-Web") && has("of asha-k. It looks empty.") && buttonNamed("Cancel"), "the new ones: " + rows() + shown().slice(0, 500));
+    audit("place, which");
+    doc.getElementById("find").value = "stud"; doc.getElementById("find").dispatch("input");
+    await settle();
+    expect(rows() === 1, "what is looked for: " + rows());
+    await press("Stud-Web");
+    await until("the project's page", () => loc.reloads === 1);
+  },
+
+  // A new project without a folder.
+  async placeNew() {
+    await press("Sign in to GitHub");
+    await until("the question", () => headline() === "Where is your project?");
+    await press("Start a new one");
+    const name = () => doc.getElementById("new-name");
+    expect(doc.activeElement === name(), "the keyboard is not in the name");
+    audit("place, a name");
+    const send = async (v) => { name().value = v; doc.body.querySelector("form").dispatch("submit"); await settle(); };
+    await send("\u091b\u093e\u0924\u094d\u0930");
+    expect(has("GitHub needs a name with letters from A to Z, or digits.") && name().value === "\u091b\u093e\u0924\u094d\u0930", "a name in Hindi: " + shown());
+    audit("place, a wrong name");
+    await send("Shop 2");
+    await until("the place for it", () => headline() === "Make a place for it on GitHub");
+    expect(has("Shop-2"), "the name: " + shown());
+    audit("place, make a new one");
+    await press("I pressed Create repository");
+    await until("the project's page", () => loc.reloads === 1);
+  },
+
+  // The last page of a first upload.
+  async arrived() {
+    expect(headline() === "Your project is on GitHub" && mainAct() === "Open in Visual Studio" && buttonNamed("Go to the project"), "arrived: " + headline() + ", " + mainAct());
+    expect(has("Work in the new folder from now on:") && has("\u091b\u093e\u0924\u094d\u0930") && has("The old one stays as it was, and Gitbox does not look at it any more."), "where to work: " + shown());
+    await until("the database", () => has("The database School.mdf is only on this PC.") && buttonNamed("Copy it to School.bak"));
+    expect(has("keys/key-0.pfx") && !has("keys/key-39.pfx"), "what stayed: " + shown());
+    audit("arrived");
+    await press("Show all 40");
+    expect(has("keys/key-39.pfx"), "all that stayed");
+    await press("Copy it to School.bak");
+    await until("the refusal", () => has("There is no new copy of App_Data/School.mdf."));
+    audit("arrived, no copy");
+    await press("Open in Visual Studio");
+    expect(headline() === "Which one do you want to open?", "the choice: " + shown().slice(0, 600));
+    audit("arrived, which one");
+    await press("Open none");
+    expect(headline() === "Your project is on GitHub" && doc.activeElement.id === "headline", "back: " + headline());
+    await press("Open in Visual Studio");
+    await press("Import & Export.sln");
+    expect(has("Visual Studio is starting") && headline() === "Your project is on GitHub", "what was done: " + shown().slice(0, 600));
+    audit("arrived, starting");
+    await press("Help");
+    expect(has("Why is there a new folder?"), "the help");
+    await press("Close");
+    await press("Go to the project");
+    await until("Work", () => has("Where your work is"));
+    expect(state.arrived === null || !has("Your project is on GitHub"), "Work: " + shown().slice(0, 300));
+  },
+
+  // Its files are here, but the upload failed. Another place ends the page.
+  async arrivedNotUploaded() {
+    expect(headline() === "Your project is here, but not on GitHub yet" && mainAct() === "Go to the project" && buttonNamed("Open in Visual Studio"), "not uploaded: " + headline() + ", " + mainAct());
+    expect(has("GitHub did not take the upload."), "why: " + shown());
+    audit("arrived, not uploaded");
+    await go("#history");
+    await go("#work");
+    await until("Work", () => has("Where your work is"));
   },
 
   // Projects that are open in another window of Gitbox's.

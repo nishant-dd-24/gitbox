@@ -325,6 +325,24 @@ func TestPageDrawsEveryView(t *testing.T) {
 				t.Errorf("the page asked for %q", got)
 			}
 		}},
+		// The last page of a first upload.
+		{name: "arrived", mod: func(o *Options) {
+			arrives(o)
+			o.Databases = &app.DatabaseLink{
+				List: func(context.Context) ([]app.Database, error) {
+					return []app.Database{{Path: "App_Data/School.mdf", Copy: "App_Data/School.bak", Here: true}}, nil
+				},
+				Copy: func(context.Context, string) error {
+					return &app.Problem{What: "There is no new copy of App_Data/School.mdf.", Safe: "The database is as it was.", Next: "Try again."}
+				},
+				Make: func(context.Context, string) error { return nil },
+			}
+		}},
+		{name: "arrivedNotUploaded", mod: func(o *Options) {
+			arrives(o)
+			o.Arrived.Uploaded = false
+			o.Arrived.Problem = &app.Problem{What: "GitHub did not take the upload.", Safe: "Your files are in the new folder on this PC.", Next: "Open the project and upload it from there."}
+		}},
 		// Slow, empty and failing answers (W-10).
 		{name: "waits", mod: managedPage},
 		{name: "signin", after: nil},
@@ -421,6 +439,15 @@ func ends(o *Options) {
 	managedPage(o)
 	o.Before = func(context.Context) Ending { return Ending{Title: "GitHub has your work", Safe: true} }
 	o.Last = func(context.Context) ([]string, bool) { return []string{"GitHub has all your work."}, true }
+}
+
+// arrives is a student's page right after a first upload.
+func arrives(o *Options) {
+	managedPage(o)
+	o.Editor = (&fakeWS{}).editor()
+	o.Open = (&opener{solutions: []string{"CampusEvents.sln", "tools/Import & Export.sln"}}).link("Visual Studio")
+	o.Arrived = &Arrived{Name: "CampusEvents", Folder: `C:\Users\a\source\repos\CampusEvents`, Old: longFolder, Uploaded: true,
+		LeftOut: keyFiles(40), Databases: []string{"App_Data/School.mdf"}}
 }
 
 // runPage runs one of pagecheck.mjs's scenarios against a running server.

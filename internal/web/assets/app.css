@@ -172,12 +172,14 @@ legend { font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 .fine { font-size: var(--text-ui); overflow-wrap: anywhere; }
 
 /* Home: the projects, one below the other, each with its button. */
-#home > * { max-width: var(--reading-width); min-width: 0; }
+#home > *, #arrived > * { max-width: var(--reading-width); min-width: 0; }
+#home > .connect { max-width: none; }
 .projects { border-top: var(--border-width) solid var(--border-hairline); }
 .projects li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-6); padding: var(--space-4) 0; border-bottom: var(--border-width) solid var(--border-hairline); }
 .projects li > div { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-ui); }
+.projects li > .actions { flex: none; }
 .projects button { flex: none; min-height: var(--control-height-main); min-width: var(--space-20); }
-.others, .address, .begin { display: grid; gap: var(--space-4); }
+.others, .address { display: grid; gap: var(--space-4); }
 .others .projects li { padding: var(--space-2) 0; }
 .others .projects button { min-height: var(--control-height); }
 .address { gap: var(--space-2); }
@@ -187,10 +189,11 @@ legend { font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 .address button { min-height: var(--control-height-main); }
 input::placeholder { color: var(--ink-secondary); opacity: 1; }
 .steps .address { margin-top: var(--space-3); }
-.begin p { max-width: none; }
-.begin ol { display: grid; gap: var(--space-3); }
-.begin li { display: grid; grid-template-columns: var(--control-height-small) minmax(0, 1fr); gap: 0 var(--space-3); }
-.begin .no { font-weight: var(--weight-semibold); color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
+/* A folder on its way to GitHub: what stays behind, by kind. */
+.stays { display: grid; gap: var(--space-4); }
+.stays li, .names { display: grid; gap: var(--space-1); justify-items: start; min-width: 0; }
+.stays h2, .stays h3 { font-size: var(--text-ui); }
+.stays .second { font-size: var(--text-ui); }
 .amount { font-variant-numeric: tabular-nums; }
 .message { display: grid; gap: var(--space-3); margin-top: var(--space-3); padding: var(--space-4); background: var(--bg-recessed); border-radius: var(--radius-control); }
 .message .words { white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
@@ -431,6 +434,8 @@ details > summary { cursor: pointer; color: var(--accent-primary); }
   .row .f { display: none; }
   .place-list { margin-left: 0; }
   .gate, .view > .gate, .page { padding: var(--space-6) var(--space-4) var(--space-12); }
+  .projects li:has(> .actions) { flex-wrap: wrap; }
+  .projects li:has(> .actions) > div { flex: 0 0 100%; }
   .connect { grid-template-columns: minmax(0, 1fr); }
   .qr { max-width: 11rem; }
 }

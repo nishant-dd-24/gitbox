@@ -4,6 +4,9 @@ import { S } from "./core.js";
 
 export const plural = (n, w) => (n === 1 ? "1 " + w : n + " " + w + (/(s|x|sh|ch)$/.test(w) ? "es" : "s"));
 
+// size is roughly how much it is, as Windows says it.
+export const size = (n) => (n < 1000 ? plural(n, "byte") : n < 1e6 ? Math.round(n / 1e3) + " KB" : n < 1e9 ? (n / 1e6).toFixed(1) + " MB" : (n / 1e9).toFixed(1) + " GB");
+
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const at = (t) => (typeof t === "number" ? new Date(t * 1000) : new Date(t));
 const unknown = (d) => isNaN(d) || d.getFullYear() < 2000;

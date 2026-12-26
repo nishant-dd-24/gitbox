@@ -144,7 +144,7 @@ Each fact has one of three signs: a check mark for done, a circle for still to d
 |  2  Choose your project                                                                |
 |  3  Open it in Visual Studio                                                           |
 |                                                                                        |
-|  You started in Visual Studio and have no project on GitHub yet?  How to begin         |
+|  You started in Visual Studio and have no project on GitHub yet?  On this PC           |
 +----------------------------------------------------------------------------------------+
 ```
 

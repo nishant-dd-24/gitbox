@@ -3,6 +3,7 @@
 // words of the state come from Gitbox (internal/uiview).
 
 import { drawHome } from "./home.js";
+import { drawArrived } from "./arrived.js";
 import { S, el, byId, update, button, api } from "./core.js";
 import { plural, lab, plain, beginner, managedMode } from "./words.js";
 import { problem, lines, setMain, sign, working, waiting, focusHeading, headline } from "./parts.js";
@@ -32,6 +33,7 @@ export function drawWork() {
 
 export function drawAll() {
   if (S.view === "home") return drawHome();
+  if (S.view === "arrived") return drawArrived();
   if (S.view !== "work" || !S.status) return;
   drawTask();
   drawFacts();
@@ -104,13 +106,14 @@ export function gotEditor(r) {
 }
 
 export async function loadDatabases() {
-  if (!S.state || !S.state.databases || S.view !== "work") return;
+  if (!S.state || !S.state.databases || !["work", "arrived"].includes(S.view)) return;
   try {
     S.databases = (await api("databases")).databases;
   } catch {
     return; // the next look asks again
   }
-  if (S.view === "work" && S.status) drawFacts();
+  if (S.view === "arrived") drawArrived();
+  else if (S.view === "work" && S.status) drawFacts();
 }
 
 // ---- The task: one headline, one sentence, one main button. ----
@@ -181,7 +184,7 @@ export function drawTask() {
 }
 
 // told is what was just done, with the way back.
-function told() {
+export function told() {
   const t = S.told;
   if (!t) return null;
   const undo = t.undo ? button(S.doing === "undo" ? working("Undo", "Undoing") : "Undo", takeBack, "small") : null;

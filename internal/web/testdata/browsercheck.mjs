@@ -402,14 +402,13 @@ const checks = {
     await p.go();
     if (p.name === "home-first") {
       await shows("three steps");
-      await p.press("How to begin");
       await p.press("Or paste its address");
       await p.still();
       await look("first");
       await p.press("Sign in to GitHub");
       await shows("ABCD-1231");
       await p.press("Get a new code");
-      await shows("Choose your project");
+      await shows("Where is your project");
       await look("choose");
       return;
     }
@@ -429,6 +428,54 @@ const checks = {
     await p.press("Stop");
     await shows("Stopped");
     await look("stopped");
+  },
+  // The way of a folder to GitHub.
+  async toGitHub(p) {
+    const look = lookAt(p);
+    const shows = async (re) => { if (!(await p.until((s) => new RegExp(s).test(document.body.innerText), 6000, re))) fail("S-06", p.name + ": the page does not show " + re); await p.still(); };
+    await p.size(1280, 800);
+    await p.go();
+    await p.press("Sign in to GitHub");
+    await shows("Where is your project");
+    if (p.name === "place-not") {
+      await p.press("On this PC");
+      await shows("There is no Visual Studio project");
+      await look("none");
+      await p.press("Choose another folder");
+      await shows("one folder up");
+      await look("above");
+      await p.press("Use that folder");
+      await shows("Save everything");
+      await look("held");
+      return;
+    }
+    await look("where");
+    await p.press("On this PC");
+    await shows("is ready to go to GitHub");
+    await look("ready");
+    await stops(p, "a folder that is ready");
+    await p.media({});
+    await p.press("Put it on GitHub");
+    await shows("Make a place for it");
+    await look("make");
+    await p.press("I pressed Create repository");
+    await shows("Let Gitbox use it");
+    await look("allow");
+    await p.press("Look again");
+    await shows("Waiting for");
+    await look("wait");
+    await p.press("Look again");
+    await shows("Which one is it");
+    await look("which");
+  },
+  async arrived(p) {
+    const look = lookAt(p);
+    await p.size(1280, 800);
+    await p.go();
+    if (!(await p.until(() => /Your old folder/.test(document.body.innerText), 6000))) fail("S-06", p.name + ": the last page is not there");
+    await p.still();
+    await look(p.name + "-end");
+    await stops(p, p.name);
   },
   async combining(p) {
     const look = lookAt(p);

@@ -6,7 +6,7 @@ import { plain } from "./words.js";
 import { problem, sign, working } from "./parts.js";
 import { signOutButton } from "./connect.js";
 import { openers } from "./open.js";
-import { act, gotEditor, loadStatus, loadDatabases } from "./work.js";
+import { act, drawAll, gotEditor, loadStatus, loadDatabases } from "./work.js";
 
 export function drawFacts() {
   const box = byId("where");
@@ -80,7 +80,7 @@ export function editorNote(then) {
 
 // Databases (Managed Mode): a checkpoint leaves them out, and a copy is a
 // file like any other.
-function databases() {
+export function databases() {
   const all = S.databases || [];
   if (!all.length) return null;
   return el("section", { class: "databases", "data-key": "databases", "aria-labelledby": "db-h" }, el("h2", { id: "db-h", text: all.length === 1 ? "Database" : "Databases" }), all.map((d) => {
@@ -89,7 +89,7 @@ function databases() {
       if (S.databaseBusy) return;
       S.databaseBusy = d.path;
       S.databaseProblem = null;
-      drawFacts();
+      drawAll();
       try {
         await api("database", { path: d.path, make: !d.here });
       } catch (e) {
@@ -97,7 +97,7 @@ function databases() {
       }
       S.databaseBusy = null;
       await loadDatabases();
-      await loadStatus();
+      if (S.view === "work") await loadStatus();
     }, "small");
     b.disabled = !on && (!!S.databaseBusy || !!S.busy) || S.ending;
     const failed = S.databaseProblem;

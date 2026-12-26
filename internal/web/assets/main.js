@@ -11,6 +11,7 @@ import { drawHelp, showHelp } from "./help.js";
 import { askEnd, drawEnding } from "./finish.js";
 import { openEvents } from "./live.js";
 import { drawHome, homeBar } from "./home.js";
+import { drawArrived, leaveArrived } from "./arrived.js";
 
 function isolation() {
   const st = S.state;
@@ -60,7 +61,7 @@ export function drawLedger() {
   byId("repo").textContent = middle(name, 24); // the whole of it is in Details
   for (const v of ["work", "history", "details"]) {
     const a = byId("nav-" + v);
-    if (S.view === v) a.setAttribute("aria-current", "page");
+    if (S.view === v || (v === "work" && S.view === "arrived")) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
   byId("isolation").textContent = isolation();
@@ -129,13 +130,16 @@ export function route() {
     return drawPreflight();
   }
   const v = location.hash.slice(1);
-  S.view = v === "history" || v === "activity" ? "history" : v === "details" || v === "inspector" ? "details" : "work";
+  // The end of a first upload stands until the student goes anywhere.
+  if (st.arrived && v) leaveArrived();
+  S.view = st.arrived ? "arrived" : v === "history" || v === "activity" ? "history" : v === "details" || v === "inspector" ? "details" : "work";
   drawLedger();
   if (S.signIn && !S.putOff) {
     drawSignIn();
     if (S.view === "connect") return;
   }
   loadRecovery();
+  if (S.view === "arrived") return drawArrived();
   if (S.view === "work") return drawWork();
   document.title = (S.view === "history" ? "History" : "Details") + ", " + st.repo.split("/").pop();
   if (S.view === "history") drawHistory();

@@ -2,6 +2,7 @@
 
 import { S, el, byId, button } from "./core.js";
 import { plain } from "./words.js";
+import { drawAll } from "./work.js";
 
 // sign copies one of the drawn signs from the page (DESIGN_SYSTEM.md, 6.13).
 // The words beside it say the same.
@@ -56,6 +57,25 @@ export function lines(ls) {
     }
   }));
 }
+
+// names are files, the first few of them until all are asked for.
+export function names(list, key) {
+  const all = S.all.has(key);
+  const few = 4;
+  const toggle = list.length <= few + 1 ? null : button(all ? "Show fewer" : "Show all " + list.length, () => {
+    if (!S.all.delete(key)) S.all.add(key);
+    drawAll();
+  }, "quiet small");
+  if (toggle) toggle.setAttribute("aria-expanded", String(all));
+  return el("div", { class: "names" }, el("p", { class: "path" }, (all || !toggle ? list : list.slice(0, few)).map((n, i) => [i ? ", " : null, el("bdi", { text: n })])), toggle);
+}
+
+// ownPC is the way without a phone, for a PC that nobody else uses. said is
+// what came of it: words, or an element.
+export const ownPC = (press, said) => el("section", { class: "own", "data-key": "own" },
+  el("p", { class: "second fine", text: "Without your phone: Gitbox opens GitHub in the browser of this PC. Do that only on a PC of your own, because the browser stays signed in to GitHub." }),
+  el("div", { class: "actions" }, button("This is my own PC", press, "quiet")),
+  el("div", { class: "second fine", role: "status" }, said || null));
 
 // waiting stands where an answer will be. The style sheet shows the outline
 // after 0.3 seconds, so that nothing blinks, says after 3 seconds what takes

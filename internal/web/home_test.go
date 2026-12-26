@@ -170,6 +170,83 @@ func signsInHome(r *homeRig, o *HomeOptions) {
 	o.Browse = func() error { r.say("browser"); return nil }
 	o.SignOut = func(context.Context) error { r.say("signout"); r.SignedOut("Signed out of GitHub."); return nil }
 	o.Repos = func(context.Context, bool) (HomeRepos, error) { return r.repos, nil }
+	placesHome(nil, r.repos)(r, o)
+}
+
+// placesHome is a Home whose folder window gives these folders one after the
+// other, the last one again and again, and whose GitHub gives these lists.
+// Nothing is looked for by itself. Without folders only the button is there.
+func placesHome(folders []HomeFolder, lists ...HomeRepos) func(*homeRig, *HomeOptions) {
+	return func(r *homeRig, o *HomeOptions) {
+		o.Pick = func(context.Context) (string, error) {
+			if len(folders) == 0 {
+				return "", nil
+			}
+			return folders[0].Folder, nil
+		}
+		o.App = "gitbox-lab"
+		if len(folders) == 0 {
+			return
+		}
+		n := 0
+		o.SignIn = func(context.Context) (string, error) { r.say("signin"); return "asha-k", nil }
+		o.SignOut = func(context.Context) error { r.SignedOut(""); return nil }
+		o.Repos = func(context.Context, bool) (HomeRepos, error) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			n++
+			return lists[min(n, len(lists))-1], nil
+		}
+		o.LookIn = func(_ context.Context, folder string) (*HomeFolder, error) {
+			f := folders[0]
+			if len(folders) > 1 {
+				folders = folders[1:]
+			}
+			if f.Folder != folder {
+				return nil, fmt.Errorf("looked at %q, not %q", folder, f.Folder)
+			}
+			return &f, nil
+		}
+		o.Browse = func() error { return nil }
+		o.Visit = func(what, name string) error { r.say("visit:" + what + ":" + name); return nil }
+		o.after = func(time.Duration) <-chan time.Time { return nil }
+	}
+}
+
+// longFolder is one of 180 characters, with a name in Hindi.
+var longFolder = `D:\छात्र\` + strings.Repeat(`Semester 5 Web Application Development\`, 4) + "StudentWeb-Final-1"
+
+func keyFiles(n int) (out []string) {
+	for i := range n {
+		out = append(out, fmt.Sprintf("keys/key-%d.pfx", i))
+	}
+	return out
+}
+
+func studentWeb() HomeFolder {
+	return HomeFolder{Folder: longFolder, Name: "StudentWeb", Files: 212, Bytes: 4_100_000, Solutions: []string{"StudentWeb.sln"}, Project: true,
+		Secrets: keyFiles(40), Large: []string{"Videos/demo.mp4"}, Links: []string{"shared"}, Databases: []string{"App_Data/School.mdf"}, Machine: []string{"bin", "obj", ".vs"}}
+}
+
+// troubled are folders that are not ready, in the order of placeTroubles.
+func troubled() []HomeFolder {
+	web := HomeFolder{Folder: `D:\Shop\Web`, Name: "Web", Files: 1, Bytes: 900, Project: true, Above: `D:\Shop`}
+	held := HomeFolder{Folder: `D:\Shop`, Name: "Shop", Files: 90, Bytes: 2_000_000, Project: true, History: true, Unsaved: []string{"Default.aspx"}, Held: []string{"App_Data/Shop.mdf"}}
+	for i := range 12 {
+		held.Solutions = append(held.Solutions, fmt.Sprintf("Lab%d/Lab%d.sln", i, i))
+	}
+	good := held
+	good.Unsaved, good.Held = nil, nil
+	return []HomeFolder{{Folder: `D:\Photos`, Name: "Photos", Files: 3, Bytes: 30_000}, web, web, held, good, good}
+}
+
+func emptyOnes(all bool, names ...string) HomeRepos {
+	out := hubNames(names...)
+	for i := range out.Repos {
+		out.Repos[i].Empty = true
+	}
+	out.All = all
+	return out
 }
 
 // hubNames are projects of these names, which have files.
@@ -203,6 +280,18 @@ func TestHomePage(t *testing.T) {
 		"homeFirst":   {repos: hubNames("wad-lab/CampusEvents"), mod: signsInHome, did: "signin browser signin open:wad-lab/CampusEvents"},
 		"homeAddress": {did: "open:octo/Broken open:octo/Slow open:octo/StudentWeb"},
 		"homeList":    {rows: homeRows(), mod: signsInHome, did: "open:sick signin signin signout open:one"},
+		"placeFolder": {mod: placesHome([]HomeFolder{studentWeb()}, HomeRepos{}, HomeRepos{}, HomeRepos{}, HomeRepos{All: true}, emptyOnes(true, "asha-k/StudentWeb")),
+			did: "signin visit:new:StudentWeb visit:allow:StudentWeb open:asha-k/StudentWeb<" + longFolder},
+		"placeTroubles": {mod: placesHome(troubled(), emptyOnes(true, "asha-k/Broken")), did: `signin open:asha-k/Broken<D:\Shop`},
+		"placeWhich": {mod: placesHome([]HomeFolder{studentWeb()}, HomeRepos{}, HomeRepos{}, func() HomeRepos {
+			out := hubNames("wad-lab/CampusEvents")
+			for i := range 60 {
+				out.Repos = append(out.Repos, HomeRepo{Name: fmt.Sprintf("team/Project%d", i)})
+			}
+			out.Repos = append(out.Repos, HomeRepo{Name: "asha-k/Stud-Web", Empty: true})
+			return out
+		}()), did: "signin open:asha-k/Stud-Web<" + longFolder},
+		"placeNew": {mod: placesHome([]HomeFolder{studentWeb()}, HomeRepos{}, HomeRepos{}, emptyOnes(false, "asha-k/Shop-2")), did: "signin open:asha-k/Shop-2"},
 		"homeOpen": {rows: append(homeRows(), HomeRow{ID: "dead", Repo: "octo/Dead", Name: "Dead", State: HomeOpen, Words: "It is open in a Gitbox window."},
 			HomeRow{ID: "live", Repo: "octo/Live", Name: "Live", State: HomeOpen, Words: "It is open in a Gitbox window."}), did: "show:dead show:live"},
 	} {
