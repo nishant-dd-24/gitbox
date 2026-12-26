@@ -168,7 +168,7 @@ The views of section 3 stay as they are until the tasks of [`docs/product-ux/IMP
 - One headline, one main button and a quiet `Cancel` for each stage. The path stands under the headline and may break anywhere.
 - **Look:** "StudentWeb is ready to go to GitHub", `Put it on GitHub`, then what Gitbox does, then what stays off GitHub by kind, four names of each at first. Before that, where it applies: no project in the folder, the solution one folder up, files not saved or open in another program.
 - **Make:** three numbered steps and the QR picture, as in B. The name and "Private" are in words too, because an app on the phone may not fill them in. The main button, `I pressed Create repository`, stands below the steps.
-- **Allow:** the same form, for the projects that Gitbox may use. **Wait:** in words, without a spinner; `Look again`. **Which:** only if more than one new project fits, one button with the name for each.
+- **Allow:** the same form, for the projects that Gitbox may use. **Wait:** in words, without a spinner; `Look again`. **Which:** only if it is not clear which new project is the right one, one button with the name for each. A single new project that Gitbox did not propose is shown the same way, under "Is this your new project?".
 - Both pictures have the way without a phone below them, for a PC of one's own.
 - **Arrived:** "Your project is on GitHub", the new folder, `Open in Visual Studio`, then the old folder and what is only on this PC. If the upload failed, the headline says so and `Go to the project` is the main button. It is shown once, and any other place ends it.
 

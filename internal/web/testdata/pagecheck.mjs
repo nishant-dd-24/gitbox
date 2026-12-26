@@ -1617,6 +1617,20 @@ const scenarios = {
     await until("the project's page", () => loc.reloads === 1);
   },
 
+  // The only new project has another name than the one that Gitbox proposed.
+  async placeOne() {
+    await press("On this PC");
+    await until("the look", () => headline() === "StudentWeb is ready to go to GitHub");
+    await press("Put it on GitHub");
+    await until("the place for it", () => headline() === "Make a place for it on GitHub");
+    await press("I pressed Create repository");
+    await until("the question", () => headline() === "Is this your new project?");
+    expect(has("GitHub shows one new project, but it is not the one Gitbox proposed. Your files go into it if you choose it.") && !has("more than one"), "one new project: " + shown());
+    audit("place, one");
+    await press("Stud-Web");
+    await until("the project's page", () => loc.reloads === 1);
+  },
+
   // A new project without a folder.
   async placeNew() {
     await press("Sign in to GitHub");

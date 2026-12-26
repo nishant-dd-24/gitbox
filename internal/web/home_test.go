@@ -291,6 +291,7 @@ func TestHomePage(t *testing.T) {
 			out.Repos = append(out.Repos, HomeRepo{Name: "asha-k/Stud-Web", Empty: true})
 			return out
 		}()), did: "signin open:asha-k/Stud-Web<" + longFolder},
+		"placeOne": {mod: placesHome([]HomeFolder{studentWeb()}, HomeRepos{}, HomeRepos{}, emptyOnes(false, "asha-k/Stud-Web")), did: "signin open:asha-k/Stud-Web<" + longFolder},
 		"placeNew": {mod: placesHome([]HomeFolder{studentWeb()}, HomeRepos{}, HomeRepos{}, emptyOnes(false, "asha-k/Shop-2")), did: "signin open:asha-k/Shop-2"},
 		"homeOpen": {rows: append(homeRows(), HomeRow{ID: "dead", Repo: "octo/Dead", Name: "Dead", State: HomeOpen, Words: "It is open in a Gitbox window."},
 			HomeRow{ID: "live", Repo: "octo/Live", Name: "Live", State: HomeOpen, Words: "It is open in a Gitbox window."}), did: "show:dead show:live"},

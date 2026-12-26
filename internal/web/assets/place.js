@@ -161,7 +161,10 @@ function stuck(p) {
 function which(p, h) {
   const find = (S.find || "").trim().toLowerCase();
   const fit = p.fresh.filter((r) => r.name.toLowerCase().includes(find));
-  return [lead("Which one is it?", el("p", { text: "GitHub shows more than one new project. " + (p.folder ? "Your files go into the one you choose." : "Gitbox gets the one you choose.") })),
+  const one = p.fresh.length === 1;
+  return [lead(one ? "Is this your new project?" : "Which one is it?", el("p", { text: one
+    ? "GitHub shows one new project, but it is not the one Gitbox proposed. " + (p.folder ? "Your files go into it if you choose it." : "Gitbox gets it if you choose it.")
+    : "GitHub shows more than one new project. " + (p.folder ? "Your files go into the one you choose." : "Gitbox gets the one you choose.") })),
     trouble(h), stuck(p),
     p.fresh.length >= many ? findField() : null,
     el("ul", { class: "picks", "data-key": "picks" }, fit.slice(0, most).map((r) => {
