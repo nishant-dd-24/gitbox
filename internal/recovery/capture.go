@@ -435,7 +435,7 @@ var sensitiveNames = []string{
 	"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials", "secrets",
 }
 
-var sensitiveSuffixes = []string{".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".ovpn", ".tfvars", ".tfstate"}
+var sensitiveSuffixes = []string{".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".ovpn", ".tfvars", ".tfstate", ".publishsettings", ".pubxml.user"}
 
 // Sensitive reports whether a path's name suggests it holds secrets.
 func Sensitive(p string) bool {

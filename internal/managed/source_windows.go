@@ -51,7 +51,20 @@ type Source struct {
 type seen struct {
 	name       string // with forward slashes
 	dir        bool
+	goes       bool // to GitHub
 	size, time int64
+}
+
+// Goes are the files that go to GitHub: those of Files. The student's own
+// .gitignore may leave out some of them, but it adds none.
+func (s *Source) Goes() map[string]bool {
+	out := map[string]bool{}
+	for _, f := range s.seen {
+		if f.goes {
+			out[f.name] = true
+		}
+	}
+	return out
 }
 
 // MaxFile is the size of the largest file that GitHub takes.
@@ -296,12 +309,13 @@ func (l *look) entry(e fs.DirEntry, rel string, machine bool) error {
 	switch {
 	case ext == ".mdf":
 		s.Databases = append(s.Databases, rel)
-	case ignored:
 	case recovery.Sensitive(rel):
 		s.Secrets = append(s.Secrets, rel)
+	case ignored:
 	case size > MaxFile:
 		s.Large = append(s.Large, rel)
 	default:
+		s.seen[len(s.seen)-1].goes = true
 		s.Files++
 		l.upload += size
 	}

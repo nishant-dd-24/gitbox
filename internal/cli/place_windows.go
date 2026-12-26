@@ -138,11 +138,12 @@ func (s *managedSession) uploadFirst(ctx context.Context, src *managed.Source, h
 	if err != nil {
 		return err
 	}
-	// The student's own .gitignore can let through what Gitbox's list keeps
-	// out, and it counts for more.
+	// The student's own .gitignore can let through what the page said stays
+	// off GitHub, and for Git it counts for more than Gitbox's list.
+	goes := src.Goes()
 	var paths []string
 	for _, f := range plan.Files {
-		if !slices.Contains(src.Secrets, f.Path) && !slices.Contains(src.Large, f.Path) {
+		if goes[f.Path] {
 			paths = append(paths, f.Path)
 		}
 	}

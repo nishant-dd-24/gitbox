@@ -154,6 +154,32 @@ func TestFirstVersion(t *testing.T) {
 	}
 }
 
+// The page says what stays off GitHub, and the student's own .gitignore can
+// let it through all the same.
+func TestFirstVersionKeepsItsWord(t *testing.T) {
+	p := newPC(t)
+	l := newLab(t)
+	p.signsIn()
+	dir := p.folder()
+	for name, body := range map[string]string{
+		".gitignore":                        "!signing.pfx\r\n!*.mdf\r\n!*.ldf\r\n!*.publishsettings\r\n!bin/\r\n",
+		"StudentWeb/App_Data/Shop.mdf":      "names and addresses",
+		"StudentWeb/App_Data/Shop_log.ldf":  "log",
+		"StudentWeb/school.publishsettings": "a password",
+		"StudentWeb/bin/server.key":         "a key",
+	} {
+		write(t, filepath.Join(dir, filepath.FromSlash(name)), body)
+	}
+	r := p.place(dir)
+	if a := r.arrived; !a.Uploaded || !slices.Equal(a.LeftOut, []string{"StudentWeb/school.publishsettings", "keys/signing.pfx"}) {
+		t.Errorf("%+v %+v", a, a.Problem)
+	}
+	if got := l.git(l.there, "ls-tree", "-r", "--name-only", "main"); got != ".gitignore\nStudentWeb.sln\nStudentWeb/Default.aspx" {
+		t.Errorf("GitHub has %q", got)
+	}
+	r.end()
+}
+
 // A folder of that name is there already, and stays as it is.
 func TestFirstVersionBeside(t *testing.T) {
 	p := newPC(t)

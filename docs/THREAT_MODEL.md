@@ -287,7 +287,9 @@ folder. The student sees the path on the page before anything is copied.
 **What reaches GitHub.** The student sees how many files go, and by name what
 stays behind. Secrets are recognised by the names of files only. A password
 inside another file, such as a connection string in `Web.config`, goes to GitHub
-with it, and the page does not say so. The new project is private if the student leaves GitHub's
+with it, and the page does not say so. The project's own `.gitignore` can let
+through what the page said stays here. The first version leaves it out all the
+same, and later ones do not. The new project is private if the student leaves GitHub's
 page as it was filled in. Gitbox does not check that.
 
 **The wrong project.** Gitbox goes on by itself only with a new project of the

@@ -248,6 +248,26 @@ func TestBackupKeepsSecretsHere(t *testing.T) {
 	}
 }
 
+// The page says that databases stay on this PC, whatever the student's own
+// .gitignore lets through. One that is in a checkpoint already is the team's.
+func TestBackupKeepsDatabasesHere(t *testing.T) {
+	o := newOnline(t)
+	o.teammate("main", map[string]string{"a.txt": "1\n", "Team.mdf": "old\n", ".gitignore": "!*.mdf\n!*.ldf\n!*.publishsettings\n"})
+	o.clone()
+	s := o.begin(nil)
+	o.signIn()
+	for _, n := range []string{"a.txt", "Team.mdf", "Shop.mdf", "Shop_log.LDF", "school.publishsettings"} {
+		o.write(n, "new\r\n")
+	}
+	st := o.round(s)
+	if got := o.at(o.there, "ls-tree", "-r", "--name-only", courier.BackupRef(s.ID, 4711)); got != ".gitignore\nTeam.mdf\na.txt" {
+		t.Errorf("the backup has %q", got)
+	}
+	if want := []string{"Shop.mdf: databases stay on this PC", "Shop_log.LDF: databases stay on this PC", "school.publishsettings: it looks like it holds a secret"}; !slices.Equal(st.Left, want) {
+		t.Errorf("left out: %q", st.Left)
+	}
+}
+
 // On another PC: the same branches, the same checkpoints, the same files,
 // and what was in no checkpoint is in none.
 func TestBringBack(t *testing.T) {

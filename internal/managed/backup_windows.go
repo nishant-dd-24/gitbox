@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -367,8 +368,10 @@ func (b *Backups) files(ctx context.Context, c *contents, whole bool) error {
 	git := func(in string, args ...string) (string, error) { return p.feedIn(ctx, env, in, transferLimit, args...) }
 
 	stays := map[string]bool{}
-	why := func(name string) string {
+	why := func(name string, isNew bool) string {
 		switch {
+		case isNew && slices.Contains([]string{".mdf", ".ldf", ".ndf"}, strings.ToLower(path.Ext(name))):
+			return "databases stay on this PC" // whatever a .gitignore lets through
 		case recovery.Sensitive(name):
 			return "it looks like it holds a secret"
 		case !holds(name):
@@ -392,7 +395,7 @@ func (b *Backups) files(ctx context.Context, c *contents, whole bool) error {
 				continue
 			}
 			name := e[3:]
-			if w := why(name); w != "" {
+			if w := why(name, e[:2] == "??"); w != "" {
 				c.says.Left[name], stays[name] = w, true
 				continue
 			}
@@ -457,7 +460,7 @@ func (b *Backups) files(ctx context.Context, c *contents, whole bool) error {
 			return errors.New("git diff-index gave an unexpected line")
 		}
 		if !stays[name] {
-			w := why(name)
+			w := why(name, false)
 			if w == "" {
 				continue
 			}
@@ -477,7 +480,7 @@ func (b *Backups) files(ctx context.Context, c *contents, whole bool) error {
 			if !e.Unsaved || e.Type != "file" {
 				continue
 			}
-			if w := why(e.Path); w != "" {
+			if w := why(e.Path, false); w != "" {
 				c.says.Left[e.Path] = w
 				continue
 			}

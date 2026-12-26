@@ -53,6 +53,7 @@ func TestSensitive(t *testing.T) {
 		".env": true, "config/.env.local": true, "id_ed25519": true, "id_ed25519.pub": false,
 		"server.pem": true, "tls.KEY": true, "main.go": false, "environment.md": false,
 		".npmrc": true, "credentials.json": true, "prod.tfvars": true,
+		"school.PublishSettings": true, "Lab.pubxml.user": true, "Lab.pubxml": false,
 	} {
 		if Sensitive(p) != want {
 			t.Errorf("Sensitive(%q) = %v", p, !want)
