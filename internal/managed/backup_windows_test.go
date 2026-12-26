@@ -687,12 +687,17 @@ func TestNews(t *testing.T) {
 		t.Errorf("the project: %+v, b.txt %q", st, o.read("b.txt"))
 	}
 
-	// Without a connection it is as it was, with the time of the last look.
+	// Without a connection it is as it was, with the time of the last look. The
+	// one that was under way may still end well, and on a busy PC that takes a
+	// while.
 	o.hub.Close()
-	time.Sleep(200 * time.Millisecond)
-	at = s.Backups.State().Checked
-	time.Sleep(400 * time.Millisecond)
-	if st := s.Backups.State(); !st.Checked.Equal(at) || st.News != 2 {
+	var last time.Time
+	until("without a connection", func(st BackupState) bool {
+		last = st.Checked
+		time.Sleep(400 * time.Millisecond)
+		return s.Backups.State().Checked.Equal(last)
+	})
+	if st := s.Backups.State(); st.News != 2 {
 		t.Errorf("without a connection: %+v", st)
 	}
 }
