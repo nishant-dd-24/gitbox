@@ -181,10 +181,14 @@ user can do.
   backup branches.
 - When somebody signs in before they choose a project (section 8.1), the
   courier transfers nothing until one is chosen, and then for that one only.
-- The page can have Gitbox open three things: the project's folder, one of its
-  solutions in Visual Studio, and GitHub's sign-in page. It sends the wish and
-  the number of a solution in a list that Gitbox made. No path, address or
-  program name from the page reaches a command line (D-088 b).
+- The page can have Gitbox open these things: the project's folder, one of its
+  solutions in Visual Studio, Windows' window for choosing a folder, and three
+  pages of GitHub's: the sign-in, a new project, and letting the app in. It
+  sends the wish and the number of a solution in a list that Gitbox made. No
+  path, address or program name from the page reaches a command line (D-088 b,
+  D-089).
+- A folder that a student puts on GitHub is only read. Gitbox copies it, and
+  does not follow links out of it (D-089 b).
 - While somebody is signed in, Gitbox asks GitHub for news of that one project
   by itself, at least every five minutes, and fetches what is new into its
   history. Files are not changed by that. With nobody signed in it asks nothing
@@ -240,8 +244,10 @@ moment. This is what changed.
 **What the sign-in reaches in between.** At GitHub, everything that the app and
 the account reach together: with a GitHub App, the repositories whose owners
 allowed the app; with an OAuth app, all of the account's. Through the courier
-only this: the list of the repositories' names, a look whether GitHub shows one
-that was typed, the sign-out, and the choice. It refuses every request of Git's,
+only this: the list of the repositories, a look whether GitHub shows one that was
+typed, the sign-out, and the choice. The list has each repository's name and
+whether GitHub gives its size as 0, and whether the app may use all of the
+account's repositories (D-089 g). None of that decides what is transferred. It refuses every request of Git's,
 so whoever takes over the rest of Gitbox at that moment can read names, and
 choose, but transfer nothing without a choice.
 
@@ -269,3 +275,26 @@ administrator. `gitbox OWNER/REPO` still names the repository first.
 **Names on a shared screen.** The list shows the names of private projects to
 whoever looks at the screen. It is there only while somebody is signed in, and is
 neither stored nor logged.
+
+### 8.2 A folder of the student's goes to GitHub (D-089)
+
+**The window for the folder.** Windows loads extensions of other programs into
+it, such as those of cloud storage. It therefore runs in a process of its own,
+which holds no connection to the courier and answers with one path. An extension
+there can do what any program of the user can do, and can answer with another
+folder. The student sees the path on the page before anything is copied.
+
+**What reaches GitHub.** The student sees how many files go, and by name what
+stays behind. Secrets are recognised by the names of files only. A password
+inside another file, such as a connection string in `Web.config`, goes to GitHub
+with it, and the page does not say so. The new project is private if the student leaves GitHub's
+page as it was filled in. Gitbox does not check that.
+
+**The wrong project.** Gitbox goes on by itself only with a new project of the
+signed-in account under the proposed name, if it is empty or the only new one.
+In every other case the student chooses. It copies nothing into a project that
+has files.
+
+**What stays on the PC.** Two copies of the project, the old folder and the new
+one, for whoever sits there next. Removing the project from the PC removes the
+new one only.

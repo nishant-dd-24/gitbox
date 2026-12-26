@@ -37,16 +37,28 @@ the second one out of the way without deleting it.
 
 ### Your project is not on GitHub yet
 
-1. Create an empty project on github.com with the button **New**, on your phone
-   or your own computer. Leave everything there as it is: no README, no
-   licence.
-2. Get it with Gitbox, by its address. It arrives as an empty folder.
-3. Close Visual Studio, and copy everything from your old folder into the new
-   one. Leave out folders called `.git` and `.vs`, if you see them.
-4. Open the project in Gitbox, choose **Save checkpoint**, then **Upload**.
+You need a GitHub account, and your phone.
 
-From then on, work in the new folder. Keep the old one until you have seen your
-files on GitHub.
+1. Choose **Sign in to GitHub** in Gitbox, then **On this PC**, and choose the
+   folder of your project. Gitbox looks at it and says what goes to GitHub and
+   what stays off it, such as key files, databases and files over 100 MB.
+   It does not look into files: a password in `Web.config` goes along.
+   If it names files that are not saved or still open, save everything, close
+   Visual Studio, and choose **Look again**. A database can stay open for some
+   minutes after that.
+2. Choose **Put it on GitHub**. Scan the picture with your phone, and press
+   **Create repository** there. The name and "Private" are filled in; leave the
+   rest as it is, also the README.
+3. If Gitbox asks to be let in, scan the second picture, choose **All
+   repositories** and press **Install** or **Save**. With **Only select
+   repositories** you do this again for each new project.
+4. Gitbox goes on by itself, and ends at "Your project is on GitHub".
+
+From then on, work in the new folder that Gitbox shows there. Your old one is as
+it was. Keep it until you have seen your files on GitHub.
+
+If you stop halfway, nothing is lost. The empty project is in the list the next
+time you sign in, with the button **Put my project in it**.
 
 ### On your own PC
 
@@ -227,6 +239,7 @@ opens in the terminal instead of the browser.
   account.
 - **It does not run Git hooks**, and refuses projects that need
   submodules or Git LFS.
-- **It does not take over a project you already have** in a folder with its
-  own `.git`. Download it afresh through Gitbox, or follow
-  [these steps](#your-project-is-not-on-github-yet) if GitHub does not have it.
+- **It does not take over the history** of a folder with its own `.git`. If
+  GitHub has the project, download it afresh through Gitbox. If not,
+  [put it there](#your-project-is-not-on-github-yet): its files come along, and
+  its history stays in the old folder.

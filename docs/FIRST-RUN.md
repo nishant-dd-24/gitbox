@@ -1,6 +1,8 @@
 # The first time, without a GitHub account
 
-*Approved by Nishant on 26 Dec 2026. Nothing here is built yet.*
+*Approved by Nishant on 26 Dec 2026. Steps 5 to 10 are built (27 Dec, D-089), but
+not yet tried against github.com. Steps 1 to 4 are not built: "I'm new to GitHub",
+`GitboxSetup.exe` and the download page.*
 
 ## Why
 
@@ -158,7 +160,7 @@ unsigned program entirely. Only a code signature changes that, and it costs mone
 
 ## Order
 
-1. **On this PC**: steps 6 to 10. Useful to everybody who has an account.
+1. **On this PC**: steps 6 to 10. Useful to everybody who has an account. Built.
 2. **I'm new to GitHub**: steps 3 to 5.
 3. `GitboxSetup.exe`, and the first release.
 4. The Vercel page.
@@ -180,6 +182,7 @@ To be tried on a phone before building the step that needs it:
 - GitHub refuses automated requests to its sign-up page, so the address was not checked
   beyond that. Whether a new student lands somewhere useful afterwards is unknown; the
   design does not rely on it.
-- Whether `github.com/new` keeps the name and "private" through the phone's sign-in, and
-  what happens where the GitHub app is on the phone and opens the link itself.
+- Answered on 26 Dec by Nishant on a phone: `github.com/new` keeps the name and "private",
+  signed in and through a sign-in. With the GitHub app on the phone the address opened in
+  Chrome. It was typed there, so a scanned picture may still open the app.
 - Whether GitHub slows down many sign-ups from one school network.
