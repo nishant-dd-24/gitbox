@@ -395,7 +395,7 @@ func (b *Backups) files(ctx context.Context, c *contents, whole bool) error {
 				continue
 			}
 			name := e[3:]
-			if w := why(name, e[:2] == "??"); w != "" {
+			if w := why(name, strings.ContainsAny(e[:2], "?A")); w != "" {
 				c.says.Left[name], stays[name] = w, true
 				continue
 			}
@@ -480,7 +480,7 @@ func (b *Backups) files(ctx context.Context, c *contents, whole bool) error {
 			if !e.Unsaved || e.Type != "file" {
 				continue
 			}
-			if w := why(e.Path, false); w != "" {
+			if w := why(e.Path, stays[e.Path]); w != "" {
 				c.says.Left[e.Path] = w
 				continue
 			}

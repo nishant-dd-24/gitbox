@@ -259,6 +259,7 @@ func TestBackupKeepsDatabasesHere(t *testing.T) {
 	for _, n := range []string{"a.txt", "Team.mdf", "Shop.mdf", "Shop_log.LDF", "school.publishsettings"} {
 		o.write(n, "new\r\n")
 	}
+	o.at(o.p.Folder, "--git-dir="+o.p.GitDir(), "--work-tree="+o.p.Folder, "add", "Shop.mdf") // as Visual Studio stages it
 	st := o.round(s)
 	if got := o.at(o.there, "ls-tree", "-r", "--name-only", courier.BackupRef(s.ID, 4711)); got != ".gitignore\nTeam.mdf\na.txt" {
 		t.Errorf("the backup has %q", got)
