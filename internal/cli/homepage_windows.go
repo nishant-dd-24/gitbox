@@ -89,7 +89,14 @@ func runHomePage(ctx context.Context, opts *Options, cfg *config.Config, path st
 				}
 				o.TrustedPath = chosen.Folder
 			}
-			s, err := openProject(c.Ctx, &o, cfg, quiet, stop, in)
+			var src *managed.Source
+			var s *managedSession
+			if c.Folder != "" {
+				src, err = lookAgain(c.Ctx, root, c.Folder)
+			}
+			if err == nil {
+				s, err = openProject(c.Ctx, &o, cfg, quiet, stop, in, src)
+			}
 			if s == nil {
 				var some *partly
 				if c.Ctx.Err() != nil && !errors.As(err, &some) {
@@ -99,7 +106,12 @@ func runHomePage(ctx context.Context, opts *Options, cfg *config.Config, path st
 				continue
 			}
 			p.note(s.Project.ID)
-			return s.during(ctx, env, func() int { return s.takeOver(ctx, stop, p, home, ended, set, notes) })
+			return s.during(ctx, env, func() int {
+				if src != nil {
+					s.arrived = s.firstVersion(ctx, src, home)
+				}
+				return s.takeOver(ctx, stop, p, home, ended, set, notes)
+			})
 		}
 	}
 }
@@ -128,7 +140,7 @@ func homeRows(root string) ([]web.HomeRow, error) {
 		return nil, err
 	}
 	count := map[string]int{}
-	name := func(p *managed.Project) string { return p.Repo[strings.Index(p.Repo, "/")+1:] }
+	name := func(p *managed.Project) string { return nameOf(p.Repo) }
 	for _, p := range all {
 		count[strings.ToLower(name(p))]++
 	}

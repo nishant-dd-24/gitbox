@@ -135,7 +135,7 @@ func (s *managedSession) page(ctx context.Context, stop func(), set webSettings,
 		}, Editor: editorOf(a), Open: s.opens(),
 		Activity: s.readHistory, Recovery: s.recovery(s.env),
 		Sandbox: noSandbox, End: s.env.byPage(stop), Browse: openGitHub, Backup: a.Backup, Removal: s.removal(), Databases: a.Databases,
-		Before: s.before, Repair: s.repairs(), Size: s.sizeOf,
+		Before: s.before, Repair: s.repairs(), Size: s.sizeOf, Arrived: s.arrived,
 		Last: func(ctx context.Context) ([]string, bool) {
 			w := s.finish(ctx)
 			lines := w.lines

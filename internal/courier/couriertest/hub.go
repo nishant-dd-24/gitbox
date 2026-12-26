@@ -39,6 +39,7 @@ type Hub struct {
 	revoked  bool   // the token is not accepted any more
 	answer   string // to the token request, instead of the token
 	readOnly bool   // it takes no upload
+	noName   bool   // the account has only a login
 	reaches  []string
 	empty    map[string]bool // those of them without files
 	all      bool            // the app may open all of the account's own
@@ -113,6 +114,9 @@ func (h *Hub) Empty(repos ...string) {
 // AllowsAll has the app be allowed for all of the account's repositories.
 func (h *Hub) AllowsAll(yes bool) { h.mu.Lock(); h.all = yes; h.mu.Unlock() }
 
+// NoName has the account's owner give GitHub no name.
+func (h *Hub) NoName(yes bool) { h.mu.Lock(); h.noName = yes; h.mu.Unlock() }
+
 // Before has f run before each request of Git's.
 func (h *Hub) Before(f func(r *http.Request)) { h.mu.Lock(); h.before = f; h.mu.Unlock() }
 
@@ -140,7 +144,7 @@ func (h *Hub) serve(git http.Handler, w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	h.requests = append(h.requests, r.Method+" "+r.URL.RequestURI())
 	private, revoked, answer, before, readOnly, reaches := h.private, h.revoked, h.answer, h.before, h.readOnly, h.reaches
-	empty, selection := h.empty, "selected"
+	empty, noName, selection := h.empty, h.noName, "selected"
 	if h.all {
 		selection = "all"
 	}
@@ -177,7 +181,11 @@ func (h *Hub) serve(git http.Handler, w http.ResponseWriter, r *http.Request) {
 		}
 		json.NewEncoder(w).Encode(map[string]any{"id": 42, "full_name": repo})
 	case r.URL.Path == "/user" && signedIn:
-		io.WriteString(w, `{"id":4711,"login":"octo-student","name":"Asha Rao"}`)
+		name := `"Asha Rao"`
+		if noName {
+			name = "null"
+		}
+		io.WriteString(w, `{"id":4711,"login":"octo-student","name":`+name+`}`)
 	case r.URL.Path == "/user/installations" && signedIn:
 		if len(reaches) == 0 {
 			io.WriteString(w, `{"total_count":0,"installations":[]}`)

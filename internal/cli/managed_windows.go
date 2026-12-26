@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,8 +52,10 @@ type managedSession struct {
 	from    *homeSignIn   // the sign-in there; nil without home
 	again   string        // why the student has to sign in once more; may be ""
 	github  *managed.GitHub
-	repo    string // OWNER/REPO
-	canSign bool   // the configuration names a GitHub app
+	repo    string        // OWNER/REPO
+	hold    chan struct{} // the backup waits until it is closed; nil if it need not
+	arrived *web.Arrived  // what came of a first upload; nil without one
+	canSign bool          // the configuration names a GitHub app
 	last    sync.Once
 	words   lastWords // once last is done
 	open    bool      // an interface is open, not a single command
@@ -293,16 +294,9 @@ func (n *notHere) Error() string {
 // download brings repo from GitHub to this PC. It asks where to, if
 // somebody is there to answer.
 func (s *managedSession) download(ctx context.Context, repo string, cfg *config.Config, env Env) (*managed.Project, error) {
-	folder, err := managed.UsualFolder(repo)
+	folder, err := freeFolder(repo)
 	if err != nil {
 		return nil, err
-	}
-	for n := 2; ; n++ { // somebody else may have it there
-		if _, err := os.Lstat(folder); errors.Is(err, fs.ErrNotExist) {
-			break
-		}
-		usual, _ := managed.UsualFolder(repo)
-		folder = fmt.Sprintf("%s-%d", usual, n)
 	}
 	sayf(env.Stdout, "%s is not on this PC yet. Gitbox downloads it from GitHub into a new folder.\n", repo)
 	if in, _ := terminalOf(env); in != nil {
@@ -348,7 +342,7 @@ func (s *managedSession) download(ctx context.Context, repo string, cfg *config.
 	}
 	p, err := managed.Clone(ctx, root, repo, folder, g)
 	if s.home != nil {
-		s.home.Doing("Opening "+repo[strings.Index(repo, "/")+1:]+".", false)
+		s.home.Doing("Opening "+nameOf(repo)+".", false)
 		g.Progress = nil
 	} else if g.Progress != nil {
 		fmt.Fprint(env.Stdout, "\r")
@@ -401,7 +395,7 @@ func explained(err error) error {
 // why and returns the exit status. quit, which may be nil, is called when
 // Windows signs out or shuts down, after the session has ended.
 func openManaged(ctx context.Context, opts *Options, cfg *config.Config, env Env, quit func()) (*managedSession, int) {
-	s, err := openProject(ctx, opts, cfg, env, quit, nil)
+	s, err := openProject(ctx, opts, cfg, env, quit, nil, nil)
 	var some *partly
 	switch {
 	case err == nil:
@@ -430,8 +424,10 @@ var errNoCopies = errors.New("recovery.enabled is false in the configuration; Ma
 
 // openProject is openManaged without words of its own. from, if it is not
 // nil, is Home, where the project was chosen: it hears how far a download is,
-// and the project takes over its sign-in.
-func openProject(ctx context.Context, opts *Options, cfg *config.Config, env Env, quit func(), from *homeSignIn) (*managedSession, error) {
+// and the project takes over its sign-in. src, if it is not nil, is a folder
+// that goes into opts.Repo, as a new project even if that one is here already;
+// firstVersion has to follow.
+func openProject(ctx context.Context, opts *Options, cfg *config.Config, env Env, quit func(), from *homeSignIn, src *managed.Source) (*managedSession, error) {
 	fail := func(err error) (*managedSession, error) { return nil, err }
 	if !cfg.Recovery.Enabled {
 		return fail(errNoCopies)
@@ -469,13 +465,19 @@ func openProject(ctx context.Context, opts *Options, cfg *config.Config, env Env
 			}
 		}
 	}()
-	found, err := findManaged(opts, opts.Repo, env)
-	if from != nil && err == nil && opts.Repo != "" && errors.Is(found.CheckFolder(), managed.ErrFolderGone) {
-		err = &notHere{found.Repo} // chosen to be brought here again
-	}
-	var not *notHere
-	if errors.As(err, &not) && (opts.Command == CmdRun || opts.Command == CmdUI) {
-		found, err = ms.download(ctx, not.repo, cfg, env)
+	var found *managed.Project
+	if src != nil {
+		ms.hold = make(chan struct{})
+		found, err = ms.place(ctx, opts.Repo, src, cfg)
+	} else {
+		found, err = findManaged(opts, opts.Repo, env)
+		if from != nil && err == nil && opts.Repo != "" && errors.Is(found.CheckFolder(), managed.ErrFolderGone) {
+			err = &notHere{found.Repo} // chosen to be brought here again
+		}
+		var not *notHere
+		if errors.As(err, &not) && (opts.Command == CmdRun || opts.Command == CmdUI) {
+			found, err = ms.download(ctx, not.repo, cfg, env)
+		}
 	}
 	if err != nil {
 		return fail(err)
@@ -502,7 +504,7 @@ func openProject(ctx context.Context, opts *Options, cfg *config.Config, env Env
 		}
 	}
 	ms.account = p.Account
-	began, err := p.Start(ctx, managed.StartOptions{Self: self, Every: every, GitHub: ms.github, Backup: ms.backsUp,
+	began, err := p.Start(ctx, managed.StartOptions{Self: self, Every: every, GitHub: ms.github, Backup: ms.backsUp, Hold: ms.hold,
 		Backed: func(managed.BackupState) { ms.backedUp() },
 		Notice: func(m string) { sayf(ms.env.Stderr, "gitbox: %s.\n", textsafe.Line(m, 500)) }})
 	if err != nil {

@@ -202,3 +202,38 @@ func TestSides(t *testing.T) {
 		}
 	}
 }
+
+// The page of a first upload has its last view until the student leaves it.
+func TestAPIArrived(t *testing.T) {
+	r := newAPIRig(t, func(o *Options) {
+		managedPage(o)
+		o.Arrived = &Arrived{Name: "StudentWeb", Folder: `C:\Users\lab\source\repos\StudentWeb`, Old: `D:\Student` + "\x1b[2J" + `Web`,
+			Problem: &app.Problem{What: "GitHub did not take the upload.", Next: "Try again."}, LeftOut: []string{"keys/signing.pfx"}}
+	})
+	_, st := r.call("GET", "/api/state", nil)
+	a, _ := st["arrived"].(map[string]any)
+	if a == nil || a["name"] != "StudentWeb" || a["folder"] != `C:\Users\lab\source\repos\StudentWeb` || a["uploaded"] != false {
+		t.Fatalf("%v", a)
+	}
+	if strings.Contains(a["old"].(string), "\x1b") {
+		t.Errorf("not clean: %q", a["old"])
+	}
+	if pr, _ := a["problem"].(map[string]any); pr["what"] != "GitHub did not take the upload." || pr["next"] != "Try again." {
+		t.Errorf("%v", a["problem"])
+	}
+	if out := a["leftOut"].([]any); len(out) != 1 || out[0] != "keys/signing.pfx" {
+		t.Errorf("%v", a["leftOut"])
+	}
+	if out, ok := a["databases"].([]any); !ok || len(out) != 0 {
+		t.Errorf("%v", a["databases"])
+	}
+	if code, _ := r.call("POST", "/api/arrived/done", map[string]any{}); code != 200 {
+		t.Fatal(code)
+	}
+	if _, st := r.call("GET", "/api/state", nil); st["arrived"] != nil {
+		t.Errorf("still there: %v", st["arrived"])
+	}
+	if _, st := newAPIRig(t, managedPage).call("GET", "/api/state", nil); st["arrived"] != nil {
+		t.Errorf("nothing arrived: %v", st["arrived"])
+	}
+}

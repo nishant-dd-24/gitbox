@@ -140,6 +140,18 @@ type Options struct {
 	// answer that says so has been sent.
 	End func()
 	Now func() time.Time
+	// Arrived, when set, is a first upload that has just ended: the page
+	// begins with what came of it.
+	Arrived *Arrived
+}
+
+// Arrived is what the last page of a first upload says.
+type Arrived struct {
+	Name, Folder, Old string
+	Uploaded          bool
+	Problem           *app.Problem // why it is not on GitHub
+	LeftOut           []string     // secrets and large files, on this PC only
+	Databases         []string
 }
 
 // Ending is what would stay on this PC if the session ended now.
@@ -175,6 +187,7 @@ type API struct {
 	whose     string   // the account that prefs are of
 	seen      seen     // what the state in words was made of last
 	offered   []string // the solutions that the page may choose from
+	arrived   *Arrived // until the student leaves that view
 
 	op   sync.Mutex // one operation at a time, as in the TUI
 	busy string     // what is running, under mu
@@ -211,7 +224,7 @@ func NewAPI(ctx context.Context, o Options) *API {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	a := &API{o: o, ctx: ctx, level: o.Level, chosen: o.LevelChosen,
+	a := &API{o: o, ctx: ctx, level: o.Level, chosen: o.LevelChosen, arrived: o.Arrived,
 		subs: map[chan event]bool{}, plans: map[string]*plan{}}
 	if !config.ValidLevel(a.level) {
 		a.level = config.Beginner
@@ -563,6 +576,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"level":            {"POST", a.setLevel, false},
 		"theme":            {"POST", a.setTheme, false},
 		"hint":             {"POST", a.closeHint, false},
+		"arrived/done":     {"POST", a.arrivedDone, false},
 		"draft":            {"POST", a.setDraft, false},
 		"status":           {"GET", a.status, true},
 		"diff":             {"GET", a.diff, true},
@@ -738,6 +752,7 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		tds = append(tds, teardownJSON(t))
 	}
 	broken, signIn, busy, ending, draft, theme := a.broken, a.signIn, a.busy, a.ending, a.draft, a.prefs.Theme
+	arrived := a.arrived
 	a.mu.Unlock()
 	blocked := []string{}
 	for _, b := range a.o.Blocked {
@@ -787,7 +802,35 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		"databases":   a.o.Databases != nil,
 		"combines":    a.managed(),
 		"stopped":     a.stopped(),
+		"arrived":     a.arrivedOut(arrived),
 	})
+}
+
+func (a *API) arrivedOut(v *Arrived) any {
+	if v == nil {
+		return nil
+	}
+	lines := func(in []string) []string {
+		out := []string{}
+		for _, l := range in {
+			out = append(out, textsafe.Line(l, 0))
+		}
+		return out
+	}
+	out := map[string]any{"name": textsafe.Line(v.Name, 0), "folder": textsafe.Line(v.Folder, 0), "old": textsafe.Line(v.Old, 0),
+		"uploaded": v.Uploaded, "problem": nil, "leftOut": lines(v.LeftOut), "databases": lines(v.Databases)}
+	if v.Problem != nil {
+		out["problem"] = a.problem(v.Problem)
+	}
+	return out
+}
+
+// arrivedDone is that the student goes on from a first upload to the project.
+func (a *API) arrivedDone(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	a.arrived = nil
+	a.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{})
 }
 
 // stopped is what the page says when Gitbox does not answer any more. It

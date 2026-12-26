@@ -272,3 +272,31 @@ func TestHomeMakesWay(t *testing.T) {
 		t.Errorf("opened %q", r.said())
 	}
 }
+
+// A folder has thousands of files, and the page hears of some.
+func TestHomeCounts(t *testing.T) {
+	r := newHomeRig(t, nil, nil)
+	r.Count("nothing is under way")
+	r.Home.mu.Lock()
+	r.doing = &homeDoing{What: "get", Stop: true}
+	ch := make(chan event, 2000)
+	r.subs[ch] = true
+	r.Home.mu.Unlock()
+	for n := range 1000 {
+		r.Count(fmt.Sprintf("Copying StudentWeb. %d of 1000 files.", n+1))
+	}
+	said := ""
+	n := 0
+	for said != "Copying StudentWeb. 1000 of 1000 files." {
+		select {
+		case e := <-ch:
+			said = e.data.(map[string]any)["doing"].(*homeDoing).Said
+			n++
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the last it heard is %q", said)
+		}
+	}
+	if n > 100 {
+		t.Errorf("the page heard it %d times", n)
+	}
+}

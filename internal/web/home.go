@@ -81,7 +81,10 @@ type HomeOptions struct {
 // one of GitHub's. Ctx ends when they stop it.
 type Choice struct {
 	ID, Repo string
-	Ctx      context.Context
+	// Folder, if it is not "", is one of the student's that goes into Repo,
+	// which is empty. Home knows it from the look; the page never says it.
+	Folder string
+	Ctx    context.Context
 }
 
 // homeDoing is what Home is busy with.
@@ -219,6 +222,22 @@ func (h *Home) Progress(n int64) {
 		return
 	}
 	h.doing.Bytes = n
+	h.tellSoonLocked()
+}
+
+// Count says how far something with many steps is, which can be stopped. The
+// page hears of it as often as of a download.
+func (h *Home) Count(said string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.doing == nil {
+		return
+	}
+	h.doing.Said, h.doing.Stop = said, true
+	h.tellSoonLocked()
+}
+
+func (h *Home) tellSoonLocked() {
 	if wait := 250*time.Millisecond - time.Since(h.lastSent); wait <= 0 {
 		h.tellLocked()
 	} else if !h.soon { // the last amount must not be the one that is left out
