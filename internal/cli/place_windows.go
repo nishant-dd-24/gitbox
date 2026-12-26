@@ -19,14 +19,34 @@ import (
 // A student's folder becomes a project on GitHub (S-06): it is copied into an
 // empty project of GitHub's, and the first version is uploaded.
 
-// lookAgain looks at the folder once more before it is copied: there may be
-// new typing in Visual Studio since the page showed it.
-func lookAgain(ctx context.Context, root, folder string) (*managed.Source, error) {
+// atStep hears of the steps on the way to GitHub: "look", "copy N" after the
+// file N, "checkpoint" and "upload". Tests cut it there.
+var atStep = func(step string) {}
+
+func sourceIn(ctx context.Context, root, folder string) (*managed.Source, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("cannot find the gitbox program: %w", err)
 	}
-	src, err := managed.LookIn(ctx, root, self, folder)
+	return managed.LookIn(ctx, root, self, folder)
+}
+
+// lookIn looks at the folder that the student chose, for the page.
+func lookIn(ctx context.Context, root, folder string) (*web.HomeFolder, error) {
+	atStep("look")
+	s, err := sourceIn(ctx, root, folder)
+	if err != nil {
+		return nil, err
+	}
+	return &web.HomeFolder{Folder: s.Folder, Name: s.Name, Files: s.Files, Bytes: s.Bytes, Solutions: s.Solutions, Project: s.Project,
+		Above: s.Above, History: s.History, Ignores: s.Ignores, Secrets: s.Secrets, Large: s.Large, Links: s.Links, Databases: s.Databases,
+		Machine: s.Machine, Unsaved: s.Unsaved, Held: s.Held}, nil
+}
+
+// lookAgain looks at the folder once more before it is copied: there may be
+// new typing in Visual Studio since the page showed it.
+func lookAgain(ctx context.Context, root, folder string) (*managed.Source, error) {
+	src, err := sourceIn(ctx, root, folder)
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +103,7 @@ func (s *managedSession) place(ctx context.Context, repo string, src *managed.So
 	}
 	p, err := managed.Bring(ctx, root, repo, folder, src, s.github, func(files int, _ int64) {
 		s.home.Count(fmt.Sprintf("Copying %s. %d of %d files.", nameOf(repo), files, src.All))
+		atStep(fmt.Sprintf("copy %d", files))
 	})
 	if p == nil {
 		undo()
@@ -111,6 +132,7 @@ func (s *managedSession) firstVersion(ctx context.Context, src *managed.Source, 
 }
 
 func (s *managedSession) uploadFirst(ctx context.Context, src *managed.Source, home *web.Home) error {
+	atStep("checkpoint")
 	a := s.app()
 	plan, err := a.PlanCheckpoint(ctx, nil)
 	if err != nil {
@@ -138,6 +160,7 @@ func (s *managedSession) uploadFirst(ctx context.Context, src *managed.Source, h
 		return err
 	}
 	home.Doing("Putting it on GitHub.", false)
+	atStep("upload")
 	up, err := a.PlanUpload(ctx, false)
 	if err != nil {
 		return err

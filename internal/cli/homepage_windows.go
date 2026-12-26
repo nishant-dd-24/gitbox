@@ -54,6 +54,12 @@ func runHomePage(ctx context.Context, opts *Options, cfg *config.Config, path st
 	}
 	if cfg.Auth.ClientID != "" {
 		ho.SignIn, ho.Later, ho.SignOut, ho.Repos = in.signIn, in.later, in.signOut, in.list
+		ho.LookIn = func(ctx context.Context, folder string) (*web.HomeFolder, error) { return lookIn(ctx, root, folder) }
+		ho.HasFiles = func(err error) bool { return errors.Is(err, managed.ErrNotEmpty) }
+		ho.Visit, ho.App = visitGitHub(cfg.Auth.App), cfg.Auth.App
+		if canPick() {
+			ho.Pick = pickFolder
+		}
 	}
 	home := web.NewHome(ctx, ho)
 	defer home.Wait()

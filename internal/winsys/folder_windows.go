@@ -15,6 +15,7 @@ import (
 // for it, and what one has to know of a folder before it is copied.
 
 var (
+	procPeekNamedPipe     = kernel32.NewProc("PeekNamedPipe")
 	procFreeSpace         = kernel32.NewProc("GetDiskFreeSpaceExW")
 	procCurrentThread     = kernel32.NewProc("GetCurrentThreadId")
 	procCreateInstance    = ole32.NewProc("CoCreateInstance")
@@ -215,9 +216,28 @@ func wide(s *uint16, longest int) string {
 	return string(utf16.Decode(unsafe.Slice(s, n)))
 }
 
+// EndWithInput has this process end once nobody holds the other end of its
+// standard input any more, if that is a pipe. It looks instead of reading:
+// while one thread reads, others that ask Windows about the same pipe have to
+// wait, as the libraries of the window's extensions do when they are loaded.
+func EndWithInput() {
+	in := os.Stdin.Fd()
+	ended := func() bool {
+		r, _, e := procPeekNamedPipe.Call(in, 0, 0, 0, 0, 0)
+		return r == 0 && e == syscall.ERROR_BROKEN_PIPE
+	}
+	go func() {
+		for !ended() {
+			time.Sleep(200 * time.Millisecond)
+		}
+		os.Exit(1)
+	}()
+}
+
 // FolderMain is "gitbox __folder": it shows the window and writes the chosen
-// path as one JSON string, "" without one.
+// path as one JSON string, "" without one. It ends with its standard input.
 func FolderMain() int {
+	EndWithInput()
 	// Without this the window is blurred on a screen that enlarges text.
 	if procSetDpiAwareness.Find() == nil {
 		const eachMonitor = ^uintptr(3) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, -4

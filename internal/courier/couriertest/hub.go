@@ -242,10 +242,12 @@ func (h *Hub) serve(git http.Handler, w http.ResponseWriter, r *http.Request) {
 }
 
 // Place is the hub as the courier knows it.
-func (h *Hub) Place() courier.Place {
+func (h *Hub) Place() courier.Place { return placeAt(h.srv.URL) }
+
+func placeAt(url string) courier.Place {
 	return courier.Place{
-		Endpoints: auth.Endpoints{DeviceCode: h.srv.URL + "/login/device/code", AccessToken: h.srv.URL + "/login/oauth/access_token", API: h.srv.URL},
-		Git:       h.srv.URL,
+		Endpoints: auth.Endpoints{DeviceCode: url + "/login/device/code", AccessToken: url + "/login/oauth/access_token", API: url},
+		Git:       url,
 		Transport: func(string) (http.RoundTripper, error) { return auth.NewTransport("") },
 		Sleep: func(ctx context.Context, _ time.Duration) error {
 			select {
@@ -258,12 +260,18 @@ func (h *Hub) Place() courier.Place {
 	}
 }
 
+// URL is where the hub is, for StartAt in another process.
+func (h *Hub) URL() string { return h.srv.URL }
+
 // Start starts a courier for the hub in this process: a confined one does
 // not reach servers on this PC.
-func (h *Hub) Start() (*courier.Client, error) {
+func (h *Hub) Start() (*courier.Client, error) { return StartAt(h.srv.URL) }
+
+// StartAt is Start for the hub at url, which another process may have.
+func StartAt(url string) (*courier.Client, error) {
 	ir, iw := io.Pipe()
 	or, ow := io.Pipe()
-	go func() { ow.CloseWithError(courier.ServeAt(h.Place(), ir, ow)) }()
+	go func() { ow.CloseWithError(courier.ServeAt(placeAt(url), ir, ow)) }()
 	return courier.NewClient(or, iw, func() error {
 		iw.Close()
 		or.Close()

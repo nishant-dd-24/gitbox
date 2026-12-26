@@ -34,7 +34,10 @@ func TestMain(m *testing.M) {
 			os.Exit(gitop.Main(os.Args[2:]))
 		case "__snaplist":
 			os.Exit(recovery.ListMain(os.Args[2:]))
+		case "__folder":
+			os.Exit(folderHelper())
 		case "__main":
+			placeCutHere()
 			os.Exit(Main(os.Args[2:], Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}))
 		}
 	}

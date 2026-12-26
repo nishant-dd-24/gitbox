@@ -117,16 +117,76 @@ func (h *homeSignIn) signIn(ctx context.Context) (string, error) {
 }
 
 func (h *homeSignIn) later() {
-	if g := h.mine(); g != nil {
+	h.mu.Lock()
+	g, s := h.g, h.s
+	h.mu.Unlock()
+	if g == nil && s != nil { // the project that is being opened asks
+		s.mu.Lock()
+		g = s.github
+		s.mu.Unlock()
+	}
+	if g != nil {
 		g.Later()
 	}
 }
 
-// list is which projects the account can open.
-func (h *homeSignIn) list(ctx context.Context, _ bool) (web.HomeRepos, error) {
+// onlyFor is why the student has to sign in once more.
+func onlyFor(repo string) string {
+	return "Your sign-in was for " + repo + " only. Gitbox asks for a new one for each project."
+}
+
+// anew has the student sign in once more, as g is for one project from
+// before, which did not open. A nil answer without an error is that they do
+// not want to; nobody is signed in then.
+func (h *homeSignIn) anew(ctx context.Context, g *managed.GitHub) (*managed.GitHub, error) {
+	why := ""
+	if g.Grant() != nil {
+		why = onlyFor(g.Repo())
+	}
+	revoke(context.Background(), g)
+	g.Close()
+	h.mu.Lock()
+	if h.g != g {
+		h.mu.Unlock()
+		return nil, nil
+	}
+	next := h.fresh()
+	next.Show = func(c *courier.Code) {
+		code := codeOf(c)
+		if code != nil {
+			code.Why = why
+		}
+		h.home.ShowSignIn(code)
+	}
+	h.g = next
+	h.mu.Unlock()
+	who, err := h.signIn(ctx)
+	next.Hand(func() { h.takes(next) })
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	h.home.SignedIn(who)
+	if err != nil || who == "" {
+		return nil, err
+	}
+	return next, nil
+}
+
+// list is which projects the account can open. A sign-in that is for one
+// project already lists nothing: with now the student signs in once more, and
+// otherwise it is what was so before.
+func (h *homeSignIn) list(ctx context.Context, now bool) (web.HomeRepos, error) {
 	h.mu.Lock()
 	g, last := h.g, h.repos
 	h.mu.Unlock()
+	if now && g != nil && g.Repo() != "" {
+		var err error
+		if g, err = h.anew(ctx, g); err != nil {
+			return web.HomeRepos{}, err
+		} else if g == nil {
+			return web.HomeRepos{}, context.Canceled
+		}
+	}
 	if g == nil || g.Repo() != "" {
 		return last, nil // the sign-in lists nothing any more
 	}
@@ -227,7 +287,7 @@ func (h *homeSignIn) give(ctx context.Context, s *managedSession, repo string, l
 	if had := g.Repo(); had != "" && !strings.EqualFold(had, repo) {
 		// It was for a project that did not open, and is for no other.
 		if g.Grant() != nil {
-			s.again = "Your sign-in was for " + had + " only. Gitbox asks for a new one for each project."
+			s.again = onlyFor(had)
 		}
 		revoke(context.Background(), g)
 		g.Close()
