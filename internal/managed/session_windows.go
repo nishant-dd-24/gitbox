@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -51,6 +52,7 @@ type Session struct {
 	finished     error
 	ended        error
 	removed      bool // the folder is deleted; under Runner.writing
+	hold         <-chan struct{}
 }
 
 // StartOptions say how a session runs.
@@ -63,6 +65,10 @@ type StartOptions struct {
 	// while the user is signed in. Backed hears how that goes; may be nil.
 	Backup bool
 	Backed func(BackupState)
+	// Hold keeps the backup from sending anything until it is closed; nil
+	// does not. The first branch that an empty project gets on GitHub is
+	// what GitHub shows of it, and that should be the student's.
+	Hold <-chan struct{}
 }
 
 // Start opens a session on p. When it fails, nothing of it is left but
@@ -75,7 +81,7 @@ func (p *Project) Start(ctx context.Context, o StartOptions) (_ *Session, err er
 	if err != nil {
 		return nil, err
 	}
-	s := &Session{Project: p, ID: id, notice: o.Notice, stop: func() {}, soon: make(chan struct{}, 1), up: make(chan struct{}, 1), ask: make(chan struct{}, 1)}
+	s := &Session{Project: p, ID: id, notice: o.Notice, stop: func() {}, soon: make(chan struct{}, 1), up: make(chan struct{}, 1), ask: make(chan struct{}, 1), hold: o.Hold}
 	if s.notice == nil {
 		s.notice = func(string) {}
 	}
@@ -90,6 +96,10 @@ func (p *Project) Start(ctx context.Context, o StartOptions) (_ *Session, err er
 			s.lock.Release()
 		}
 	}()
+	if _, e := os.Lstat(filepath.Join(p.dir, copying)); !errors.Is(e, fs.ErrNotExist) {
+		err = &GiveUp{"Gitbox was cut off while it copied this project.", "The folder that you chose is as it was.", "Close Gitbox and start it again. Then choose your folder again."}
+		return nil, err
+	}
 	if err = p.finish(ctx); err != nil {
 		return nil, fmt.Errorf("the download of %s was cut off, and the rest of its files could not be written: %w", p.Repo, err)
 	}
@@ -189,6 +199,16 @@ var newsEvery, newsAgain = 5 * time.Minute, 10 * time.Second
 // again after the next copy. It also asks for news, while somebody is
 // signed in.
 func (s *Session) sendAll(ctx context.Context) {
+	if s.hold != nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.hold:
+		}
+		if s.Backups.Waiting() {
+			poke(s.up) // BackUpNow leaves it to this
+		}
+	}
 	look := time.NewTimer(newsEvery)
 	defer look.Stop()
 	news := func() {
@@ -319,6 +339,13 @@ func (s *Session) prepare(ctx context.Context) {
 // upload sends what gather made, and does both once more if GitHub has
 // something else than this PC thought.
 func (s *Session) upload(ctx context.Context) error {
+	if s.hold != nil {
+		select {
+		case <-s.hold:
+		default:
+			return nil
+		}
+	}
 	for again := false; ; again = true {
 		// One that is on its way counts only once it has arrived.
 		if s.Backups != nil && s.Backups.GitHub.hold(ctx) {

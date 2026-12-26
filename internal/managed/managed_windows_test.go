@@ -31,6 +31,8 @@ func TestMain(m *testing.M) {
 			os.Exit(recovery.ListMain(os.Args[2:]))
 		case "__vs":
 			os.Exit(vstudio.Main(os.Args[2:]))
+		case "__bring":
+			os.Exit(bringMain(os.Args[2:]))
 		}
 	}
 	os.Exit(m.Run())

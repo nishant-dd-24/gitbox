@@ -25,7 +25,8 @@ type Source struct {
 	Folder    string
 	Name      string   // for GitHub, from RepoName
 	Files     int      // that go to GitHub, as far as the look can tell
-	Bytes     int64    // everything that is copied
+	All       int      // that are copied
+	Bytes     int64    // of those
 	Solutions []string // with forward slashes, as vstudio.Solutions finds them
 	Project   bool     // a solution, a project file, a Web.config or an .aspx is there
 	Above     string   // the folder above, if only that one has the solution
@@ -41,6 +42,15 @@ type Source struct {
 	// Unsaved and Held stop it: a copy would not have what Visual Studio
 	// has not saved, nor what another program keeps for itself.
 	Unsaved, Held []string
+
+	seen []seen
+}
+
+// seen is a file or folder that is copied, as it was at the look.
+type seen struct {
+	name       string // with forward slashes
+	dir        bool
+	size, time int64
 }
 
 // MaxFile is the size of the largest file that GitHub takes.
@@ -247,6 +257,7 @@ func (l *look) entry(e fs.DirEntry, rel string, machine bool) error {
 			"Give it another name in File Explorer. Then choose the folder again."}
 	}
 	if dir {
+		s.seen = append(s.seen, seen{name: rel, dir: true})
 		return l.walk(rel, machine || ignored)
 	}
 
@@ -254,12 +265,15 @@ func (l *look) entry(e fs.DirEntry, rel string, machine bool) error {
 		return &GiveUp{fmt.Sprintf("This folder has more than %d files.", mostFiles), asItWas,
 			"Choose the folder of one project, not one that holds many things."}
 	}
-	size, err := l.size(e, rel, full)
+	fi, err := l.file(e, rel, full)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return l.stop(rel)
 	}
+	size := fi.Size()
+	s.seen = append(s.seen, seen{name: rel, size: size, time: fi.ModTime().UnixNano()})
+	s.All++
 	s.Bytes += size
 	if machine {
 		return nil
@@ -293,26 +307,18 @@ func (l *look) entry(e fs.DirEntry, rel string, machine bool) error {
 	return nil
 }
 
-// size opens the file, which says whether a copy could read it. What
+// file opens the file, which says whether a copy could read it. What
 // OneDrive keeps online is not downloaded by that.
-func (l *look) size(e fs.DirEntry, rel, full string) (int64, error) {
+func (l *look) file(e fs.DirEntry, rel, full string) (fs.FileInfo, error) {
 	f, err := openShared(full)
 	if errors.Is(err, winsys.ErrorSharingViolation) {
 		l.s.Held = append(l.s.Held, rel)
-		fi, err := e.Info()
-		if err != nil {
-			return 0, err
-		}
-		return fi.Size(), nil
+		return e.Info()
 	} else if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return 0, err
-	}
-	return fi.Size(), nil
+	return f.Stat()
 }
 
 // attributes refuses a .gitattributes that asks for filter programs, as

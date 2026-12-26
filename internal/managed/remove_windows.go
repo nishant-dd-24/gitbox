@@ -356,7 +356,8 @@ func (p *Project) erase() error {
 	return err
 }
 
-// Tidy finishes the removals in root that were cut off.
+// Tidy finishes the removals in root that were cut off, and takes away the
+// copies of a student's folder that were.
 func Tidy(root string) {
 	ents, err := os.ReadDir(root)
 	if err != nil {
@@ -370,7 +371,11 @@ func Tidy(root string) {
 		if !idRe.MatchString(e.Name()) {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(root, e.Name(), removing)); err != nil {
+		has := func(mark string) bool {
+			_, err := os.Lstat(filepath.Join(root, e.Name(), mark))
+			return err == nil
+		}
+		if !has(removing) && !has(copying) {
 			continue
 		}
 		p, err := load(root, e.Name())
@@ -379,7 +384,14 @@ func Tidy(root string) {
 		}
 		lock, _, err := p.Lock()
 		if err != nil {
-			continue // it is being removed right now
+			continue // it is being removed or copied right now
+		}
+		if has(copying) {
+			p.abandon(lock)
+			continue
+		} else if !has(removing) {
+			lock.Release() // the copy was finished just now
+			continue
 		}
 		moved := *p
 		moved.Folder = p.aside()
