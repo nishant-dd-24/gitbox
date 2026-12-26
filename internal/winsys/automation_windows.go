@@ -79,7 +79,7 @@ func result(r uintptr) error {
 
 // comObject is any COM object: what it points to begins with a pointer
 // to its table of functions.
-type comObject struct{ table *[21]uintptr }
+type comObject struct{ table *[26]uintptr }
 
 // Places in the tables of functions.
 const (
@@ -190,12 +190,7 @@ func (o *comObject) fullName(ctx *comObject) string {
 		return ""
 	}
 	defer procCoTaskMemFree.Call(uintptr(unsafe.Pointer(s)))
-	const longest = 4096
-	n := 0
-	for n < longest && *(*uint16)(unsafe.Add(unsafe.Pointer(s), 2*n)) != 0 {
-		n++
-	}
-	return string(utf16.Decode(unsafe.Slice(s, n)))
+	return wide(s, 4096)
 }
 
 // variant is a VARIANT of a 64-bit program.

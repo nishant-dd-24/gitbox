@@ -20,6 +20,8 @@ func internalCommand(name string, args []string) (code int, ours bool) {
 		return recovery.ListMain(args), true
 	case "__vs":
 		return vstudio.Main(args), true
+	case "__folder":
+		return winsys.FolderMain(), true
 	}
 	// Not a helper: this one asks the courier. It works as well without.
 	_ = winsys.CloseThisProcess()
