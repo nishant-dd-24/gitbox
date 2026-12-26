@@ -17,8 +17,8 @@ import (
 )
 
 // copying is a file in a project's private folder from before the first
-// file of a student's folder is copied until all of them are. Nobody has
-// been shown a project with it.
+// file of a student's folder is copied until all of them are. It lists what
+// is copied. Nobody has been shown a project with it.
 const copying = "copying"
 
 // partName is the file that is being copied, beside where it goes.
@@ -65,7 +65,11 @@ func bring(ctx context.Context, root, repo, folder string, src *Source, progress
 		if err := p.keepOut(slices.Concat(src.Secrets, src.Large)); err != nil {
 			return err
 		}
-		return writeNew(filepath.Join(p.dir, copying), nil)
+		var b strings.Builder
+		for _, s := range src.seen {
+			b.WriteString(s.line() + "\x00")
+		}
+		return writeNew(filepath.Join(p.dir, copying), []byte(b.String()))
 	})
 	if err != nil {
 		return nil, err
@@ -232,29 +236,43 @@ func (p *Project) abandon(lock *Lock) {
 	}
 }
 
-// used is whether somebody has worked in a half copy. Its files have the
-// times of the student's, from before the mark was made, and no copy has
-// what Visual Studio keeps of an open solution.
+// line is a file or folder in the list of a copy. A folder's own time is not
+// kept.
+func (s seen) line() string {
+	if s.dir {
+		return "folder " + s.name
+	}
+	return fmt.Sprintf("%d %d %s", s.size, s.time, s.name)
+}
+
+// used is whether somebody has worked in a half copy: something is there
+// that is not on its list, or not as it was copied. Times alone do not tell,
+// as a file that is moved there keeps its old one.
 func (p *Project) used() bool {
-	mark, err := os.Lstat(filepath.Join(p.dir, copying))
+	b, err := os.ReadFile(filepath.Join(p.dir, copying))
 	if err != nil {
 		return true
 	}
-	err = filepath.WalkDir(p.Folder, func(_ string, d fs.DirEntry, err error) error {
+	ours := map[string]bool{}
+	for _, l := range strings.Split(string(b), "\x00") {
+		ours[l] = true
+	}
+	err = filepath.WalkDir(p.Folder, func(name string, d fs.DirEntry, err error) error {
+		if err != nil || name == p.Folder || !d.IsDir() && d.Name() == partName {
+			return err
+		}
+		fi, err := os.Lstat(name)
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
-			if strings.EqualFold(d.Name(), ".vs") {
-				return fs.ErrExist
-			}
-			return nil
+		rel, err := filepath.Rel(p.Folder, name)
+		if err != nil {
+			return err
 		}
-		fi, err := d.Info()
-		if err == nil && d.Name() != partName && fi.ModTime().After(mark.ModTime()) {
-			err = fs.ErrExist
+		if !ours[seen{name: filepath.ToSlash(rel), dir: d.IsDir(), size: fi.Size(), time: fi.ModTime().UnixNano()}.line()] {
+			return fs.ErrExist
 		}
-		return err
+		return nil
 	})
 	return err != nil
 }

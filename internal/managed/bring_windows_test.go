@@ -263,6 +263,47 @@ func TestBringCutOffAndUsed(t *testing.T) {
 	}
 }
 
+// What is moved there keeps its old time, and must not go with the copy.
+func TestBringCutOffAndMovedInto(t *testing.T) {
+	old := time.Now().AddDate(-1, 0, 0)
+	for name, use := range map[string]func(dir string) error{
+		"file":   func(dir string) error { return os.WriteFile(filepath.Join(dir, "Essay.docx"), []byte("mine"), 0o644) },
+		"folder": func(dir string) error { return os.Mkdir(filepath.Join(dir, "Pictures"), 0o755) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := choose(t)
+			c.cutOff(func() {})
+			if err := use(c.folder); err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range []string{"Essay.docx", "Pictures"} {
+				if p := filepath.Join(c.folder, n); there(p) {
+					if err := os.Chtimes(p, old, old); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			before := stateOf(t, c.folder)
+			Tidy(c.root)
+			sameFolder(t, before)
+		})
+	}
+}
+
+// A file from a PC whose clock was ahead does not make a half copy somebody's.
+func TestBringCutOffFromTheFuture(t *testing.T) {
+	c := choose(t)
+	next := time.Now().AddDate(1, 0, 0)
+	if err := os.Chtimes(filepath.Join(c.before.dir, ".gitignore"), next, next); err != nil {
+		t.Fatal(err)
+	}
+	c.before = stateOf(t, c.before.dir)
+	c.look()
+	c.cutOff(func() {})
+	Tidy(c.root)
+	c.nothing()
+}
+
 func TestBringChanged(t *testing.T) {
 	for name, change := range map[string]func(dir string) error{
 		"a copied file": func(dir string) error { return os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*.bak"), 0o644) },
