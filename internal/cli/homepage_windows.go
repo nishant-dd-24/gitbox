@@ -91,6 +91,7 @@ func runHomePage(ctx context.Context, opts *Options, cfg *config.Config, path st
 			}
 			var src *managed.Source
 			var s *managedSession
+			var err error // of this choice alone
 			if c.Folder != "" {
 				src, err = lookAgain(c.Ctx, root, c.Folder)
 			}
