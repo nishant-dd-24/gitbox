@@ -81,12 +81,18 @@ function send(method, params = {}, sessionId, ms = 30000) {
 }
 
 // On Windows two accounts that start a browser at the same moment without a
-// desktop, as in the test PC's SSH sessions, get in each other's way.
+// desktop, as in the test PC's SSH sessions, get in each other's way. The
+// browser may then answer for itself, but none of its pages does.
 async function startBrowser() {
   for (let n = 1; ; n++) {
     start(process.env.GITBOX_PROFILE + "/" + n);
     try {
-      return await send("Browser.getVersion", {}, undefined, 15000);
+      const version = await send("Browser.getVersion", {}, undefined, 15000);
+      const { targetId } = await send("Target.createTarget", { url: "about:blank" }, undefined, 10000);
+      const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true }, undefined, 10000);
+      await send("Page.enable", {}, sessionId, 10000);
+      await send("Target.closeTarget", { targetId }, undefined, 10000);
+      return version;
     } catch (e) {
       browser.kill();
       if (n === 3) throw e;
