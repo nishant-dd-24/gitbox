@@ -47,6 +47,9 @@ func TestSolutions(t *testing.T) {
 			if got := Solutions(dir); !slices.Equal(got, c.want) {
 				t.Errorf("found %q, want %q", got, c.want)
 			}
+			if got := SolutionsAmong(c.files); !slices.Equal(got, c.want) {
+				t.Errorf("found %q among them, want %q", got, c.want)
+			}
 		})
 	}
 	t.Run("a folder with its name", func(t *testing.T) {

@@ -180,8 +180,13 @@ func (p *Project) filters(ctx context.Context, rev string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return filterNames(out), nil
+}
+
+// filterNames are the filter programs that lines of a .gitattributes name.
+func filterNames(lines string) []string {
 	var names []string
-	for _, line := range strings.Split(out, "\n") {
+	for _, line := range strings.Split(lines, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
 			continue
@@ -193,7 +198,7 @@ func (p *Project) filters(ctx context.Context, rev string) ([]string, error) {
 		}
 	}
 	slices.Sort(names)
-	return names, nil
+	return names
 }
 
 // query runs a git command that only reads the project's metadata.

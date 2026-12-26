@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -36,5 +37,19 @@ func TestFreeSpace(t *testing.T) {
 	}
 	if n, err := FreeSpace(filepath.Join(dir, "none")); err == nil {
 		t.Errorf("a folder that is not there has %d bytes", n)
+	}
+}
+
+func TestKnownFolder(t *testing.T) {
+	seen := map[string]bool{}
+	for _, id := range []syscall.GUID{FolderDesktop, FolderDocuments, FolderDownloads} {
+		dir, err := KnownFolder(id)
+		if err != nil || !filepath.IsAbs(dir) || seen[dir] {
+			t.Errorf("KnownFolder(%x) = %q, %v", id.Data1, dir, err)
+		}
+		seen[dir] = true
+	}
+	if dir, err := KnownFolder(syscall.GUID{}); err == nil {
+		t.Errorf("no folder is at %q", dir)
 	}
 }

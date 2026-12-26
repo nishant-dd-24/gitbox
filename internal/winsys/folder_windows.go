@@ -21,6 +21,7 @@ var (
 	procEnumThreadWindows = user32.NewProc("EnumThreadWindows")
 	procGetClassName      = user32.NewProc("GetClassNameW")
 	procIsWindowVisible   = user32.NewProc("IsWindowVisible")
+	procKnownFolder       = shell32.NewProc("SHGetKnownFolderPath")
 	procSetDpiAwareness   = user32.NewProc("SetProcessDpiAwarenessContext")
 
 	clsidFileOpenDialog = syscall.GUID{Data1: 0xDC1C5A9C, Data2: 0xE88A, Data3: 0x4DDE, Data4: [8]byte{0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7}}
@@ -66,6 +67,27 @@ func FreeSpace(folder string) (int64, error) {
 		return 0, &os.PathError{Op: "read the free space of", Path: folder, Err: e}
 	}
 	return int64(min(free, 1<<62)), nil
+}
+
+// Folders that Windows keeps for each user. They may lie elsewhere than in
+// the user's profile, such as in OneDrive or on a server.
+var (
+	FolderDesktop   = syscall.GUID{Data1: 0xB4BFCC3A, Data2: 0xDB2C, Data3: 0x424C, Data4: [8]byte{0xB0, 0x29, 0x7F, 0xE9, 0x9A, 0x87, 0xC6, 0x41}}
+	FolderDocuments = syscall.GUID{Data1: 0xFDD39AD0, Data2: 0x238F, Data3: 0x46AF, Data4: [8]byte{0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7}}
+	FolderDownloads = syscall.GUID{Data1: 0x374DE290, Data2: 0x123F, Data3: 0x4565, Data4: [8]byte{0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B}}
+)
+
+// KnownFolder is where such a folder is for this user, whether it exists or
+// not.
+func KnownFolder(id syscall.GUID) (string, error) {
+	const dontVerify = 0x4000 // KF_FLAG_DONT_VERIFY
+	var path *uint16
+	hr, _, _ := procKnownFolder.Call(uintptr(unsafe.Pointer(&id)), dontVerify, 0, uintptr(unsafe.Pointer(&path)))
+	defer procCoTaskMemFree.Call(uintptr(unsafe.Pointer(path)))
+	if hr != 0 {
+		return "", fmt.Errorf("Windows does not say where a known folder is: 0x%08x", uint32(hr))
+	}
+	return wide(path, 32768), nil
 }
 
 // Places in the tables of functions of IFileOpenDialog and IShellItem.

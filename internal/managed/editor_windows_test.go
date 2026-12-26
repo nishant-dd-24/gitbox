@@ -97,11 +97,11 @@ func TestEditors(t *testing.T) {
 		t.Fatal(err)
 	}
 	me := uint32(os.Getpid()) // not a Visual Studio: it counts as closed
-	e := r.p.editors([]uint32{me}, []vstudio.Window{{PID: me, Trouble: "busy"}}, "late")
+	e := editorsOf(r.p.Folder, []uint32{me}, []vstudio.Window{{PID: me, Trouble: "busy"}}, "late")
 	if len(open) == 0 && (len(e.Silent) != 0 || len(e.Unsaved) != 0) {
 		t.Errorf("a closed window: %+v", e)
 	}
-	e = r.p.editors([]uint32{1, 2, me}, []vstudio.Window{
+	e = editorsOf(r.p.Folder, []uint32{1, 2, me}, []vstudio.Window{
 		{PID: 1, Unsaved: []vstudio.File{{Path: at("a.cs"), Kind: "document", Text: text("1")}, {Path: `C:\Windows\x.cs`, Kind: "document"}, {Path: "New1.txt", Kind: "document"}}},
 		{PID: 2, Unsaved: []vstudio.File{{Path: at("A.CS"), Kind: "document", Text: text("2")}}},
 	}, "late")

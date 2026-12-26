@@ -17,6 +17,7 @@ import (
 	"github.com/nishant-dd-24/gitbox/internal/fsafe/fsafetest"
 	"github.com/nishant-dd-24/gitbox/internal/gitop"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
+	"github.com/nishant-dd-24/gitbox/internal/vstudio"
 	"github.com/nishant-dd-24/gitbox/internal/winsys"
 )
 
@@ -28,6 +29,8 @@ func TestMain(m *testing.M) {
 			os.Exit(gitop.Main(os.Args[2:]))
 		case "__snaplist":
 			os.Exit(recovery.ListMain(os.Args[2:]))
+		case "__vs":
+			os.Exit(vstudio.Main(os.Args[2:]))
 		}
 	}
 	os.Exit(m.Run())

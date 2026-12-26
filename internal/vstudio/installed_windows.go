@@ -98,12 +98,45 @@ const (
 	// MaxSolutions is the most that Solutions finds: more are no choice.
 	MaxSolutions = 20
 	maxEntries   = 50000
-	maxLevels    = 8
+	maxLevels    = 8 // folders on the way, and the file
 )
 
 // notTheirs are folders with other people's code, and those that programs
 // fill.
 var notTheirs = []string{"NODE_MODULES", "BOWER_COMPONENTS", "PACKAGES", "BIN", "OBJ", "BACKUP"}
+
+// passedBy is whether Solutions does not look into a folder of that name.
+func passedBy(name string) bool {
+	return strings.HasPrefix(name, ".") || slices.Contains(notTheirs, strings.ToUpper(name))
+}
+
+func isSolution(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return ext == ".sln" || ext == ".slnx"
+}
+
+func sortNames(names []string) {
+	slices.SortFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+}
+
+// SolutionsAmong is what Solutions finds in a folder with these files, given
+// with forward slashes.
+func SolutionsAmong(files []string) []string {
+	levels := make([][]string, maxLevels)
+	for _, f := range files {
+		way := strings.Split(f, "/")
+		dirs, name := way[:len(way)-1], way[len(way)-1]
+		if len(way) <= maxLevels && isSolution(name) && !slices.ContainsFunc(dirs, passedBy) {
+			levels[len(dirs)] = append(levels[len(dirs)], f)
+		}
+	}
+	var out []string
+	for _, here := range levels {
+		sortNames(here)
+		out = append(out, here...)
+	}
+	return out[:min(len(out), MaxSolutions)]
+}
 
 // Solutions are the solution files in a project's folder, with forward
 // slashes, those nearest to the top first.
@@ -125,17 +158,17 @@ func Solutions(folder string) []string {
 					return append(out, here...)
 				}
 				name, path := e.Name(), filepath.Join(dir, e.Name())
-				switch ext := strings.ToLower(filepath.Ext(name)); {
+				switch {
 				case e.IsDir(): // not a link to one
-					if !strings.HasPrefix(name, ".") && !slices.Contains(notTheirs, strings.ToUpper(name)) {
+					if !passedBy(name) {
 						below = append(below, path)
 					}
-				case e.Type().IsRegular() && (ext == ".sln" || ext == ".slnx"):
+				case e.Type().IsRegular() && isSolution(name):
 					here = append(here, filepath.ToSlash(path))
 				}
 			}
 		}
-		slices.SortFunc(here, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+		sortNames(here)
 		if out = append(out, here...); len(out) > MaxSolutions {
 			return out[:MaxSolutions]
 		}

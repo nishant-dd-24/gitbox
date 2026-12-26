@@ -45,6 +45,11 @@ type Unsaved struct {
 // Editors asks every open Visual Studio window; do is one of vstudio's
 // questions. With none open it asks nobody.
 func (p *Project) Editors(self, do string) *Editors {
+	return askEditors(self, do, p.Folder, p.dir, p.git)
+}
+
+// askEditors is Editors for any folder; dir is where the question runs.
+func askEditors(self, do, folder, dir, git string) *Editors {
 	windows, err := vstudio.Windows()
 	if err != nil {
 		return &Editors{Silent: []string{"Windows did not say which are open: " + err.Error()}}
@@ -52,12 +57,12 @@ func (p *Project) Editors(self, do string) *Editors {
 	if len(windows) == 0 {
 		return &Editors{}
 	}
-	args := []string{"__vs", do, p.Folder}
+	args := []string{"__vs", do, folder}
 	for _, w := range windows {
 		args = append(args, strconv.FormatUint(uint64(w), 10))
 	}
 	c := exec.Command(self, args...)
-	c.Dir, c.Env = p.dir, winproc.Env(baseEnv(p.git))
+	c.Dir, c.Env = dir, winproc.Env(baseEnv(git))
 	out := &capped{n: vstudio.MaxAnswer}
 	c.Stdout = out
 	limit := vstudio.TimeLimit
@@ -72,7 +77,7 @@ func (p *Project) Editors(self, do string) *Editors {
 	if err != nil && !errors.Is(err, winproc.ErrTimeLimit) {
 		late = err.Error()
 	}
-	return p.editors(windows, vstudio.Parse(&out.Buffer), late)
+	return editorsOf(folder, windows, vstudio.Parse(&out.Buffer), late)
 }
 
 // EditorsAlone asks without starting another program, while Windows
@@ -95,12 +100,27 @@ func (p *Project) EditorsAlone(limit time.Duration) *Editors {
 		}
 		break
 	}
-	return p.editors(windows, got, "it did not answer in time")
+	return editorsOf(p.Folder, windows, got, "it did not answer in time")
 }
 
-// editors makes sense of the answers to one question; late is why a
-// window is not among them.
-func (p *Project) editors(asked []uint32, answers []vstudio.Window, late string) *Editors {
+// names are the files that a copy of the folder would not have as Visual
+// Studio shows them. A window that gave no usable answer may hold any.
+func (e *Editors) names() []string {
+	var out []string
+	for _, u := range e.Unsaved {
+		out = append(out, u.Path)
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	if len(e.Silent) > 0 {
+		out = append(out, "a Visual Studio window that does not answer")
+	}
+	return out
+}
+
+// editorsOf makes sense of the answers to one question about a folder;
+// late is why a window is not among them.
+func editorsOf(folder string, asked []uint32, answers []vstudio.Window, late string) *Editors {
 	e := &Editors{}
 	open, err := vstudio.Windows()
 	gone := func(pid uint32) bool { return err == nil && !slices.Contains(open, pid) }
@@ -123,7 +143,7 @@ func (p *Project) editors(asked []uint32, answers []vstudio.Window, late string)
 			continue
 		}
 		for _, f := range answers[i].Unsaved {
-			rel, in := vstudio.Within(p.Folder, f.Path)
+			rel, in := vstudio.Within(folder, f.Path)
 			if !in {
 				continue
 			}
