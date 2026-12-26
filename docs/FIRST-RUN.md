@@ -1,6 +1,6 @@
 # The first time, without a GitHub account
 
-*Proposed 26 Dec 2026, waiting for Nishant's approval. Nothing here is built.*
+*Approved by Nishant on 26 Dec 2026. Nothing here is built yet.*
 
 ## Why
 
@@ -124,9 +124,11 @@ with a checkpoint that is not uploaded.
 | Sign-up and sign-in | Phone, or a private window | Phone, or the default browser |
 | At the end | Signed out; removing the project is offered | Signed out |
 
-If the shared account itself is an administrator, Program Files protects nothing: any
-student can replace Gitbox with a program that takes the next one's sign-in. Gitbox
-cannot repair that. It is for whoever looks after the PCs.
+The shared account on the lab PCs **is an administrator** (Nishant, 26 Dec 2026). So
+Program Files protects nothing there: any student can replace Gitbox with a program that
+takes the next one's sign-in. Gitbox cannot repair that. It is for whoever looks after the
+PCs: a shared account without administrator rights closes this gap, and Gitbox works
+with one.
 
 ## The download
 
@@ -181,5 +183,3 @@ To be tried on a phone before building the step that needs it:
 - Whether `github.com/new` keeps the name and "private" through the phone's sign-in, and
   what happens where the GitHub app is on the phone and opens the link itself.
 - Whether GitHub slows down many sign-ups from one school network.
-
-**For Nishant:** is the shared lab account an administrator?
