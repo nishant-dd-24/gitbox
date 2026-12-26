@@ -68,13 +68,29 @@ type HomeOptions struct {
 	SignIn  func(ctx context.Context) (account string, err error)
 	Later   func()
 	SignOut func(ctx context.Context) error // Gitbox calls SignedOut before it returns
-	Repos   func(ctx context.Context) (HomeRepos, error)
+	// With now the answer has to be GitHub's of this moment, for which the
+	// user may have to sign in once more; ErrNotAsked is that there is none.
+	Repos func(ctx context.Context, now bool) (HomeRepos, error)
+	// Pick has the user choose a folder in a window; "" is that they
+	// cancelled. LookIn reads it. Both are nil where there is no such window.
+	Pick   func(ctx context.Context) (string, error)
+	LookIn func(ctx context.Context, folder string) (*HomeFolder, error)
+	// HasFiles is whether a folder could not go into a project because that
+	// one is not empty.
+	HasFiles func(err error) bool
+	// Visit opens a page of GitHub's in the user's browser: "new" to make the
+	// project name, or "allow" to let Gitbox in.
+	Visit func(what, name string) error
+	// App is the GitHub App's short name, "" if it is not known.
+	App string
 	// Browse opens SignInPage in the user's browser.
 	Browse func() error
 	// Theme is "light", "dark" or "" for what Windows has.
 	Theme func() string
 	// End stops Gitbox; it is called after the answer that says so.
 	End func()
+
+	after func(time.Duration) <-chan time.Time // a clock of the tests'
 }
 
 // Choice is what the user wants opened: a project on this PC by its ID, or
@@ -89,7 +105,7 @@ type Choice struct {
 
 // homeDoing is what Home is busy with.
 type homeDoing struct {
-	What  string `json:"what"` // "open", "get" or "show"
+	What  string `json:"what"` // "open", "get", "put", "show", "pick", "look" or "list"
 	ID    string `json:"id"`   // the row, or ""
 	Name  string `json:"name"`
 	Said  string `json:"said"`
@@ -105,6 +121,8 @@ type Home struct {
 	runs   sync.WaitGroup
 	// looking is held while projects are read.
 	looking sync.Mutex
+	lists   sync.Mutex // one list of GitHub's at a time
+	allow   homeLink   // where Gitbox is let in
 
 	mu       sync.Mutex
 	noLook   context.CancelFunc
@@ -118,7 +136,8 @@ type Home struct {
 	listing  bool
 	signIn   *SignInCode
 	signing  int     // sign-ins under way: a new code begins before the old one is gone
-	wanted   *Choice // what waits for the sign-in
+	wanted   *wanted // what waits for the sign-in
+	placing  *placing
 	doing    *homeDoing
 	stop     context.CancelFunc // ends doing
 	problem  *problemJSON
@@ -129,9 +148,21 @@ type Home struct {
 	soon     bool // the page hears of it in a moment
 }
 
+// wanted is what the user wanted before anybody was signed in.
+type wanted struct {
+	do    func() bool
+	lists bool // else the sign-in is good for one project from then on, and lists none
+}
+
 // NewHome returns Home, which starts to read the projects.
 func NewHome(ctx context.Context, o HomeOptions) *Home {
 	h := &Home{o: o, ctx: ctx, chosen: make(chan Choice, 1), subs: map[chan event]bool{}}
+	if h.o.after == nil {
+		h.o.after = time.After
+	}
+	if o.App != "" {
+		h.allow = linkTo("https://github.com/apps/" + o.App + "/installations/new")
+	}
 	h.Refresh()
 	return h
 }
@@ -258,7 +289,9 @@ func (h *Home) Failed(err error) {
 	h.told = ""
 	if err == nil {
 		h.told = "Stopped. Nothing was downloaded, and no folder is left behind."
-		if h.doing != nil && h.doing.What != "get" {
+		if h.doing != nil && h.doing.What == "put" {
+			h.told = "Stopped. Nothing was put on GitHub, and your folder is as it was."
+		} else if h.doing != nil && h.doing.What != "get" {
 			h.told = "Stopped. Nothing was opened."
 		}
 		h.problem = nil
@@ -266,6 +299,7 @@ func (h *Home) Failed(err error) {
 		h.problem = homeProblem(err)
 	}
 	h.endLocked()
+	h.failedLocked(err)
 	h.signIn = nil
 	h.mu.Unlock()
 	h.Refresh()
@@ -300,6 +334,7 @@ func (h *Home) Opened() {
 	defer h.mu.Unlock()
 	h.over = true
 	h.endLocked()
+	h.unplaceLocked()
 	h.publishLocked("opened", true)
 }
 
@@ -334,6 +369,7 @@ func (h *Home) SignedIn(who string) {
 func (h *Home) SignedOut(why string) {
 	h.mu.Lock()
 	h.account, h.repos, h.reposWhy, h.told = "", HomeRepos{}, "", line(why)
+	h.unplaceLocked()
 	h.publishLocked("backup", h.backupLocked())
 	h.mu.Unlock()
 	h.Refresh()
@@ -376,7 +412,7 @@ func (h *Home) outLocked() map[string]any {
 		"rows": rows, "reading": h.reading, "unread": h.unread,
 		"account": h.account, "canSign": h.o.SignIn != nil, "signing": h.signing > 0,
 		"repos": h.missingLocked(), "reposWhy": h.reposWhy, "listing": h.listing,
-		"doing": doing, "problem": h.problem, "told": h.told,
+		"placing": h.placing.out(h.allow), "canPlace": h.o.Pick != nil && h.o.SignIn != nil, "doing": doing, "problem": h.problem, "told": h.told,
 	}
 }
 
@@ -427,6 +463,13 @@ func (h *Home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"home/show":      {"POST", h.show},
 		"home/stop":      {"POST", h.stopIt},
 		"home/refresh":   {"POST", h.again},
+		"home/folder":    {"POST", h.folder},
+		"home/make":      {"POST", h.make},
+		"home/name":      {"POST", h.name},
+		"home/made":      {"POST", h.made},
+		"home/pick":      {"POST", h.pick},
+		"home/leave":     {"POST", h.leave},
+		"home/visit":     {"POST", h.visit},
 		"backup/signin":  {"POST", h.connect},
 		"backup/later":   {"POST", h.later},
 		"backup/signout": {"POST", h.disconnect},
@@ -488,14 +531,19 @@ func (h *Home) events(w http.ResponseWriter, r *http.Request) {
 func (h *Home) begin(d homeDoing) (context.Context, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	ctx, ok := h.beginLocked(d)
+	if ok && h.noLook != nil {
+		h.noLook()
+	}
+	return ctx, ok
+}
+
+func (h *Home) beginLocked(d homeDoing) (context.Context, bool) {
 	if h.over || h.doing != nil {
 		return nil, false
 	}
 	ctx, cancel := context.WithCancel(h.ctx)
 	h.doing, h.stop, h.problem, h.told = &d, cancel, nil, ""
-	if h.noLook != nil {
-		h.noLook()
-	}
 	h.tellLocked()
 	return ctx, true
 }
@@ -530,7 +578,8 @@ func (h *Home) open(w http.ResponseWriter, r *http.Request) {
 		c, d = getting(p.Repo)
 		d.ID = p.ID
 	}
-	if c.Repo != "" && h.needsSignIn(c) {
+	h.unplace()
+	if c.Repo != "" && h.needsSignIn(wanted{do: func() bool { return h.choose(c, d) }}) {
 		writeJSON(w, http.StatusOK, map[string]any{})
 		return
 	}
@@ -546,10 +595,19 @@ func taken(w http.ResponseWriter) {
 }
 
 func (h *Home) choose(c Choice, d homeDoing) bool {
-	ctx, ok := h.begin(d)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.chooseLocked(c, d)
+}
+
+func (h *Home) chooseLocked(c Choice, d homeDoing) bool {
+	ctx, ok := h.beginLocked(d)
 	if ok {
+		if h.noLook != nil {
+			h.noLook()
+		}
 		c.Ctx = ctx
-		h.chosen <- c // never full: begin lets one in at a time
+		h.chosen <- c // never full: beginLocked lets one in at a time
 	}
 	return ok
 }
@@ -560,15 +618,15 @@ func getting(repo string) (Choice, homeDoing) {
 	return Choice{Repo: repo}, homeDoing{What: "get", Name: name, Said: "Getting " + name + " from GitHub.", Stop: true}
 }
 
-// needsSignIn starts a sign-in that c waits for, if nobody is signed in: the
+// needsSignIn starts a sign-in that what is wanted waits for, if nobody is signed in: the
 // checkpoints need a name, and most projects are not for everyone to see.
-func (h *Home) needsSignIn(c Choice) bool {
+func (h *Home) needsSignIn(what wanted) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.o.SignIn == nil || h.account != "" || h.over || h.doing != nil {
 		return false
 	}
-	h.wanted = &c
+	h.wanted = &what
 	h.connectLocked()
 	return true
 }
@@ -604,7 +662,8 @@ func (h *Home) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, d := getting(repo)
-	if !h.needsSignIn(c) && !h.choose(c, d) {
+	h.unplace()
+	if !h.needsSignIn(wanted{do: func() bool { return h.choose(c, d) }}) && !h.choose(c, d) {
 		taken(w)
 		return
 	}
@@ -665,6 +724,10 @@ func (h *Home) stopIt(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *Home) again(w http.ResponseWriter, _ *http.Request) {
+	if h.watchAgain() {
+		writeJSON(w, http.StatusOK, map[string]any{})
+		return
+	}
 	h.mu.Lock()
 	h.problem, h.told = nil, ""
 	more := h.account != "" && h.o.Repos != nil && !h.listing
@@ -675,7 +738,7 @@ func (h *Home) again(w http.ResponseWriter, _ *http.Request) {
 	h.mu.Unlock()
 	h.Refresh()
 	if more {
-		go func() { defer h.runs.Done(); h.list() }()
+		go func() { defer h.runs.Done(); h.list(h.ctx) }()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{})
 }
@@ -715,37 +778,52 @@ func (h *Home) connectLocked() {
 			return
 		}
 		wanted := h.wanted
-		h.account, h.wanted, h.listing = textsafe.Line(who, 100), nil, h.o.Repos != nil
+		h.account, h.wanted = textsafe.Line(who, 100), nil
+		if h.listing = h.o.Repos != nil && (wanted == nil || wanted.lists); !h.listing {
+			h.reposWhy = "This sign-in is for one project only."
+		}
 		h.publishLocked("backup", h.backupLocked())
 		h.mu.Unlock()
 		if wanted != nil {
-			_, d := getting(wanted.Repo)
-			h.choose(*wanted, d)
-			return
+			wanted.do()
+			if !wanted.lists {
+				return
+			}
 		}
 		h.Refresh()
-		h.list()
+		h.list(h.ctx)
 	}()
 }
 
-// list reads which projects the account reaches.
-func (h *Home) list() {
-	if h.o.Repos == nil {
-		return
+// list reads which projects the account reaches, for the page to show.
+func (h *Home) list(ctx context.Context) {
+	if h.o.Repos != nil {
+		h.read(ctx, false) //nolint:errcheck // the page says it
 	}
-	repos, err := h.o.Repos(h.ctx)
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.listing, h.repos, h.reposWhy = false, HomeRepos{All: repos.All}, ""
-	if err != nil {
-		h.reposWhy = line(err.Error())
-	}
+}
+
+// read is list for what goes on from it.
+func (h *Home) read(ctx context.Context, now bool) (HomeRepos, error) {
+	h.lists.Lock()
+	defer h.lists.Unlock()
+	repos, err := h.o.Repos(ctx, now)
+	out := HomeRepos{All: repos.All}
 	for _, r := range repos.Repos {
 		if h.o.Repo(r.Name) == r.Name { // a name that could not be opened is no choice
-			h.repos.Repos = append(h.repos.Repos, r)
+			out.Repos = append(out.Repos, r)
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.listing = false
+	if ctx.Err() == nil && h.account != "" && !errors.Is(err, ErrNotAsked) {
+		h.repos, h.reposWhy = out, ""
+		if err != nil {
+			h.reposWhy = line(err.Error())
 		}
 	}
 	h.tellLocked()
+	return out, err
 }
 
 // later is "Not now", or with renew only the end of one code before another.

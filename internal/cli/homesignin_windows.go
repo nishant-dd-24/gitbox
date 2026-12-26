@@ -123,7 +123,7 @@ func (h *homeSignIn) later() {
 }
 
 // list is which projects the account can open.
-func (h *homeSignIn) list(ctx context.Context) (web.HomeRepos, error) {
+func (h *homeSignIn) list(ctx context.Context, _ bool) (web.HomeRepos, error) {
 	h.mu.Lock()
 	g, last := h.g, h.repos
 	h.mu.Unlock()
@@ -131,7 +131,9 @@ func (h *homeSignIn) list(ctx context.Context) (web.HomeRepos, error) {
 		return last, nil // the sign-in lists nothing any more
 	}
 	l, err := g.Repos(ctx)
-	if err != nil {
+	if errors.Is(err, managed.ErrNotAsked) {
+		return web.HomeRepos{}, web.ErrNotAsked
+	} else if err != nil {
 		return web.HomeRepos{}, g.Explain(err)
 	}
 	repos := web.HomeRepos{All: l.All}

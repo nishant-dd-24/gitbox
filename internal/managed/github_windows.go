@@ -54,6 +54,8 @@ type GitHub struct {
 }
 
 var (
+	// ErrNotAsked: something else goes before the list of projects.
+	ErrNotAsked = errors.New("GitHub was not asked for the projects")
 	// errYield: the user wants something of GitHub, which goes first.
 	errYield = errors.New("the backup made way for something else")
 	// ErrLater: the user does not want to sign in now.
@@ -244,7 +246,7 @@ func (g *GitHub) Repos(ctx context.Context) (l *courier.Listed, err error) {
 		return err
 	})
 	if errors.Is(err, errYield) || errors.Is(err, ErrLater) {
-		return &courier.Listed{}, nil // the page has something else to show
+		return nil, ErrNotAsked // the page has something else to show
 	}
 	return l, err
 }

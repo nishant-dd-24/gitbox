@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/nishant-dd-24/gitbox/internal/auth"
 	"github.com/nishant-dd-24/gitbox/internal/broker"
 	"github.com/nishant-dd-24/gitbox/internal/recovery"
 	"github.com/nishant-dd-24/gitbox/internal/vstudio"
@@ -395,30 +396,15 @@ func keptOut(name string, dir bool) (string, bool) {
 	return "", false
 }
 
-var notInName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-
 // RepoName is a name for the project that GitHub takes as it is: from its
 // folder's, or from its solution's.
 func RepoName(folder string, solutions []string) string {
-	clean := func(s string) string {
-		s = notInName.ReplaceAllString(s, "-")
-		for {
-			was := s
-			if n := len(s) - len(".git"); n >= 0 && strings.EqualFold(s[n:], ".git") {
-				s = s[:n]
-			}
-			s = strings.Trim(s[:min(len(s), 50)], "-.")
-			if s == was {
-				return s
-			}
-		}
-	}
-	if s := clean(filepath.Base(folder)); s != "" {
+	if s := auth.ProjectName(filepath.Base(folder)); s != "" {
 		return s
 	}
 	if len(solutions) > 0 {
 		name := path.Base(solutions[0])
-		if s := clean(strings.TrimSuffix(name, path.Ext(name))); s != "" {
+		if s := auth.ProjectName(strings.TrimSuffix(name, path.Ext(name))); s != "" {
 			return s
 		}
 	}

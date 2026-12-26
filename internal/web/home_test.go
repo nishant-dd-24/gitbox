@@ -103,7 +103,11 @@ func newHomeRig(t *testing.T, rows []HomeRow, mod func(*homeRig, *HomeOptions)) 
 			case <-ctx.Done():
 				return
 			case c := <-r.Chosen():
-				r.say("open:" + c.ID + c.Repo)
+				from := ""
+				if c.Folder != "" {
+					from = "<" + c.Folder
+				}
+				r.say("open:" + c.ID + c.Repo + from)
 				switch {
 				case strings.HasSuffix(c.Repo, "/Broken"):
 					r.Failed(&app.Problem{What: "GitHub did not allow that for octo/Broken.", Safe: "Nothing was downloaded.", Next: "Its owner has to let you in. Send them this message.",
@@ -165,7 +169,7 @@ func signsInHome(r *homeRig, o *HomeOptions) {
 	o.Later = func() { yes <- true }
 	o.Browse = func() error { r.say("browser"); return nil }
 	o.SignOut = func(context.Context) error { r.say("signout"); r.SignedOut("Signed out of GitHub."); return nil }
-	o.Repos = func(context.Context) (HomeRepos, error) { return r.repos, nil }
+	o.Repos = func(context.Context, bool) (HomeRepos, error) { return r.repos, nil }
 }
 
 // hubNames are projects of these names, which have files.
@@ -223,15 +227,14 @@ func TestHomePage(t *testing.T) {
 	}
 }
 
-// Home answers nothing that needs a project, and the project's page nothing
-// that Home had handed out; the sign-in to the page stays.
-func TestHomeMakesWay(t *testing.T) {
-	r := newHomeRig(t, homeRows(), nil)
+// asker sends what the page would.
+func (r *homeRig) asker(t *testing.T) func(path, body string) (int, string) {
+	t.Helper()
 	cookie := pageSignIn(t, r.srv, r.base)
 	r.srv.mu.Lock()
 	csrf := r.srv.csrf
 	r.srv.mu.Unlock()
-	ask := func(path, body string) (int, string) {
+	return func(path, body string) (int, string) {
 		req, _ := http.NewRequest("POST", r.base+"/api/"+path, strings.NewReader(body))
 		req.Header.Set("Cookie", cookie)
 		req.Header.Set("Origin", r.base)
@@ -245,6 +248,13 @@ func TestHomeMakesWay(t *testing.T) {
 		b, _ := io.ReadAll(res.Body)
 		return res.StatusCode, string(b)
 	}
+}
+
+// Home answers nothing that needs a project, and the project's page nothing
+// that Home had handed out; the sign-in to the page stays.
+func TestHomeMakesWay(t *testing.T) {
+	r := newHomeRig(t, homeRows(), nil)
+	ask := r.asker(t)
 	if code, b := ask("run", `{"id":"x"}`); code != 409 || !strings.Contains(b, "No project is open.") {
 		t.Errorf("run before a project is open: %d %s", code, b)
 	}
