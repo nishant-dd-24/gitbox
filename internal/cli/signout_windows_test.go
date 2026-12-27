@@ -6,25 +6,18 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/nishant-dd-24/gitbox/internal/app"
-	"github.com/nishant-dd-24/gitbox/internal/winsys"
 )
 
 // tells sends Gitbox's hidden window what Windows would.
 func tells(t *testing.T, msg, what uintptr) {
 	t.Helper()
-	user32 := syscall.NewLazyDLL("user32.dll")
-	class, _ := syscall.UTF16PtrFromString(winsys.EventWindow)
-	hwnd, _, _ := user32.NewProc("FindWindowW").Call(uintptr(unsafe.Pointer(class)), 0)
-	if hwnd == 0 {
+	if !tellWindow(os.Getpid(), msg, what) {
 		t.Fatal("Gitbox has no window")
 	}
-	user32.NewProc("SendMessageW").Call(hwnd, msg, what, 0)
 }
 
 // Nobody has to think of signing out on a shared PC.

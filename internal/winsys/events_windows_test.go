@@ -1,6 +1,7 @@
 package winsys
 
 import (
+	"os"
 	"slices"
 	"syscall"
 	"testing"
@@ -10,8 +11,7 @@ import (
 // The messages are sent as Windows sends them, to the window it would
 // find; the real ones are tried by hand in the test VM.
 func TestWatch(t *testing.T) {
-	find, send := user32.NewProc("FindWindowW"), user32.NewProc("SendMessageW")
-	class, _ := syscall.UTF16PtrFromString(EventWindow)
+	send := user32.NewProc("SendMessageW")
 	for round := range 2 { // a second watch after the first
 		var got []Event
 		stop, err := Watch("test", func(e Event) { got = append(got, e) })
@@ -26,7 +26,7 @@ func TestWatch(t *testing.T) {
 		if level <= 0x280 {
 			t.Errorf("Windows ends Visual Studio first: level %#x", level)
 		}
-		hwnd, _, _ := find.Call(uintptr(unsafe.Pointer(class)), 0)
+		hwnd := testEventWindow()
 		if hwnd == 0 {
 			t.Fatal("no window")
 		}
@@ -42,8 +42,25 @@ func TestWatch(t *testing.T) {
 		if want := []Event{Locked, Unlocked, Locked, Locked, Sleeping, Awake, Ending, Ending}; !slices.Equal(got, want) {
 			t.Errorf("round %d: %v, want %v", round, got, want)
 		}
-		if hwnd, _, _ := find.Call(uintptr(unsafe.Pointer(class)), 0); hwnd != 0 {
+		if testEventWindow() != 0 {
 			t.Error("the window is still there")
+		}
+	}
+}
+
+// testEventWindow is this process's event window, or 0. Other packages' tests
+// run at the same time and have windows of the same class.
+func testEventWindow() uintptr {
+	class, _ := syscall.UTF16PtrFromString(EventWindow)
+	for hwnd := uintptr(0); ; {
+		hwnd, _, _ = user32.NewProc("FindWindowExW").Call(0, hwnd, uintptr(unsafe.Pointer(class)), 0)
+		if hwnd == 0 {
+			return 0
+		}
+		var owner uint32
+		user32.NewProc("GetWindowThreadProcessId").Call(hwnd, uintptr(unsafe.Pointer(&owner)))
+		if owner == uint32(os.Getpid()) {
+			return hwnd
 		}
 	}
 }
