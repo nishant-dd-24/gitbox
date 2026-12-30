@@ -89,7 +89,7 @@ func (p *pc) open() (out, errb *syncOut, stop func()) {
 		if len(done) > 0 {
 			p.Fatalf("it stopped: %s %s", out, errb)
 		}
-		return strings.Contains(out.String(), "http://127.0.0.1:")
+		return hasAddress(out)
 	})
 	return out, errb, func() {
 		p.Helper()

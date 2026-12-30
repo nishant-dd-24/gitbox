@@ -229,6 +229,13 @@ func until(t *testing.T, what string, ok func() bool) {
 
 var launchRE, addrRE = regexp.MustCompile(`(?m)^  (.+\.html)\r?$`), regexp.MustCompile(`(http://127\.0\.0\.1:\d+)/`)
 
+// hasAddress is whether out, what Gitbox printed, has all that browse needs:
+// the address and the file come one after the other.
+func hasAddress(out *syncOut) bool {
+	said := out.String()
+	return launchRE.MatchString(said) && addrRE.MatchString(said)
+}
+
 // browser is what a browser with the page open can ask for.
 type browser struct {
 	*testing.T
@@ -340,7 +347,7 @@ func TestManagedWeb(t *testing.T) {
 		if len(done) > 0 {
 			t.Fatalf("it stopped: %s %s", out, errb)
 		}
-		return launchRE.MatchString(out.String()) && addrRE.MatchString(out.String())
+		return hasAddress(out)
 	})
 	_, e := p.run(false, "", "git", "octo/WebShop", "status")
 	p.has("a second session", e, "open in another Gitbox window")

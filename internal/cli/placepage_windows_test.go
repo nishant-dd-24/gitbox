@@ -437,7 +437,7 @@ func TestPlaceCutsByKill(t *testing.T) {
 				}
 			}
 			defer kill()
-			until(t, "the other Gitbox", func() bool { return launchRE.MatchString(out.String()) && addrRE.MatchString(out.String()) })
+			until(t, "the other Gitbox", func() bool { return hasAddress(out) })
 			p.b = browse(t, out.String())
 			p.goTo(step, func() bool { _, err := os.Lstat(note); return err == nil })
 			kill()

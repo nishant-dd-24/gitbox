@@ -54,7 +54,7 @@ func (r *homeRun) open() *homeRun {
 		if len(r.done) > 0 {
 			r.Fatalf("it stopped: %s %s", r.out, r.errb)
 		}
-		return launchRE.MatchString(r.out.String()) && addrRE.MatchString(r.out.String())
+		return hasAddress(r.out)
 	})
 	r.b = browse(r.T, r.out.String())
 	return r
