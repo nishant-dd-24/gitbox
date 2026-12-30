@@ -149,7 +149,8 @@ async function open(scene, { signedIn = true } = {}) {
   };
   p.go = async (to = "/") => {
     await p.send("Page.navigate", { url: scene.base + to });
-    if (!(await p.until(() => document.readyState === "complete" && document.fonts.status === "loaded" && !document.getElementById("loading"), 8000))) throw new Error(scene.name + ": " + to + " did not open");
+    // An outline (.waiting) stands where an answer of Gitbox's is still to come.
+    if (!(await p.until(() => document.readyState === "complete" && document.fonts.status === "loaded" && !document.querySelector("#loading, .waiting"), 20000))) throw new Error(scene.name + ": " + to + " did not open");
     await p.still();
   };
   // still waits until the page has stopped changing.
@@ -488,6 +489,7 @@ const checks = {
     await look("combine");
     for (const [i, what] of ["Keep both", "Keep Rohan Iyer's version", "Keep your version", "Keep Rohan Iyer's version"].entries()) {
       await p.press(what);
+      if (!(await p.until((n) => document.querySelectorAll(".settled").length === n && !document.querySelector(".waiting"), 10000, i + 1))) fail("", "combining: after " + what + " the next file does not open");
       await p.still();
       if (i === 0) await look("result", ".settled");
     }
