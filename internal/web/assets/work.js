@@ -43,6 +43,13 @@ export function drawAll() {
 // What a finished action left stays until the project changes again.
 const mark = (st) => JSON.stringify([st.head, st.ahead, st.behind, st.files.map((f) => f.path + f.code)]);
 
+// newest is the last that Gitbox said of the state. Its answers come in any
+// order, and an older one may not know what is unsaved in the editor.
+export function newest(next) {
+  if (!S.next || !(next.nr < S.next.nr)) S.next = next;
+  return S.next;
+}
+
 // done: what S.doing names is finished, and this is the state after it.
 export async function loadStatus(done) {
   const seq = S.statusSeq = (S.statusSeq || 0) + 1;
@@ -59,6 +66,7 @@ export async function loadStatus(done) {
   }
   if (seq !== S.statusSeq) return;
   S.status = st;
+  st.next = newest(st.next);
   if (done === true) {
     S.doing = "";
     S.pressed = true;
@@ -98,7 +106,8 @@ export async function loadEditor() {
 
 export function gotEditor(r) {
   S.editor = r;
-  if (r.next && S.status) S.status.next = r.next;
+  const next = r.next && newest(r.next);
+  if (next && S.status) S.status.next = next;
   if (S.view === "work" && S.status) {
     drawTask();
     drawFacts();

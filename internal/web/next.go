@@ -33,6 +33,14 @@ type seen struct {
 	team    int // how often Gitbox itself had found news, when last told
 	second  *app.SecondHistory
 	other   side // whose work is combined with what is here
+	nr      int  // of the last stepJSON
+}
+
+// stepJSON is the state in words, with a number: two answers can overtake
+// each other on their way, and the page keeps the one that was made last.
+type stepJSON struct {
+	uiview.Step
+	Nr int `json:"nr"`
 }
 
 // paused is the other history that stops the work, nil if none does.
@@ -47,7 +55,7 @@ func (a *API) paused() *app.SecondHistory {
 	return h
 }
 
-func (a *API) next(ctx context.Context, s *gitop.Status, c *combiningJSON, paused bool) uiview.Step {
+func (a *API) next(ctx context.Context, s *gitop.Status, c *combiningJSON, paused bool) stepJSON {
 	key := fmt.Sprintf("%s %s %s %d %d", s.Head, s.Branch, s.Upstream, s.Ahead, s.Behind)
 	a.mu.Lock()
 	known := a.seen.key == key
@@ -80,7 +88,7 @@ func (a *API) next(ctx context.Context, s *gitop.Status, c *combiningJSON, pause
 
 // step says the state from what is known, and asks Git and GitHub nothing.
 // It is nil before the first status.
-func (a *API) step() *uiview.Step {
+func (a *API) step() *stepJSON {
 	a.mu.Lock()
 	if a.seen.work == nil {
 		a.mu.Unlock()
@@ -88,7 +96,8 @@ func (a *API) step() *uiview.Step {
 	}
 	w := *a.seen.work
 	w.Last, w.New, w.Editor, w.Checked, w.Later, w.Second = a.seen.last, a.seen.news, a.seen.edits, a.seen.checked, a.seen.later, a.seen.second
-	level := a.level
+	a.seen.nr++
+	nr, level := a.seen.nr, a.level
 	a.mu.Unlock()
 	if level != config.Beginner {
 		w.Names = gitLabels
@@ -110,7 +119,7 @@ func (a *API) step() *uiview.Step {
 	for _, p := range []*string{&s.Headline, &s.Sentence, &s.Note} {
 		*p = a.words(*p)
 	}
-	return &s
+	return &stepJSON{s, nr}
 }
 
 // restate tells the page the state again, after a change that is not in the

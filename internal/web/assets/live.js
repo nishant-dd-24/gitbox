@@ -4,7 +4,7 @@
 import { S, el, byId, fill, toSignIn } from "./core.js";
 import { managedMode } from "./words.js";
 import { drawSignIn, signInFailed, asked, gotBackup } from "./connect.js";
-import { loadStatus, drawAll } from "./work.js";
+import { loadStatus, drawAll, newest } from "./work.js";
 import { loadRecovery } from "./history.js";
 import { drawDetails } from "./details.js";
 import { drawEnding } from "./finish.js";
@@ -122,7 +122,8 @@ export function openEvents() {
   // The project's own page is at this address now.
   on("opened", () => { es.close(); location.reload(); });
   on("next", (n) => {
-    if (S.status) S.status.next = n;
+    const next = newest(n);
+    if (S.status) S.status.next = next;
     drawAll();
   });
   on("teardown", (t) => {

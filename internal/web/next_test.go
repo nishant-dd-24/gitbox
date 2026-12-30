@@ -111,10 +111,15 @@ func TestAPINextRestated(t *testing.T) {
 	r.api.subs[ch] = true
 	r.api.mu.Unlock()
 	r.call("POST", "/api/backup/later", map[string]any{})
-	if ev := <-ch; ev.kind != "next" || ev.data.(*uiview.Step).State != uiview.StateChanged || later != 1 {
+	if ev := <-ch; ev.kind != "next" || ev.data.(*stepJSON).State != uiview.StateChanged || later != 1 {
 		t.Errorf("%+v, %d", ev, later)
 	}
 	_, ed := r.call("GET", "/api/editor", nil)
+	// The page can tell which of two is newer, however they arrive.
+	nr := func(v any) float64 { n, _ := v.(map[string]any)["nr"].(float64); return n }
+	if a, b := nr(st["next"]), nr(ed["next"]); a < 1 || b <= a {
+		t.Errorf("the state is number %v, and the one after it %v", a, b)
+	}
 	if s := text(ed["next"]); !strings.Contains(s, "Default.aspx is not saved in Visual Studio") {
 		t.Errorf("%s", s)
 	}

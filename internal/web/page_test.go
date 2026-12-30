@@ -96,6 +96,12 @@ func TestPageDrawsEveryView(t *testing.T) {
 		}, ws: func(ws *fakeWS) {
 			ws.unsaved = app.EditorState{Name: "Visual Studio", Unsaved: []app.UnsavedFile{{Path: "Default.aspx.cs"}, {Path: "plain.css", Why: "it is read-only"}}}
 		}},
+		// The answer about the editor overtakes an older one about the project.
+		{name: "overtaken", mod: func(o *Options) {
+			o.Editor = o.App.(*fakeWS).editor()
+		}, ws: func(ws *fakeWS) {
+			ws.unsaved = app.EditorState{Name: "Visual Studio", Unsaved: []app.UnsavedFile{{Path: "Default.aspx.cs"}}}
+		}},
 		// Both sides have new checkpoints: from the refusal to both kept.
 		{name: "combine", mod: func(o *Options) {
 			o.Trusted = &uiview.Trusted{Path: `C:\Users\ada\source\repos\WebShop`, Facts: []string{"First fact."}, Managed: true}

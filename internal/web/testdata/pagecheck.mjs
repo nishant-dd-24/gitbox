@@ -1123,6 +1123,29 @@ const scenarios = {
     audit("unsaved, saved");
   },
 
+  // Two answers have the state in words. The one that Gitbox made last
+  // counts, not the one that came last.
+  async overtaken() {
+    const ask = async (p) => (await fetch(base + p, { headers: { Cookie: cookie } })).json();
+    const older = await ask("/api/status");
+    const newer = await ask("/api/editor");
+    for (const f of older.next.facts) f.text = "Out of date";
+    let told = null;
+    const editorSaid = new Promise((done) => { told = done; });
+    answer = async (p) => {
+      if (p === "/api/editor") {
+        setTimeout(told, 100);
+        return says(newer);
+      }
+      return p === "/api/status" ? editorSaid.then(() => says(older)) : null;
+    };
+    await go("#history");
+    await go("#work");
+    await until("the changes", () => rowNamed("a.go"));
+    expect(facts().includes("not saved in Visual Studio") && !facts().includes("Out of date"), "the older answer counts: " + facts());
+    answer = null;
+  },
+
   // A Trusted session: the bar says so on every view, Details gives
   // the addendum's three statements, the report names the mode.
   async trusted() {
