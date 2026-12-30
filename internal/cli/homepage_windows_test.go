@@ -103,7 +103,7 @@ func (r *homeRun) end(ok bool) {
 		if (code == ExitOK) != ok {
 			r.Errorf("exit %d: %s %s", code, r.out, r.errb)
 		}
-	case <-time.After(20 * time.Second):
+	case <-time.After(untilLimit):
 		r.Fatalf("it did not stop: %s %s", r.out, r.errb)
 	}
 }

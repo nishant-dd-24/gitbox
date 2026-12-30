@@ -214,11 +214,15 @@ func (s *syncOut) String() string {
 	return s.b.String()
 }
 
+// untilLimit is longer than a sign-out or an end may take, with its backup: a busy
+// CI runner needs much of that. It only ends a test that hangs.
+const untilLimit = awayBackup + signOutLimit + 15*time.Second
+
 func until(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for end := time.Now().Add(15 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(untilLimit); !ok(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
-			t.Fatalf("not within 15 seconds: %s", what)
+			t.Fatalf("not within %v: %s", untilLimit, what)
 		}
 	}
 }
@@ -405,7 +409,7 @@ func TestManagedWeb(t *testing.T) {
 		if code != ExitOK {
 			t.Errorf("exit %d: %s %s", code, out, errb)
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(untilLimit):
 		t.Fatal("it did not stop")
 	}
 	last, err := store.List()
@@ -573,7 +577,7 @@ func askedToClose(t *testing.T, message uintptr) {
 		if err != nil {
 			t.Errorf("it ended with %v: %s", err, out)
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(untilLimit):
 		c.Process.Kill()
 		t.Fatalf("it runs on: %s", out)
 	}

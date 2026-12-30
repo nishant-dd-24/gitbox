@@ -99,7 +99,7 @@ func (p *pc) open() (out, errb *syncOut, stop func()) {
 			if code != ExitOK {
 				p.Errorf("exit %d: %s %s", code, out, errb)
 			}
-		case <-time.After(20 * time.Second):
+		case <-time.After(untilLimit):
 			p.Fatal("it did not stop")
 		}
 	}
