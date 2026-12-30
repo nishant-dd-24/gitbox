@@ -62,6 +62,11 @@ function start(profile) {
       } else if (m.method === "Runtime.exceptionThrown" && pages.has(m.sessionId)) {
         const x = m.params.exceptionDetails;
         pages.get(m.sessionId).errors.push((x.exception && x.exception.description) || x.text);
+      } else if (pages.has(m.sessionId)) {
+        const { asked } = pages.get(m.sessionId), x = m.params;
+        if (m.method === "Network.requestWillBeSent") asked.set(x.requestId, x.request.url);
+        else if (m.method === "Network.loadingFinished") asked.delete(x.requestId);
+        else if (m.method === "Network.loadingFailed") asked.set(x.requestId, asked.get(x.requestId) + " (" + x.errorText + ")");
       }
     }
   });
@@ -107,7 +112,7 @@ async function open(scene, { signedIn = true } = {}) {
   const { browserContextId } = await send("Target.createBrowserContext");
   const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
-  const p = { scene, errors: [], name: scene.name };
+  const p = { scene, errors: [], asked: new Map(), name: scene.name };
   pages.set(sessionId, p);
   p.send = (m, x) => send(m, x, sessionId);
   await Promise.all([p.send("Page.enable"), p.send("Runtime.enable"), p.send("Network.enable"), p.send("Emulation.setFocusEmulationEnabled", { enabled: true })]);
@@ -150,8 +155,16 @@ async function open(scene, { signedIn = true } = {}) {
   p.go = async (to = "/") => {
     await p.send("Page.navigate", { url: scene.base + to });
     // An outline (.waiting) stands where an answer of Gitbox's is still to come.
-    if (!(await p.until(() => document.readyState === "complete" && document.fonts.status === "loaded" && !document.querySelector("#loading, .waiting"), 20000))) throw new Error(scene.name + ": " + to + " did not open");
+    if (!(await p.until(() => document.readyState === "complete" && document.fonts.status === "loaded" && !document.querySelector("#loading, .waiting"), 20000))) throw new Error(scene.name + ": " + to + " did not open: " + await p.stands());
     await p.still();
+  };
+  // stands says how far a page came that did not open.
+  p.stands = async () => {
+    const at = await p.eval(() => {
+      const w = document.querySelector("#loading, .waiting");
+      return location.href + " is " + document.readyState + ", its fonts " + document.fonts.status + (w ? ", and it says: " + w.textContent : "");
+    }).catch((e) => e.message);
+    return at + "; no answer yet to: " + ([...p.asked.values()].join(" ") || "nothing");
   };
   // still waits until the page has stopped changing.
   p.still = () => p.eval(() => new Promise((done) => {
